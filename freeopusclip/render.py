@@ -49,7 +49,7 @@ def _compose_fit(frame: np.ndarray, out_w: int, out_h: int) -> np.ndarray:
 
 def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_path: Path,
                 work: Path, opts: RenderOptions, detector: FaceDetector | None, name: str,
-                log=print) -> str:
+                log=print, on_progress=None) -> str:
     """Render one clip to out_path. Returns the layout mode that was used."""
     out_w, out_h = opts.size
     dur = clip.end - clip.start
@@ -109,6 +109,8 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
                     out = cv2.resize(crop, (out_w, out_h),
                                      interpolation=cv2.INTER_CUBIC if up else cv2.INTER_AREA)
                 encoder.stdin.write(out.tobytes())
+                if on_progress and i % 8 == 0:
+                    on_progress(i / n_frames)  # may raise to cancel; the finally below cleans up
         except BrokenPipeError:
             pass
         finally:
@@ -123,4 +125,6 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
     if encoder.returncode != 0 or not out_path.exists():
         tail = err_path.read_text(errors="replace")[-800:]
         raise RuntimeError(f"ffmpeg failed while rendering {out_path.name}:\n{tail}")
+    if on_progress:
+        on_progress(1.0)
     return plan.mode

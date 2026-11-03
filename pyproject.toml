@@ -21,8 +21,14 @@ dev = ["pytest"]
 [project.scripts]
 freeopusclip = "freeopusclip.cli:main"
 
+[project.gui-scripts]
+freeopusclip-app = "freeopusclip.gui.server:main"
+
 [tool.setuptools.packages.find]
 include = ["freeopusclip*"]
+
+[tool.setuptools.package-data]
+"freeopusclip.gui" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

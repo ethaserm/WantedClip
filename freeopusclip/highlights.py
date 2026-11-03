@@ -275,7 +275,7 @@ def pick_top(clips: list[Clip], n: int, max_overlap: float = 0.25) -> list[Clip]
 
 def find_highlights(words: list[dict], duration: float, n: int = 5, min_s: float = 20,
                     max_s: float = 60, llm=None, focus: str = "", window_s: float = 480,
-                    overlap_s: float = 45, log=print) -> list[Clip]:
+                    overlap_s: float = 45, log=print, on_progress=None) -> list[Clip]:
     if not words:
         return []
     units = build_units(words)
@@ -287,12 +287,16 @@ def find_highlights(words: list[dict], duration: float, n: int = 5, min_s: float
         found: list[Clip] = []
         failures = 0
         for i, win in enumerate(windows, 1):
+            if on_progress:
+                on_progress((i - 1) / len(windows))
             log(f"  asking {llm.name} about part {i}/{len(windows)}...")
             try:
                 found += _llm_window(llm, win, units, total, per_window, min_s, max_s, focus)
             except LLMError as e:
                 failures += 1
                 log(f"  ! LLM problem on part {i}: {e}")
+        if on_progress:
+            on_progress(1.0)
         if found:
             return pick_top(found, n)
         log("  LLM gave no usable clips" + (f" ({failures} errors)" if failures else "")

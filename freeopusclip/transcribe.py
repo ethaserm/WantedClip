@@ -10,7 +10,8 @@ def _cuda_available() -> bool:
         return False
 
 
-def _run(path: str, model_size: str, language: str | None, device: str, compute_type: str, log):
+def _run(path: str, model_size: str, language: str | None, device: str, compute_type: str, log,
+         on_progress=None):
     from faster_whisper import WhisperModel
 
     model = WhisperModel(model_size, device=device, compute_type=compute_type)
@@ -34,6 +35,8 @@ def _run(path: str, model_size: str, language: str | None, device: str, compute_
                 words.append({"w": tok, "s": round(seg.start + i * span, 3),
                               "e": round(seg.start + (i + 1) * span, 3)})
         if total:
+            if on_progress:
+                on_progress(min(seg.end, total) / total)
             pct = int(100 * min(seg.end, total) / total)
             if pct // 10 != last_pct // 10:
                 log(f"  transcribing... {pct}%")
@@ -42,7 +45,7 @@ def _run(path: str, model_size: str, language: str | None, device: str, compute_
 
 
 def transcribe(path: str, model_size: str = "small", language: str | None = None,
-               device: str = "auto", log=print) -> dict:
+               device: str = "auto", log=print, on_progress=None) -> dict:
     """Return {"language", "duration", "model", "words": [{"w","s","e"}, ...]}."""
     try:
         import faster_whisper  # noqa: F401
@@ -59,7 +62,7 @@ def transcribe(path: str, model_size: str = "small", language: str | None = None
     for dev, compute in attempts:
         try:
             log(f"Transcribing with Whisper '{model_size}' on {dev} (first run downloads the model)...")
-            return _run(path, model_size, language, dev, compute, log)
+            return _run(path, model_size, language, dev, compute, log, on_progress)
         except Exception as e:  # noqa: BLE001
             if dev == "cuda":
                 log(f"  GPU transcription failed ({e}); falling back to CPU. Use --device cpu to skip this.")

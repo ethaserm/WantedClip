@@ -1,0 +1,649 @@
+'use strict';
+(() => {
+const TOKEN = document.body.dataset.token;
+const $app = document.getElementById('app');
+
+/* ------------------------------------------------------------------ helpers */
+const ICONS = {
+  play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+  folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+  sliders: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+  trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
+  x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+  check: '<polyline points="20 6 9 17 4 12"/>',
+  refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  film: '<rect x="2" y="2" width="20" height="20" rx="2.2"/><line x1="7" y1="2" x2="7" y2="22"/><line x1="17" y1="2" x2="17" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="2" y1="7" x2="7" y2="7"/><line x1="2" y1="17" x2="7" y2="17"/><line x1="17" y1="17" x2="22" y2="17"/><line x1="17" y1="7" x2="22" y2="7"/>',
+  alert: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+  chevron: '<polyline points="9 18 15 12 9 6"/>',
+  arrowLeft: '<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>',
+  sparkle: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>',
+};
+function icon(name, size = 18) {
+  const s = document.createElement('span');
+  s.className = 'ic';
+  s.innerHTML = `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;
+  return s;
+}
+
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === false || v == null) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+    else if (v === true) el.setAttribute(k, '');
+    else el.setAttribute(k, v);
+  }
+  const add = (kid) => {
+    if (kid == null || kid === false) return;
+    if (Array.isArray(kid)) kid.forEach(add);
+    else el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  };
+  kids.forEach(add);
+  return el;
+}
+
+/* replace an element's children, skipping null/false and flattening arrays */
+function fill(el, ...kids) {
+  el.replaceChildren();
+  const add = (kid) => {
+    if (kid == null || kid === false) return;
+    if (Array.isArray(kid)) kid.forEach(add);
+    else el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  };
+  kids.forEach(add);
+  return el;
+}
+function autosize(el) {
+  el.style.height = 'auto';
+  if (el.scrollHeight) el.style.height = el.scrollHeight + 'px';
+}
+
+async function api(method, url, body) {
+  const r = await fetch(url, {
+    method, headers: { 'X-Token': TOKEN, 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let data = null;
+  try { data = await r.json(); } catch (e) { /* not json */ }
+  if (!r.ok) throw new Error((data && data.error) || `Something went wrong (${r.status})`);
+  return data;
+}
+const mediaUrl = (path, q = {}) => path + '?' + new URLSearchParams({ t: TOKEN, ...q }).toString();
+
+function toast(msg, bad = false) {
+  const el = h('div', { class: 'toast' + (bad ? ' bad' : '') }, msg);
+  document.getElementById('toast-root').append(el);
+  setTimeout(() => el.remove(), bad ? 6000 : 3200);
+}
+
+function openModal(content, { wide = false, onClose } = {}) {
+  const bg = h('div', { class: 'modal-bg' });
+  const box = h('div', { class: 'modal' + (wide ? ' wide' : '') }, content);
+  bg.append(box);
+  const close = () => { bg.remove(); document.removeEventListener('keydown', onKey); if (onClose) onClose(); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  bg.addEventListener('mousedown', (e) => { if (e.target === bg) close(); });
+  document.addEventListener('keydown', onKey);
+  document.getElementById('modal-root').append(bg);
+  return { close, box };
+}
+
+const fmtDur = (t) => {
+  t = Math.max(0, Math.round(t || 0));
+  const hh = Math.floor(t / 3600), mm = Math.floor((t % 3600) / 60), ss = t % 60;
+  return hh ? `${hh}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${mm}:${String(ss).padStart(2, '0')}`;
+};
+const fmtClock = (t) => {
+  t = Math.max(0, t || 0);
+  const hh = Math.floor(t / 3600), mm = Math.floor((t % 3600) / 60), ss = (t % 60).toFixed(1).padStart(4, '0');
+  return hh ? `${hh}:${String(mm).padStart(2, '0')}:${ss}` : `${mm}:${ss}`;
+};
+function parseClock(text) {
+  const parts = String(text).trim().split(':').map(Number);
+  if (!parts.length || parts.length > 3 || parts.some((n) => !isFinite(n) || n < 0)) return null;
+  return parts.reduce((acc, n) => acc * 60 + n, 0);
+}
+const stem = (name) => name.replace(/\.[^.]+$/, '');
+const running = (p) => ['queued', 'analyzing', 'rendering'].includes(p.status);
+const STAGES = {
+  queued: 'Waiting in line', download: 'Downloading the video', transcribe: 'Transcribing speech',
+  highlights: 'Finding the best moments', render: 'Exporting clips', done: 'Done',
+};
+const scoreColor = (s) => (s >= 80 ? 'var(--good)' : s >= 60 ? '#8f7bff' : 'var(--warn)');
+
+function setVal(el, v) { if (document.activeElement !== el && el.value !== String(v)) el.value = v; }
+
+/* ------------------------------------------------------------------ header: status + settings */
+const statusChip = document.getElementById('status-chip');
+const settingsBtn = document.getElementById('settings-btn');
+settingsBtn.append(icon('sliders'), ' Settings');
+let lastStatus = null;
+
+async function refreshStatus() {
+  try { lastStatus = await api('GET', '/api/status'); } catch (e) { return; }
+  const s = lastStatus;
+  let dot = 'warn', text = 'Basic mode: no AI found';
+  if (!s.ffmpeg) { dot = 'bad'; text = 'ffmpeg missing'; }
+  else if (s.ollama.ok) { dot = 'good'; text = `Local AI ready: ${s.ollama.model}`; }
+  else if (s.groq_key) { dot = 'good'; text = 'Online AI ready (Groq)'; }
+  statusChip.replaceChildren(h('span', { class: 'dot ' + dot }), text);
+  statusChip.style.cursor = 'pointer';
+}
+statusChip.addEventListener('click', openSettings);
+settingsBtn.addEventListener('click', openSettings);
+
+async function openSettings() {
+  await refreshStatus();
+  const s = lastStatus || { ollama: {}, home: '' };
+  const keyIn = h('input', { type: 'password', placeholder: s.groq_key ? 'Key saved (type to replace)' : 'Paste your Groq API key', autocomplete: 'off' });
+  const row = (title, sub, right) => h('div', { class: 'kv' }, h('div', { class: 'k' }, h('b', {}, title), h('small', {}, sub)), right);
+  const tag = (ok, yes, no) => h('span', { class: 'tag ' + (ok ? 'good' : 'warn') }, ok ? yes : no);
+  const m = openModal(h('div', {},
+    h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'Settings'), h('div', { class: 'hint' }, `FreeOpusClip v${s.version || ''}`)),
+      h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))),
+    row('Local AI (Ollama)', s.ollama.ok ? `Using ${s.ollama.model}` : 'Free and private. Install Ollama from ollama.com and download a model, then reopen this.', tag(s.ollama.ok, 'Ready', 'Not found')),
+    row('Video tools (ffmpeg)', 'Needed to cut and export clips.', tag(s.ffmpeg, 'Ready', 'Missing')),
+    row('Captions', 'Burned-in animated captions.', tag(s.captions, 'Available', 'Not in this ffmpeg')),
+    h('div', { style: { marginTop: '16px' } },
+      h('div', { class: 'label' }, 'Free online AI (optional): Groq key'),
+      h('div', { class: 'linkrow' }, keyIn, h('button', { class: 'btn', onclick: async () => {
+        if (!keyIn.value.trim()) return toast('Paste a key first.', true);
+        try { await api('POST', '/api/settings', { groq_key: keyIn.value }); keyIn.value = ''; toast('Key saved on this computer.'); refreshStatus(); }
+        catch (e) { toast(e.message, true); }
+      } }, 'Save')),
+      h('div', { class: 'hint' }, 'Get a free key at console.groq.com. It is only stored on this computer.')),
+    h('div', { style: { marginTop: '18px', display: 'flex', alignItems: 'center', gap: '10px' } },
+      h('div', { class: 'hint', style: { flex: 1, margin: 0, overflowWrap: 'anywhere' } }, `Your projects are saved in ${s.home}`),
+      h('button', { class: 'btn small', onclick: () => api('POST', '/api/open-folder', {}).catch((e) => toast(e.message, true)) }, icon('folder', 15), 'Open')),
+  ));
+}
+
+/* ------------------------------------------------------------------ shared UI pieces */
+const CAPTION_DEFS = [['pop', 'Pop', 'hl'], ['green', 'Green', 'hl g'], ['minimal', 'Minimal', ''], ['none', 'None', null]];
+function styleChips(current, onPick) {
+  const wrap = h('div', { class: 'styles' });
+  const chips = {};
+  CAPTION_DEFS.forEach(([key, label, cls]) => {
+    chips[key] = h('button', { type: 'button', class: 'style-chip', onclick: () => { set(key); onPick(key); } },
+      key === 'none' ? h('span', {}, '—') : h('span', {}, 'Hello ', cls === '' ? 'World' : h('span', { class: cls }, 'World')),
+      h('small', {}, label));
+    wrap.append(chips[key]);
+  });
+  const set = (v) => Object.entries(chips).forEach(([k, el]) => el.classList.toggle('on', k === v));
+  set(current);
+  return { el: wrap, set };
+}
+function selectField(label, options, value, onChange, hint) {
+  const sel = h('select', {}, options.map(([v, t]) => h('option', { value: v }, t)));
+  sel.value = value;
+  sel.addEventListener('change', () => onChange(sel.value));
+  return h('div', { class: 'field' }, h('label', {}, label), sel, hint ? h('div', { class: 'hint' }, hint) : null);
+}
+function toggle(label, checked, onChange) {
+  const input = h('input', { type: 'checkbox' });
+  input.checked = !!checked;
+  input.addEventListener('change', () => onChange(input.checked));
+  return h('label', { class: 'toggle' }, input, h('span', { class: 'sw' }), label);
+}
+const REFRAMES = [['auto', 'Auto (follow the face)'], ['face', 'Always follow the face'], ['center', 'Center crop'], ['fit', 'Blurred background']];
+const RESES = [['1080', 'Full HD 1080×1920'], ['720', 'Faster 720×1280']];
+
+function uploadFile(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', '/api/upload?name=' + encodeURIComponent(file.name));
+    x.setRequestHeader('X-Token', TOKEN);
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    x.onload = () => {
+      let d = {};
+      try { d = JSON.parse(x.responseText); } catch (e) { /* ignore */ }
+      x.status < 300 ? resolve(d) : reject(new Error(d.error || 'Upload failed'));
+    };
+    x.onerror = () => reject(new Error('Upload failed. Is the app still running?'));
+    x.send(file);
+  });
+}
+
+/* ------------------------------------------------------------------ home */
+function homeView() {
+  const state = { picked: null, url: '', opts: null, showOpts: false, uploading: null };
+  const root = h('div', { class: 'page' });
+  const createSlot = h('div', { class: 'create' });
+  const projSlot = h('div');
+  root.append(
+    h('div', { class: 'hero' }, h('h1', {}, 'Turn long videos into ', h('span', {}, 'viral clips')),
+      h('p', {}, 'Free and private. Everything runs on your own computer.')),
+    createSlot, projSlot);
+  let timer = null, dead = false;
+  const fileInput = h('input', { type: 'file', accept: 'video/*,.mkv,.avi,.mov', hidden: true });
+  root.append(fileInput);  // must be in the page for some browsers to open it
+
+  async function pickFile(file) {
+    if (!file) return;
+    state.uploading = 0; render();
+    try {
+      const d = await uploadFile(file, (f) => { state.uploading = f; paintUpload(); });
+      state.picked = { path: d.path, name: file.name };
+    } catch (e) { toast(e.message, true); }
+    state.uploading = null; render();
+  }
+  fileInput.addEventListener('change', () => { pickFile(fileInput.files[0]); fileInput.value = ''; });
+
+  async function browse() {
+    try {
+      const d = await api('POST', '/api/browse');
+      if (d.path) { state.picked = { path: d.path, name: d.path.split(/[\\/]/).pop() }; render(); }
+    } catch (e) {
+      if (/picker/i.test(e.message)) fileInput.click(); else toast(e.message, true);
+    }
+  }
+
+  async function go() {
+    const body = { options: state.opts };
+    if (state.picked) { body.path = state.picked.path; body.title = stem(state.picked.name); }
+    else body.url = state.url.trim();
+    try {
+      const p = await api('POST', '/api/projects', body);
+      location.hash = '#/p/' + p.id;
+    } catch (e) { toast(e.message, true); }
+  }
+
+  let upBar = null;
+  function paintUpload() { if (upBar) upBar.style.width = Math.round((state.uploading || 0) * 100) + '%'; }
+
+  function render() {
+    if (dead || !state.opts) return;
+    const o = state.opts;
+    let top;
+    if (state.uploading !== null) {
+      upBar = h('i');
+      top = h('div', { class: 'drop' }, h('div', { class: 'big-ic' }, icon('upload', 26)),
+        h('h3', {}, 'Loading your video...'), h('div', { class: 'progress-up' }, upBar));
+      paintUpload();
+    } else if (state.picked) {
+      top = h('div', { class: 'picked' }, icon('check', 22), h('span', { class: 'name' }, state.picked.name),
+        h('button', { class: 'btn small ghost', onclick: () => { state.picked = null; render(); } }, 'Change'));
+    } else {
+      const drop = h('div', { class: 'drop' },
+        h('div', { class: 'big-ic' }, icon('film', 26)),
+        h('h3', {}, 'Drop a video here'),
+        h('p', {}, 'MP4, MOV, MKV and more. Long videos are fine.'),
+        h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: browse }, icon('upload', 17), 'Choose a video')));
+      ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+      ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+      drop.addEventListener('drop', (e) => pickFile(e.dataTransfer.files[0]));
+      top = drop;
+    }
+
+    const urlIn = h('input', { type: 'text', placeholder: 'Paste a YouTube or video link', value: state.url });
+    urlIn.addEventListener('input', () => { state.url = urlIn.value; syncGo(); });
+    urlIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !goBtn.disabled) go(); });
+    const goBtn = h('button', { class: 'btn primary big', onclick: go }, icon('sparkle', 19), 'Get clips');
+    const syncGo = () => { goBtn.disabled = !(state.picked || /^https?:\/\//i.test(state.url.trim())); };
+
+    const styles = styleChips(o.caption_style, (v) => { o.caption_style = v; });
+    const optsGrid = h('div', { class: 'opts' },
+      h('div', { class: 'field' }, h('label', {}, 'How many clips'),
+        (() => { const n = h('input', { type: 'number', min: 1, max: 20, value: o.n }); n.addEventListener('change', () => { o.n = Math.max(1, Math.min(20, +n.value || 5)); n.value = o.n; }); return n; })()),
+      selectField('Clip length', [['short', 'Under 30 seconds'], ['medium', 'Up to 60 seconds'], ['long', '60 to 90 seconds'], ['extra', 'Up to 3 minutes']], o.length, (v) => { o.length = v; }),
+      selectField('Who picks the best moments', [['auto', 'Smart: local AI'], ['groq', 'Smart: online AI (Groq)'], ['none', 'Basic: no AI']], o.llm, (v) => { o.llm = v; },
+        'Smart = Ollama on this computer (or a free Groq key). Basic needs nothing installed.'),
+      h('div', { class: 'field wide' }, h('label', {}, 'What should we look for? (optional)'),
+        (() => { const f = h('input', { type: 'text', maxlength: 200, placeholder: 'e.g. funny moments, money advice, the story about...', value: o.find || '' }); f.addEventListener('input', () => { o.find = f.value; }); return f; })(),
+        h('div', { class: 'hint' }, 'Only used when a Smart option is on.')),
+      h('div', { class: 'field wide' }, h('label', {}, 'Caption style'), styles.el),
+      selectField('Framing', REFRAMES, o.reframe, (v) => { o.reframe = v; }),
+      selectField('Export quality', RESES, o.res, (v) => { o.res = v; }),
+      selectField('Speech recognition', [['tiny', 'Fastest (less accurate)'], ['base', 'Fast (good for laptops)'], ['small', 'Balanced'], ['medium', 'Best accuracy (slow)']], o.whisper, (v) => { o.whisper = v; }),
+      selectField('Spoken language', [['', 'Auto-detect'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['pt', 'Portuguese'], ['it', 'Italian'], ['nl', 'Dutch'], ['pl', 'Polish'], ['ru', 'Russian'], ['tr', 'Turkish'], ['ar', 'Arabic'], ['hi', 'Hindi'], ['ja', 'Japanese'], ['ko', 'Korean'], ['zh', 'Chinese']], o.language, (v) => { o.language = v; }),
+      h('div', { class: 'field wide', style: { display: 'flex', gap: '28px', flexWrap: 'wrap' } },
+        toggle('Show a hook title at the start', o.hook, (v) => { o.hook = v; }),
+        toggle('Export clips automatically', o.auto_render, (v) => { o.auto_render = v; })));
+    optsGrid.style.display = state.showOpts ? '' : 'none';
+    const optsToggle = h('button', { class: 'opts-toggle', type: 'button', onclick: () => {
+      state.showOpts = !state.showOpts; optsGrid.style.display = state.showOpts ? '' : 'none';
+      chev.style.transform = state.showOpts ? 'rotate(90deg)' : '';
+    } });
+    const chev = icon('chevron', 16); chev.style.transition = 'transform .15s'; chev.style.transform = state.showOpts ? 'rotate(90deg)' : '';
+    optsToggle.append(chev, 'Options');
+
+    createSlot.replaceChildren(h('div', { class: 'card' },
+      top,
+      state.picked || state.uploading !== null ? null : [h('div', { class: 'or' }, 'or paste a link'), h('div', { class: 'linkrow' }, urlIn)],
+      optsToggle, optsGrid, h('div', { class: 'go' }, goBtn)));
+    syncGo();
+  }
+
+  const statusLine = (p) => {
+    if (p.status === 'ready') return `${p.clips} clips · ${p.exported} exported · ${fmtDur(p.duration)}`;
+    if (p.status === 'error') return 'Something went wrong. Open to see why.';
+    if (p.status === 'cancelled') return 'Cancelled';
+    return `${STAGES[p.stage] || 'Working'}... ${Math.round((p.progress || 0) * 100)}%`;
+  };
+  async function refreshProjects() {
+    let list;
+    try { list = await api('GET', '/api/projects'); } catch (e) { return; }
+    if (dead) return;
+    const cards = list.map((p) => {
+      const thumb = p.thumb_start != null ? h('img', { src: mediaUrl(`/media/${p.id}/thumb`, { s: p.thumb_start }), alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null;
+      const active = ['queued', 'analyzing', 'rendering'].includes(p.status);
+      return h('a', { class: 'pcard', href: '#/p/' + p.id },
+        h('div', { class: 'pthumb' }, icon('film', 34), thumb, p.best != null ? h('span', { class: 'badge-best' }, '★ ' + Math.round(p.best)) : null),
+        h('div', { class: 'pbody' },
+          h('div', { class: 'ptitle-s' }, p.title),
+          h('div', { class: 'pmeta' }, active ? h('span', { class: 'spinner', style: { width: '13px', height: '13px', borderWidth: '2px' } }) : h('span', { class: 'dot ' + (p.status === 'ready' ? 'good' : p.status === 'error' ? 'bad' : 'warn') }), statusLine(p)),
+          active ? h('div', { class: 'pbar' }, h('i', { style: { width: Math.round((p.progress || 0) * 100) + '%' } })) : null),
+        h('button', { class: 'btn icon small pdel', title: 'Delete project', onclick: async (e) => {
+          e.preventDefault(); e.stopPropagation();
+          if (!confirm(`Delete "${p.title}" and its clips?`)) return;
+          try { await api('DELETE', '/api/projects/' + p.id); refreshProjects(); } catch (err) { toast(err.message, true); }
+        } }, icon('trash', 16)));
+    });
+    projSlot.replaceChildren(
+      h('div', { class: 'section-title' }, h('h2', {}, 'Your projects')),
+      cards.length ? h('div', { class: 'projects' }, cards) : h('div', { class: 'empty' }, 'Nothing here yet. Add your first video above.'));
+  }
+
+  return {
+    root,
+    async start() {
+      try { state.opts = { ...(await api('GET', '/api/settings')), find: '' }; } catch (e) { toast(e.message, true); return; }
+      render(); refreshProjects();
+      timer = setInterval(refreshProjects, 2000);
+    },
+    destroy() { dead = true; clearInterval(timer); },
+  };
+}
+
+/* ------------------------------------------------------------------ project page */
+function projectView(pid) {
+  let p = null, dead = false, timer = null, busyFetch = false;
+  const cards = [];
+  const root = h('div', { class: 'page' });
+  const head = h('div', { class: 'phead' });
+  const meta = h('p', { class: 'pmeta2' });
+  const statusSlot = h('div');
+  const toolSlot = h('div');
+  const grid = h('div', { class: 'clips' });
+  root.append(head, meta, statusSlot, toolSlot, grid);
+
+  const chips = { caption: null };
+  let toolKey = '';
+
+  function viewLog() {
+    fetch(`/api/projects/${pid}/log`, { headers: { 'X-Token': TOKEN } }).then((r) => r.text()).then((text) => {
+      const m = openModal(h('div', {}, h('div', { class: 'mhead' }, h('h2', {}, 'Details'), h('button', { class: 'btn icon ghost', onclick: () => m.close() }, icon('x'))),
+        h('pre', { style: { whiteSpace: 'pre-wrap', fontSize: '12px', color: 'var(--muted)', maxHeight: '60vh', overflow: 'auto' } }, text || 'Nothing logged yet.')), { wide: true });
+    });
+  }
+
+  function paintHead() {
+    head.replaceChildren(
+      h('a', { class: 'btn ghost small', href: '#/' }, icon('arrowLeft', 16), 'Projects'),
+      h('h1', {}, p.title),
+      h('button', { class: 'btn small', onclick: () => api('POST', `/api/projects/${pid}/open-folder`, {}).catch((e) => toast(e.message, true)) }, icon('folder', 16), 'Open folder'),
+      h('button', { class: 'btn small danger', onclick: async () => {
+        if (!confirm('Delete this project and its clips?')) return;
+        try { await api('DELETE', '/api/projects/' + pid); location.hash = '#/'; } catch (e) { toast(e.message, true); }
+      } }, icon('trash', 16), 'Delete'));
+    meta.textContent = [p.source_name, p.duration ? fmtDur(p.duration) + ' long' : null, p.clips.length ? `${p.clips.length} clips found` : null].filter(Boolean).join(' · ');
+  }
+
+  function stepsFor() {
+    const list = [];
+    if (p.source_url) list.push(['download', 'Download']);
+    list.push(['transcribe', 'Transcribe'], ['highlights', 'Find clips']);
+    return list;
+  }
+
+  const refs = {};
+  function paintStatus() {
+    const busyAnalyze = p.status === 'queued' || p.status === 'analyzing';
+    const busyRender = p.status === 'rendering';
+    const key = [p.status, p.error && p.error.slice(0, 60), p.stage].join('|');
+    if (refs.key !== key) {
+      refs.key = key;
+      statusSlot.replaceChildren();
+      if (busyAnalyze) {
+        const order = stepsFor().map((s) => s[0]);
+        const cur = order.indexOf(p.stage);
+        refs.bar = h('i'); refs.msg = h('span', { class: 'msg' }); refs.pct = h('span', { class: 'pctlabel' });
+        statusSlot.append(h('div', { class: 'card status-card' },
+          h('div', { class: 'steps' }, stepsFor().map(([k, label], i) => h('span', { class: 'step ' + (i < cur ? 'done' : i === cur ? 'active' : '') }, i < cur ? icon('check', 14) : i === cur ? h('span', { class: 'spinner', style: { width: '13px', height: '13px', borderWidth: '2px' } }) : null, label))),
+          h('div', { class: 'bar' }, refs.bar),
+          h('div', { class: 'status-row' }, refs.msg, h('div', { style: { display: 'flex', gap: '12px', alignItems: 'center' } }, refs.pct,
+            h('button', { class: 'btn small', onclick: () => api('POST', `/api/projects/${pid}/cancel`, {}).catch((e) => toast(e.message, true)) }, 'Cancel')))));
+      } else if (busyRender) {
+        refs.bar = h('i'); refs.msg = h('span', { class: 'msg' }); refs.pct = h('span', { class: 'pctlabel' });
+        statusSlot.append(h('div', { class: 'card' }, h('div', { class: 'bar' }, refs.bar),
+          h('div', { class: 'status-row' }, h('span', { style: { display: 'flex', gap: '10px', alignItems: 'center' } }, h('span', { class: 'spinner' }), refs.msg),
+            h('div', { style: { display: 'flex', gap: '12px', alignItems: 'center' } }, refs.pct,
+              h('button', { class: 'btn small', onclick: () => api('POST', `/api/projects/${pid}/cancel`, {}).catch((e) => toast(e.message, true)) }, 'Cancel')))));
+      } else if (p.status === 'error' || p.status === 'cancelled' || p.error) {
+        const cancelled = p.status === 'cancelled';
+        statusSlot.append(h('div', { class: 'err' }, icon(cancelled ? 'x' : 'alert', 22), h('div', {},
+          h('p', {}, cancelled ? 'This project was cancelled.' : (p.error || 'Something went wrong.')),
+          h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
+            !p.clips.length ? h('button', { class: 'btn small primary', onclick: async () => { try { p = await api('POST', `/api/projects/${pid}/retry`, {}); paint(); } catch (e) { toast(e.message, true); } } }, icon('refresh', 15), 'Try again') : null,
+            h('button', { class: 'btn small', onclick: viewLog }, 'Show details')))));
+      }
+    }
+    if (refs.bar && (busyAnalyze || busyRender)) {
+      const pct = Math.round((p.progress || 0) * 100);
+      refs.bar.style.width = pct + '%';
+      refs.pct.textContent = pct + '%';
+      refs.msg.textContent = p.message || STAGES[p.stage] || '';
+    }
+  }
+
+  function paintToolbar() {
+    if (!p.clips.length) { toolSlot.replaceChildren(); toolKey = ''; return; }
+    const e = p.export;
+    const key = 'tools';
+    if (toolKey !== key) {
+      toolKey = key;
+      const post = async (patch) => {
+        try { p = await api('POST', `/api/projects/${pid}/export-settings`, patch); paintCards(); } catch (err) { toast(err.message, true); }
+      };
+      chips.caption = styleChips(e.caption_style, (v) => post({ caption_style: v }));
+      toolSlot.replaceChildren(h('div', { class: 'card toolbar' },
+        h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Captions'), chips.caption.el),
+        h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Framing'), (() => { const s = selectField('', REFRAMES, e.reframe, (v) => post({ reframe: v })); s.querySelector('label').remove(); return s; })()),
+        h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Quality'), (() => { const s = selectField('', RESES, e.res, (v) => post({ res: v })); s.querySelector('label').remove(); return s; })()),
+        toggle('Hook title', e.hook, (v) => post({ hook: v })),
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn primary', id: 'export-all', onclick: async () => {
+          try { p = await api('POST', `/api/projects/${pid}/export`, {}); paint(); } catch (err) { toast(err.message, true); }
+        } }, icon('download', 17), 'Export all')));
+    } else {
+      chips.caption.set(e.caption_style);
+    }
+    const btn = document.getElementById('export-all');
+    if (btn) btn.disabled = running(p);
+  }
+
+  function paintCards() {
+    while (cards.length < p.clips.length) {
+      const c = clipCard(cards.length);
+      cards.push(c); grid.append(c.root);
+    }
+    cards.forEach((c, i) => c.update());
+  }
+
+  function clipCard(idx) {
+    const get = () => p.clips[idx];
+    const rank = h('div', { class: 'rank' }, '#' + (idx + 1));
+    const dur = h('div', { class: 'dur' });
+    const phone = h('div', { class: 'phone' });
+    const ringNum = h('span'); const ring = h('div', { class: 'ring' }, ringNum);
+    const titleIn = h('textarea', { class: 'edit t', rows: 1, maxlength: 120, 'aria-label': 'Clip title' });
+    const hookIn = h('textarea', { class: 'edit k', rows: 1, maxlength: 120, placeholder: 'Hook text shown at the start', 'aria-label': 'Hook text' });
+    [titleIn, hookIn].forEach((el) => {
+      el.addEventListener('input', () => autosize(el));
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } });
+    });
+    const startIn = h('input', { type: 'text', 'aria-label': 'Start time' });
+    const endIn = h('input', { type: 'text', 'aria-label': 'End time' });
+    const why = h('details', { class: 'why' });
+    const tags = h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } });
+    const actions = h('div', { class: 'actions' });
+    const errEl = h('div', { class: 'hint', style: { color: 'var(--bad)', display: 'none', overflowWrap: 'anywhere' } });
+    let mediaKey = '', actionKey = '', whyKey = '', pctEl = null;
+
+    async function patch(body) {
+      try {
+        const c = await api('POST', `/api/projects/${pid}/clips/${idx}`, body);
+        p.clips[idx] = c; update();
+      } catch (e) { toast(e.message, true); update(true); }
+    }
+    titleIn.addEventListener('change', () => patch({ title: titleIn.value }));
+    hookIn.addEventListener('change', () => patch({ hook: hookIn.value }));
+    const commitTimes = () => {
+      const s = parseClock(startIn.value), e = parseClock(endIn.value);
+      if (s == null || e == null) { toast('Use a time like 1:23 or 83.5', true); return update(true); }
+      patch({ start: s, end: e });
+    };
+    startIn.addEventListener('change', commitTimes); endIn.addEventListener('change', commitTimes);
+
+    const exportBtn = (label, primary) => h('button', { class: 'btn small' + (primary ? ' primary' : ''), onclick: async () => {
+      try { p = await api('POST', `/api/projects/${pid}/export`, { indexes: [idx] }); paint(); } catch (e) { toast(e.message, true); }
+    } }, icon('download', 15), label);
+    const previewBtn = () => h('button', { class: 'btn small ghost', onclick: () => previewSource(pid, get()) }, icon('play', 14), 'Preview cut');
+
+    function update(force) {
+      const c = get();
+      if (!c) return;
+      rank.textContent = '#' + (idx + 1);
+      dur.textContent = fmtDur(c.end - c.start);
+      ring.style.setProperty('--v', Math.round(c.score));
+      ring.style.setProperty('--c', scoreColor(c.score));
+      ringNum.textContent = Math.round(c.score);
+      setVal(titleIn, c.title || ''); setVal(hookIn, c.hook || '');
+      requestAnimationFrame(() => { autosize(titleIn); autosize(hookIn); });
+      setVal(startIn, fmtClock(c.start)); setVal(endIn, fmtClock(c.end));
+      if (force) { startIn.value = fmtClock(c.start); endIn.value = fmtClock(c.end); }
+
+      // media area
+      const poster = mediaUrl(`/media/${pid}/thumb`, { s: c.start });
+      if (c.render === 'done' && c.file) {
+        const k = 'done|' + c.file;
+        if (mediaKey !== k) {
+          mediaKey = k; pctEl = null;
+          phone.replaceChildren(rank, dur, h('video', { controls: true, playsinline: true, preload: 'metadata', poster, src: mediaUrl(`/media/${pid}/clip/${idx}`, { v: c.file }) }));
+        }
+      } else {
+        const k = `thumb|${c.start}|${c.render}`;
+        if (mediaKey !== k) {
+          mediaKey = k;
+          let over;
+          if (c.render === 'queued' || c.render === 'rendering') {
+            pctEl = h('b', { class: 'pctlabel' });
+            over = h('div', { class: 'over' }, h('span', { class: 'spinner' }), pctEl, h('span', {}, c.render === 'queued' ? 'Waiting...' : 'Exporting'));
+          } else if (c.render === 'error') {
+            pctEl = null;
+            over = h('div', { class: 'over' }, icon('alert', 24), h('span', {}, 'Export failed'));
+          } else {
+            pctEl = null;
+            over = h('div', { class: 'over light' }, h('button', { class: 'btn icon', style: { borderRadius: '50%', width: '46px', height: '46px', background: 'rgba(255,255,255,.18)', backdropFilter: 'blur(6px)' }, onclick: () => previewSource(pid, get()), 'aria-label': 'Preview the cut' }, icon('play', 20)));
+          }
+          phone.replaceChildren(h('img', { src: poster, alt: '', onerror: (e) => e.target.remove() }), rank, dur, over);
+        }
+        if (pctEl) pctEl.textContent = Math.round((c.pct || 0) * 100) + '%';
+      }
+
+      // tags + actions
+      const akey = [c.render, c.stale, c.file, c.error].join('|');
+      if (actionKey !== akey) {
+        actionKey = akey;
+        const busy = c.render === 'queued' || c.render === 'rendering';
+        fill(tags,
+          c.stale ? h('span', { class: 'tag warn' }, 'Edited: export again to apply') : null,
+          c.render === 'done' && !c.stale ? h('span', { class: 'tag good' }, icon('check', 13), 'Exported' + (c.layout ? ' · ' + ({ face: 'face-tracked', fit: 'blurred fit', center: 'centered' }[c.layout] || c.layout) : '')) : null,
+          c.render === 'error' ? h('span', { class: 'tag bad', title: c.error }, 'Export failed') : null);
+        actions.replaceChildren();
+        if (busy) actions.append(h('button', { class: 'btn small', disabled: true }, 'Exporting...'));
+        else if (c.render === 'done') actions.append(
+          h('a', { class: 'btn small' + (c.stale ? '' : ' primary'), href: mediaUrl(`/media/${pid}/clip/${idx}`, { dl: 1 }), download: '' }, icon('download', 15), 'Download'),
+          exportBtn('Re-export', c.stale), previewBtn());
+        else actions.append(exportBtn(c.render === 'error' ? 'Try again' : 'Export clip', true), previewBtn());
+      }
+      errEl.textContent = c.render === 'error' ? (c.error || 'Export failed.') : '';
+      errEl.style.display = errEl.textContent ? '' : 'none';
+
+      // why
+      const wkey = [c.reason, JSON.stringify(c.scores)].join('|');
+      if (whyKey !== wkey) {
+        whyKey = wkey;
+        const subs = ['hook', 'flow', 'value', 'trend'].filter((k) => c.scores && c.scores[k] != null);
+        fill(why, h('summary', {}, 'Why this clip?'),
+          c.reason ? h('p', {}, c.reason) : null,
+          subs.map((k) => h('div', { class: 'sub' }, h('span', {}, k[0].toUpperCase() + k.slice(1)), h('div', { class: 'b' }, h('i', { style: { width: Math.max(0, Math.min(100, c.scores[k])) + '%' } })), h('span', {}, Math.round(c.scores[k])))),
+          !subs.length && !c.reason ? h('p', {}, 'Picked by the basic scorer (pace, pauses, hook words).') : null);
+      }
+    }
+
+    const root = h('article', { class: 'clip' }, phone,
+      h('div', { class: 'cbody' },
+        h('div', { class: 'crow' },
+          h('div', { class: 'ring-wrap' }, ring, h('small', {}, 'Score')),
+          h('div', { class: 'titles' }, titleIn, hookIn)),
+        h('div', { class: 'times' },
+          h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'Start'), startIn),
+          h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'End'), endIn)),
+        why, tags, errEl, actions));
+    return { root, update };
+  }
+
+  function paint() { paintHead(); paintStatus(); paintToolbar(); paintCards(); }
+
+  async function tick() {
+    if (dead || busyFetch || !p) return;
+    if (!running(p) && !p.clips.some((c) => c.render === 'queued' || c.render === 'rendering')) return;
+    busyFetch = true;
+    try { const next = await api('GET', '/api/projects/' + pid); if (!dead) { p = next; paint(); } }
+    catch (e) { /* server busy; try next tick */ }
+    busyFetch = false;
+  }
+
+  return {
+    root,
+    async start() {
+      try { p = await api('GET', '/api/projects/' + pid); }
+      catch (e) { root.replaceChildren(h('div', { class: 'err' }, icon('alert', 22), h('div', {}, h('p', {}, e.message), h('a', { class: 'btn small', href: '#/' }, 'Back to projects')))); return; }
+      paint();
+      timer = setInterval(tick, 1000);
+    },
+    destroy() { dead = true; clearInterval(timer); },
+  };
+}
+
+function previewSource(pid, clip) {
+  const v = h('video', { controls: true, playsinline: true, src: mediaUrl(`/media/${pid}/source`) });
+  const note = h('div', { class: 'hint', style: { marginTop: '10px' } }, 'This is the original video, not cropped or captioned. Export the clip to see the final version.');
+  v.addEventListener('loadedmetadata', () => { v.currentTime = clip.start; v.play().catch(() => {}); });
+  v.addEventListener('timeupdate', () => { if (v.currentTime >= clip.end) { v.currentTime = clip.start; } });
+  v.addEventListener('error', () => { note.textContent = "Your browser can't play this video format, so there's no preview. Exporting still works."; });
+  const m = openModal(h('div', {}, h('div', { class: 'mhead' }, h('h2', {}, 'Preview the cut'), h('button', { class: 'btn icon ghost', onclick: () => m.close() }, icon('x'))), v, note), { wide: true, onClose: () => { v.pause(); v.removeAttribute('src'); v.load(); } });
+}
+
+/* ------------------------------------------------------------------ router */
+let view = null;
+function route() {
+  if (view && view.destroy) view.destroy();
+  const m = location.hash.match(/^#\/p\/([0-9a-f]{10})/);
+  view = m ? projectView(m[1]) : homeView();
+  $app.replaceChildren(view.root);
+  window.scrollTo(0, 0);
+  view.start();
+}
+// a missed drop must not make the browser navigate away to the video file
+['dragover', 'drop'].forEach((ev) => window.addEventListener(ev, (e) => e.preventDefault()));
+window.addEventListener('hashchange', route);
+refreshStatus(); setInterval(refreshStatus, 30000);
+route();
+})();

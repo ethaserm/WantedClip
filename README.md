@@ -2,13 +2,38 @@
 
 A free, local alternative to [Opus Clip](https://www.opus.pro/). Give it a long video; it gives you
 short vertical clips (9:16) with the speaker kept in frame, animated captions and a hook title.
-No subscription, no upload: it runs on your own PC.
+No subscription, no upload to anyone's servers: it runs on your own computer.
+
+It comes as a **point-and-click app** (opens in your browser, no commands) and as a command-line tool.
 
 ```
-long video ──► Whisper ──► LLM picks highlights ──► face-tracking reframe ──► captions ──► clip_01.mp4 …
+long video ──► Whisper ──► AI picks highlights ──► face-tracking reframe ──► captions ──► clip_01.mp4 …
               (words +     (hook / flow / value /     (smooth, camera-          (word-by-word
                timings)      trend score each)          operator style)           highlight)
 ```
+
+## Use the app (no commands)
+
+**Windows**
+
+1. Install ffmpeg once: open a terminal and run `winget install Gyan.FFmpeg`, then close it.
+2. Install [Python](https://www.python.org/downloads/) if you don't have it (tick **"Add python.exe to PATH"**).
+3. Unzip this folder anywhere and **double-click `Start FreeOpusClip.bat`**.
+   The first time it installs what it needs (a few minutes). Then the app opens in your browser.
+
+**Mac / Linux:** install ffmpeg (`brew install ffmpeg` / `sudo apt install ffmpeg`), then run `./start.sh`.
+
+In the app: drop a video in (or paste a YouTube link), click **Get clips**, wait for the progress bar,
+and download your clips. Keep the black window open while you use it; close it to stop the app.
+
+What you can do in it:
+
+- Pick how many clips, how long they should be, and what to look for ("funny moments", "money advice"...).
+- See each clip's score (hook / flow / value / trend) and why it was picked.
+- Trim a clip's start and end, rename it, edit its hook text, then re-export just that clip.
+- Choose caption style, framing (follow the face / center / blurred background) and quality for all clips.
+- Preview the cut before exporting, then download, or open the folder where everything is saved
+  (`FreeOpusClip` in your user folder).
 
 ## What it copies from Opus Clip (and what it doesn't)
 
@@ -17,61 +42,39 @@ private API is used.
 
 | Opus Clip feature | Here |
 |---|---|
-| AI curation / ClipAnything | An LLM reads the transcript and picks self-contained, hook-first moments. `--find "funny moments"` steers it. |
+| AI curation / ClipAnything | An LLM reads the transcript and picks self-contained, hook-first moments. "What should we look for?" steers it. |
 | Virality score | Each clip gets 0-100 scores for **hook, flow, value, trend** plus a combined score. Opus's real formula isn't public; the weights here (35/25/25/15) are my guess. |
 | AI reframe | Follows the speaker's face with smooth panning, hard cuts when the subject jumps, and groups nearby faces. No face found? It uses a blurred "fit" layout instead (good for gameplay and screen recordings). |
 | Animated captions | Word-by-word highlighted captions (3 styles) burned in with ffmpeg. |
 | Hook title | A title card for the first 3 s, written by the LLM. |
-| Works with no AI at all | `--llm none` uses a built-in heuristic scorer. Weaker, but zero setup. |
+| Works with no AI at all | "Basic" mode uses a built-in scorer. Weaker, but zero setup. |
 
 **Not built yet:** active-speaker detection and split-screen for 2+ people, B-roll, emoji, dubbing,
-publishing/scheduling, a timeline editor (edit `highlights.json` instead, see below).
+publishing/scheduling.
 
-## Install (Windows)
+## Who picks the highlights
 
-1. Install ffmpeg, then open a **new** terminal: `winget install Gyan.FFmpeg`
-2. Install Python 3.10-3.12 if you don't have it.
-3. In this folder: `pip install -r requirements.txt`
-4. For free local highlight picking, have [Ollama](https://ollama.com) running with any chat model
-   (`ollama pull llama3.1:8b`). It auto-picks one you've already installed.
+| Option | Cost | Notes |
+|---|---|---|
+| Smart: local AI | free, private | Needs [Ollama](https://ollama.com) running with any chat model (`ollama pull llama3.1:8b`). The app auto-picks one you've installed. If Ollama isn't running it falls back to Basic. |
+| Smart: online AI (Groq) | free tier | Paste a free key from console.groq.com in **Settings**. Stored only on your computer. |
+| Basic | free | No AI. Scores moments by hook words, pace and pauses. |
 
-## Use
+Speed tips for laptops: leave speech recognition on **Fast**, and export at **720×1280**.
+Transcription is the slow part and is saved, so re-exporting is quick. The first run downloads the
+speech model (a few hundred MB).
+
+## Command line (optional)
 
 ```bash
-# 1. just look at which clips it would make (transcribes, picks, doesn't render)
-python -m freeopusclip "C:\videos\podcast.mp4" --dry-run
-
-# 2. render them
-python -m freeopusclip "C:\videos\podcast.mp4"
-
-# more control
+python -m freeopusclip "C:\videos\podcast.mp4" --dry-run        # just show which clips it would make
+python -m freeopusclip "C:\videos\podcast.mp4"                  # render them
 python -m freeopusclip video.mp4 -n 8 --min 25 --max 50 --find "surprising facts" --caption-style green
-python -m freeopusclip "https://youtu.be/..." --llm none          # URL needs: pip install yt-dlp
+python -m freeopusclip "https://youtu.be/..." --llm none        # basic mode
 ```
 
-Output goes to `output/<video name>/`: `clip_01_<title>.mp4`, `highlights.json` (scores, reasons),
-`transcript.json`, `clips.json`.
-
-**Fixing a cut by hand:** open `highlights.json`, change a clip's `start` / `end` (seconds), then run
-the same command again. It reuses your edited file and the cached transcript, so only rendering reruns.
-(`--redo` throws the caches away.)
-
-### Who picks the highlights (`--llm`)
-
-| Value | Cost | Notes |
-|---|---|---|
-| `ollama` (default) | free, local | Needs Ollama running. Falls back to heuristics automatically if it isn't. |
-| `groq`, `cerebras`, `openrouter` | free tiers | Set `GROQ_API_KEY` / `CEREBRAS_API_KEY` / `OPENROUTER_API_KEY`. Default model names may go stale: override with `--llm-model`. |
-| `openai` | varies | Any OpenAI-compatible server: `--llm-base-url`, `--llm-model`, key in `OPENAI_API_KEY`. |
-| `none` | free | Heuristic scorer, no AI. |
-
-### Speed and quality
-
-- Transcription is the slow part (cached after the first run). `--whisper-model base` is faster,
-  `medium`/`large-v3` more accurate. The GPU is tried first and falls back to CPU if its libraries are
-  missing (or force it with `--device cpu`).
-- `--size 720x1280` renders faster than the default 1080x1920.
-- Captions use the font named by `--font` (default Arial; try `Impact`).
+Output goes to `output/<video name>/`. Edit `highlights.json` (clip start/end seconds) and run the same
+command again to re-render with your edits. See `python -m freeopusclip --help` for everything.
 
 ## How it picks clips
 
@@ -87,19 +90,22 @@ pip install pytest && python -m pytest
 
 ## Status
 
-What has been verified (46 automated tests, plus manual checks on a synthetic video):
+What has been verified (56 automated tests, plus manual checks):
 
-- Highlight selection, JSON parsing, caption timing/escaping, camera-path smoothing, the whole
-  pipeline through real ffmpeg (clip size, audio, duration), caching and hand-edited highlights.
-- Face-following on a video where a portrait photo slides across a wide frame and cuts back, using the
-  Haar fallback detector. The crop stayed on the face and the captions rendered correctly.
+- Highlight selection, JSON parsing, caption timing, camera-path smoothing, and the whole pipeline
+  through real ffmpeg (clip size, audio, duration), caching and hand-edited highlights.
+- The app's server: upload, progress, export, trimming, stale detection, seeking, deleting, and
+  security checks (it only answers to this computer and needs a per-session token).
+- The app's screens, driven in a real browser (Chromium) with a fake transcript and fake AI.
+- Face-following on a video where a portrait photo slides across a wide frame and cuts back.
 
 **Not yet run for real** (the test machine couldn't reach these), so expect to report bugs:
 
-- Actual Whisper transcription (and GPU mode), actual Ollama/Groq/etc. calls with real models.
-  The LLM paths are tested with a fake model only.
+- Actual Whisper transcription, and actual Ollama/Groq calls with real models.
 - The YuNet face detector (the default; downloads a ~230 KB model on first use). Only the Haar
   fallback was exercised.
+- Playing exported clips inside the app in Chrome/Edge (the test browser can't decode H.264),
+  and the native "Choose a video" file picker.
 - Windows specifics (fonts, paths).
 
 Only clip videos you have the rights to use.

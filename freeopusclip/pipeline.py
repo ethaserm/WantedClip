@@ -1,8 +1,13 @@
-"""The whole job: transcribe -> find highlights -> reframe + caption + cut."""
+"""The whole job: transcribe -> find highlights -> reframe + caption + cut.
+
+`analyze()` and `render_clips()` are the two halves (the GUI calls them separately);
+`process()` runs both, which is what the command line does.
+"""
 from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path
 
 from .highlights import Clip, fmt_ts, find_highlights
@@ -10,6 +15,10 @@ from .llm import LLMError, make_llm
 from .media import ffmpeg_has_filter, probe, require_ffmpeg
 from .render import RenderOptions, render_clip
 from .transcribe import transcribe
+
+
+class Cancelled(Exception):
+    """Raise from a progress callback to stop the current job."""
 
 
 def _slug(text: str) -> str:
@@ -23,18 +32,24 @@ def _load_json(path: Path):
         return None
 
 
-def process(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: float = 60,
+def _emit(progress, stage: str, frac: float, msg: str = "") -> None:
+    if progress:
+        progress(stage, max(0.0, min(1.0, frac)), msg)
+
+
+def analyze(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: float = 60,
             find: str = "", whisper_model: str = "small", language: str | None = None,
             device: str = "auto", llm_provider: str = "ollama", llm_model: str | None = None,
             llm_base_url: str | None = None, llm_api_key: str | None = None,
-            reframe: str = "auto", size: tuple[int, int] = (1080, 1920), caption_style: str = "pop",
-            font: str = "Arial", hook: bool = True, dry_run: bool = False, redo: bool = False,
-            log=print) -> list[dict]:
+            redo: bool = False, log=print, progress=None):
+    """Transcribe the video and pick the best clips. Returns (video_info, words, clips).
+
+    progress(stage, fraction, message) is called with stage 'transcribe' or 'highlights'.
+    """
     require_ffmpeg()
     info = probe(video)
     out = Path(out_dir)
-    work = out / ".work"
-    work.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     stat = Path(video).stat()
     source_key = {"size": stat.st_size, "mtime": int(stat.st_mtime)}
     log(f"Video: {Path(video).name}  {info.width}x{info.height}  {fmt_ts(info.duration)}")
@@ -45,9 +60,13 @@ def process(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
     if cached and cached.get("source") == source_key and cached.get("model") == whisper_model \
             and cached.get("requested_language") == language:
         log("Using cached transcript.json")
+        _emit(progress, "transcribe", 1.0, "Using the saved transcript")
         transcript = cached
     else:
-        transcript = transcribe(video, whisper_model, language, device, log)
+        _emit(progress, "transcribe", 0.0, "Listening to the video (first run downloads the speech model)")
+        transcript = transcribe(
+            video, whisper_model, language, device, log,
+            on_progress=lambda f: _emit(progress, "transcribe", f, "Turning speech into text"))
         transcript.update(source=source_key, requested_language=language)
         t_path.write_text(json.dumps(transcript, ensure_ascii=False), encoding="utf-8")
     words = transcript["words"]
@@ -70,45 +89,102 @@ def process(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
     if saved and saved.get("params") == params:
         log("Using existing highlights.json (edit it to change cuts; pass --redo to regenerate)")
         clips = [Clip.from_dict(c) for c in saved["clips"]]
+        _emit(progress, "highlights", 1.0, "Using the saved clip list")
     else:
         log(f"Finding highlights ({params['scorer']})...")
-        clips = find_highlights(words, info.duration or transcript.get("duration", 0), n, min_s, max_s,
-                                llm, find, log=log)
+        _emit(progress, "highlights", 0.0,
+              "Asking the AI for the best moments" if llm else "Scoring the best moments")
+        clips = find_highlights(
+            words, info.duration or transcript.get("duration", 0), n, min_s, max_s, llm, find,
+            log=log, on_progress=lambda f: _emit(progress, "highlights", f, "Asking the AI for the best moments"))
         h_path.write_text(json.dumps({"params": params, "clips": [c.to_dict() for c in clips]},
                                      indent=2, ensure_ascii=False), encoding="utf-8")
     if not clips:
-        raise SystemExit("Couldn't find any clip-worthy moments. Try a lower --min or another --llm.")
+        raise SystemExit("Couldn't find any clip-worthy moments. Try a shorter minimum length or another AI option.")
 
     log("\nTop clips:")
     for i, c in enumerate(clips, 1):
         log(f"  {i}. [{fmt_ts(c.start)}-{fmt_ts(c.end)}] {c.duration:4.0f}s  score {c.score:>5.1f}  {c.title}")
-    if dry_run:
-        log(f"\nDry run: wrote {h_path}. Remove --dry-run to render.")
-        return [c.to_dict() for c in clips]
+    return info, words, clips
 
-    # 3. render
+
+def get_detector(reframe: str, log=print):
+    """A face detector if the layout needs one, else None (falls back to the blurred layout)."""
+    if reframe not in ("auto", "face"):
+        return None
+    from .reframe import FaceDetector
+    try:
+        detector = FaceDetector(log=log)
+        log(f"Face detector: {detector.kind}")
+        return detector
+    except RuntimeError as e:
+        log(f"! {e}\n  Falling back to the blurred 'fit' layout (no speaker tracking).")
+        return None
+
+
+def render_clips(video: str, info, words: list[dict], clips: list[Clip], out_dir: str,
+                 indexes: list[int] | None = None, *, reframe: str = "auto",
+                 size: tuple[int, int] = (1080, 1920), caption_style: str = "pop",
+                 font: str = "Arial", hook: bool = True, detector=None, log=print,
+                 progress=None) -> list[dict]:
+    """Render the chosen clips (default: all). Returns [{"index", "file", "layout"}, ...].
+
+    progress(stage, fraction, message) is called with stage 'render' (fraction over all chosen clips).
+    """
+    out = Path(out_dir)
+    work = out / ".work"
+    work.mkdir(parents=True, exist_ok=True)
+    chosen = list(range(len(clips))) if indexes is None else list(indexes)
+
     has_ass = ffmpeg_has_filter("ass")
     if not has_ass:
         log("! This ffmpeg has no 'ass' filter (libass), so captions are skipped.")
     opts = RenderOptions(size=size, reframe=reframe, caption_style=caption_style, font=font,
                          hook=hook, captions_available=has_ass)
-    detector = None
-    if reframe in ("auto", "face"):
-        from .reframe import FaceDetector
-        try:
-            detector = FaceDetector(log=log)
-            log(f"Face detector: {detector.kind}")
-        except RuntimeError as e:
-            log(f"! {e}\n  Falling back to the blurred 'fit' layout (no speaker tracking).")
+    if detector is None:
+        detector = get_detector(reframe, log)
 
     results = []
-    for i, c in enumerate(clips, 1):
-        name = f"clip_{i:02d}"
+    for k, i in enumerate(chosen):
+        c = clips[i]
+        name = f"clip_{i + 1:02d}"
+        for old in out.glob(f"{name}_*.mp4"):  # drop earlier versions of this clip
+            try:
+                old.unlink()
+            except OSError:
+                pass
         file = out / f"{name}_{_slug(c.title)}.mp4"
+        if file.exists():  # couldn't delete it (still open in a player): use a fresh name
+            file = out / f"{name}_{_slug(c.title)}_{int(time.time())}.mp4"
         log(f"\nRendering {file.name} ...")
-        mode = render_clip(video, info, c, words, file, work, opts, detector, name, log)
+        mode = render_clip(
+            video, info, c, words, file, work, opts, detector, name, log,
+            on_progress=lambda f, k=k: _emit(progress, "render", (k + f) / len(chosen),
+                                             f"Exporting clip {k + 1} of {len(chosen)}"))
         log(f"  done ({mode} layout)")
-        results.append({**c.to_dict(), "file": file.name, "layout": mode})
+        results.append({"index": i, "file": file.name, "layout": mode})
+    return results
+
+
+def process(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: float = 60,
+            find: str = "", whisper_model: str = "small", language: str | None = None,
+            device: str = "auto", llm_provider: str = "ollama", llm_model: str | None = None,
+            llm_base_url: str | None = None, llm_api_key: str | None = None,
+            reframe: str = "auto", size: tuple[int, int] = (1080, 1920), caption_style: str = "pop",
+            font: str = "Arial", hook: bool = True, dry_run: bool = False, redo: bool = False,
+            log=print) -> list[dict]:
+    info, words, clips = analyze(
+        video, out_dir, n=n, min_s=min_s, max_s=max_s, find=find, whisper_model=whisper_model,
+        language=language, device=device, llm_provider=llm_provider, llm_model=llm_model,
+        llm_base_url=llm_base_url, llm_api_key=llm_api_key, redo=redo, log=log)
+    out = Path(out_dir)
+    if dry_run:
+        log(f"\nDry run: wrote {out / 'highlights.json'}. Remove --dry-run to render.")
+        return [c.to_dict() for c in clips]
+
+    rendered = render_clips(video, info, words, clips, out_dir, reframe=reframe, size=size,
+                            caption_style=caption_style, font=font, hook=hook, log=log)
+    results = [{**clips[r["index"]].to_dict(), "file": r["file"], "layout": r["layout"]} for r in rendered]
     (out / "clips.json").write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
     log(f"\nAll done. {len(results)} clips in {out.resolve()}")
     return results

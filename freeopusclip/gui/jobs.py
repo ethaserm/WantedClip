@@ -1,0 +1,287 @@
+"""Background worker: runs one analyze/export job at a time so a laptop isn't overloaded."""
+from __future__ import annotations
+
+import json
+import queue
+import threading
+import time
+import traceback
+from pathlib import Path
+
+from .. import pipeline
+from ..highlights import Clip
+from ..media import make_thumb, probe
+from ..pipeline import Cancelled
+from .store import RESOLUTIONS, Store, render_signature
+
+# where each engine stage sits on the project's 0-1 progress bar
+RANGES = {"download": (0.0, 0.08), "transcribe": (0.08, 0.72), "highlights": (0.72, 0.99)}
+
+
+def friendly(e: BaseException) -> str:
+    if isinstance(e, SystemExit):
+        return str(e.code)
+    if isinstance(e, ModuleNotFoundError):
+        return f"A required package is missing ({e.name}). Close this window and run Start FreeOpusClip again."
+    return f"{type(e).__name__}: {e}"
+
+
+class Manager:
+    def __init__(self, store: Store):
+        self.store = store
+        self.q: queue.Queue = queue.Queue()
+        self._events: dict[str, threading.Event] = {}
+        self._pending_cancel: set[str] = set()
+        self._last: dict[str, float] = {}
+        self._lock = threading.Lock()
+        self._detector = None
+        self._detector_kind: str | None = None
+        self._recover()
+        threading.Thread(target=self._loop, daemon=True, name="jobs").start()
+
+    # ------------------------------------------------------------------ public
+    def submit_analyze(self, pid: str) -> None:
+        self.store.update(pid, lambda p: p.update(
+            status="queued", stage="queued", progress=0.0, message="Waiting to start...", error=""))
+        self.q.put(("analyze", pid, None))
+
+    def submit_render(self, pid: str, indexes: list[int]) -> None:
+        def mark(p):
+            for i in indexes:
+                p["clips"][i].update(render="queued", pct=0, error="")
+            p.update(status="rendering", stage="render", progress=0.0, message="Waiting to export...", error="")
+        self.store.update(pid, mark)
+        self.q.put(("render", pid, list(indexes)))
+
+    def cancel(self, pid: str) -> None:
+        with self._lock:
+            ev = self._events.get(pid)
+            if ev is not None:
+                ev.set()
+            else:
+                self._pending_cancel.add(pid)
+
+    def busy(self, pid: str) -> bool:
+        with self._lock:
+            return pid in self._events
+
+    # ------------------------------------------------------------------ internals
+    def _recover(self) -> None:
+        """Jobs can't survive a restart: tidy anything that was in flight."""
+        for p in self.store.all():
+            if p["status"] not in ("queued", "analyzing", "rendering"):
+                continue
+
+            def fix(q):
+                for c in q.get("clips", []):
+                    if c.get("render") in ("queued", "rendering"):
+                        c.update(render="none", pct=0)
+                if q.get("clips"):
+                    q.update(status="ready", stage="done", progress=1.0)
+                else:
+                    q.update(status="error", error="This was interrupted when the app closed. Click Try again.")
+            self.store.update(p["id"], fix)
+
+    def _loop(self) -> None:
+        while True:
+            kind, pid, arg = self.q.get()
+            ev = threading.Event()
+            with self._lock:
+                self._events[pid] = ev
+                if pid in self._pending_cancel:
+                    self._pending_cancel.discard(pid)
+                    ev.set()
+            try:
+                if ev.is_set():
+                    raise Cancelled()
+                if kind == "analyze":
+                    self._analyze(pid, ev)
+                else:
+                    self._render(pid, arg, ev)
+            except Cancelled:
+                self._on_cancel(pid)
+            except (Exception, SystemExit) as e:  # noqa: BLE001
+                self._log(pid, traceback.format_exc())
+                self._on_error(pid, friendly(e))
+            finally:
+                with self._lock:
+                    self._events.pop(pid, None)
+
+    def _log(self, pid: str, text: str) -> None:
+        try:
+            with open(self.store.dir(pid) / "log.txt", "a", encoding="utf-8") as fh:
+                fh.write(f"[{time.strftime('%H:%M:%S')}] {text.rstrip()}\n")
+        except OSError:
+            pass
+
+    def _set(self, pid: str, force: bool = False, **fields) -> None:
+        now = time.time()
+        if not force and now - self._last.get(pid, 0) < 0.4:
+            return
+        self._last[pid] = now
+        self.store.update(pid, lambda p: p.update(fields))
+
+    def _on_cancel(self, pid: str) -> None:
+        def fix(p):
+            for c in p.get("clips", []):
+                if c.get("render") in ("queued", "rendering"):
+                    c.update(render="none", pct=0)
+            if p.get("clips"):
+                p.update(status="ready", stage="done", progress=1.0, message="", error="")
+            else:
+                p.update(status="cancelled", message="Cancelled.", error="")
+        self.store.update(pid, fix)
+
+    def _on_error(self, pid: str, msg: str) -> None:
+        def fix(p):
+            for c in p.get("clips", []):
+                if c.get("render") in ("queued", "rendering"):
+                    c.update(render="error", error=msg, pct=0)
+            p.update(status="error" if not p.get("clips") else "ready", error=msg, message="")
+        self.store.update(pid, fix)
+
+    def _get_detector(self, reframe: str, log):
+        if reframe not in ("auto", "face"):
+            return None
+        if self._detector is None and self._detector_kind != "failed":
+            self._detector = pipeline.get_detector(reframe, log)
+            if self._detector is None:
+                self._detector_kind = "failed"
+        return self._detector
+
+    # ------------------------------------------------------------------ jobs
+    def _download(self, pid: str, url: str, ev: threading.Event, log):
+        try:
+            import yt_dlp
+        except ImportError:
+            raise SystemExit("Downloading from a link needs yt-dlp. Run:  pip install yt-dlp")
+        dest = self.store.dir(pid) / "source"
+        dest.mkdir(exist_ok=True)
+
+        def hook(d):
+            if ev.is_set():
+                raise Cancelled()
+            if d.get("status") == "downloading":
+                total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                frac = (d.get("downloaded_bytes") or 0) / total if total else 0
+                lo, hi = RANGES["download"]
+                self._set(pid, stage="download", progress=lo + (hi - lo) * frac,
+                          message=f"Downloading the video ({int(frac * 100)}%)")
+
+        opts = {"format": "bv*[height<=1080]+ba/b[height<=1080]/b", "merge_output_format": "mp4",
+                "outtmpl": str(dest / "%(title).80s [%(id)s].%(ext)s"), "noplaylist": True,
+                "restrictfilenames": True, "progress_hooks": [hook], "quiet": True, "noprogress": True}
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            path = Path(ydl.prepare_filename(info)).with_suffix(".mp4")
+        if not path.exists():
+            files = sorted(dest.glob("*"), key=lambda f: f.stat().st_size, reverse=True)
+            if not files:
+                raise SystemExit("The download finished but no video file was found.")
+            path = files[0]
+        return str(path), info.get("title") or ""
+
+    def _analyze(self, pid: str, ev: threading.Event) -> None:
+        def log(text: str) -> None:
+            self._log(pid, text)
+
+        p = self.store.get(pid)
+        s, out = p["settings"], self.store.dir(pid)
+        self._set(pid, True, status="analyzing", stage="transcribe", progress=0.0,
+                  message="Getting ready...", error="")
+
+        src = p.get("source")
+        if not (src and Path(src).is_file()):
+            if not p.get("source_url"):
+                raise SystemExit("The video file isn't there any more. It may have been moved or deleted.")
+            self._set(pid, True, stage="download", message="Downloading the video...")
+            src, title = self._download(pid, p["source_url"], ev, log)
+            self.store.update(pid, lambda q: q.update(source=src, title=q.get("title") or title or "Video"))
+        if ev.is_set():
+            raise Cancelled()
+
+        info = probe(src)
+        self.store.update(pid, lambda q: q.update(duration=info.duration, width=info.width, height=info.height))
+
+        def progress(stage: str, frac: float, msg: str = "") -> None:
+            if ev.is_set():
+                raise Cancelled()
+            lo, hi = RANGES.get(stage, (0.0, 1.0))
+            self._set(pid, stage=stage, progress=lo + (hi - lo) * frac, message=msg, force=frac in (0.0, 1.0))
+
+        provider, key = "ollama", None
+        if s.get("llm") == "none":
+            provider = "none"
+        elif s.get("llm") == "groq":
+            provider, key = "groq", self.store.settings().get("groq_key") or None
+            if not key:
+                raise SystemExit("Add your Groq key in Settings (top right) first, or pick another highlight finder.")
+
+        _, _, clips = pipeline.analyze(
+            src, str(out), n=s["n"], min_s=s["min_s"], max_s=s["max_s"], find=s.get("find", ""),
+            whisper_model=s["whisper"], language=s.get("language") or None, llm_provider=provider,
+            llm_api_key=key, log=log, progress=progress)
+
+        dicts = [{**c.to_dict(), "render": "none", "pct": 0, "file": None, "layout": None, "error": ""}
+                 for c in clips]
+        for c in dicts:  # thumbnails are nice-to-have
+            make_thumb(src, c["start"] + 1.0, out / "thumbs" / f"{int(c['start'] * 10)}.jpg")
+        self._set(pid, True, status="ready", stage="done", progress=1.0, message="", clips=dicts)
+        if s.get("auto_render"):
+            self.submit_render(pid, list(range(len(dicts))))
+
+    def _render(self, pid: str, indexes: list[int], ev: threading.Event) -> None:
+        def log(text: str) -> None:
+            self._log(pid, text)
+
+        p = self.store.get(pid)
+        out, exp, src = self.store.dir(pid), p["export"], p.get("source")
+        if not (src and Path(src).is_file()):
+            raise SystemExit("The video file isn't there any more. It may have been moved or deleted.")
+        info = probe(src)
+        words = json.loads((out / "transcript.json").read_text(encoding="utf-8"))["words"]
+        clips = [Clip.from_dict(c) for c in p["clips"]]
+        detector = self._get_detector(exp["reframe"], log)
+        total = len(indexes)
+        self._set(pid, True, status="rendering", stage="render", progress=0.0,
+                  message=f"Exporting clip 1 of {total}")
+
+        for k, idx in enumerate(indexes):
+            if ev.is_set():
+                raise Cancelled()
+            self.store.update(pid, lambda q, idx=idx: q["clips"][idx].update(render="rendering", pct=0, error=""))
+
+            def progress(stage, frac, msg="", k=k, idx=idx):
+                if ev.is_set():
+                    raise Cancelled()
+                now = time.time()
+                if now - self._last.get(pid, 0) < 0.4 and frac < 1.0:
+                    return
+                self._last[pid] = now
+                overall = (k + frac) / total
+                self.store.update(pid, lambda q: (
+                    q.update(progress=overall, message=f"Exporting clip {k + 1} of {total}"),
+                    q["clips"][idx].update(pct=frac)))
+
+            try:
+                res = pipeline.render_clips(
+                    src, info, words, clips, str(out), [idx], reframe=exp["reframe"],
+                    size=RESOLUTIONS.get(exp.get("res", "1080"), (1080, 1920)),
+                    caption_style=exp["caption_style"], hook=bool(exp["hook"]), detector=detector,
+                    log=log, progress=progress)[0]
+            except Cancelled:
+                raise
+            except (Exception, SystemExit) as e:  # noqa: BLE001 - one bad clip shouldn't stop the rest
+                self._log(pid, traceback.format_exc())
+                msg = friendly(e)
+                self.store.update(pid, lambda q, idx=idx, msg=msg: q["clips"][idx].update(
+                    render="error", error=msg, pct=0))
+                continue
+
+            def done(q, idx=idx, res=res):
+                c = q["clips"][idx]
+                c.update(render="done", pct=1.0, file=res["file"], layout=res["layout"], error="",
+                         rendered_with=render_signature(c, q["export"]))
+            self.store.update(pid, done)
+
+        self._set(pid, True, status="ready", stage="done", progress=1.0, message="")

@@ -83,9 +83,9 @@ class OllamaLLM(_Base):
     def name(self) -> str:  # type: ignore[override]
         return f"ollama:{self.model}"
 
-    def ensure_ready(self) -> None:
+    def ensure_ready(self, timeout: float = 5) -> None:
         try:
-            tags = _request(f"{self.host}/api/tags", None, None, timeout=5)
+            tags = _request(f"{self.host}/api/tags", None, None, timeout=timeout)
         except LLMError as e:
             raise LLMError(
                 f"Can't reach Ollama at {self.host}. Open the Ollama app (or run `ollama serve`). ({e})"

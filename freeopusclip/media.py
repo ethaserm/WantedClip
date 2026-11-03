@@ -35,6 +35,20 @@ def ffmpeg_has_filter(name: str) -> bool:
     return any(line.split()[1:2] == [name] for line in out.splitlines())
 
 
+def make_thumb(src: str, t: float, dest, width: int = 540) -> bool:
+    """Save one frame of `src` at time `t` as a JPEG. Returns True on success."""
+    from pathlib import Path
+
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-ss", f"{max(0.0, t):.2f}", "-i", str(src),
+         "-frames:v", "1", "-vf", f"scale={width}:-2", "-q:v", "4", str(dest)],
+        capture_output=True,
+    )
+    return dest.exists() and dest.stat().st_size > 0
+
+
 def _fraction(text: str) -> float:
     try:
         if "/" in text:

@@ -1,0 +1,579 @@
+"""Local web server for the FreeOpusClip app. Only reachable from this computer."""
+from __future__ import annotations
+
+import argparse
+import json
+import mimetypes
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import urllib.parse
+import urllib.request
+import uuid
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from .. import __version__
+from ..llm import LLMError, OllamaLLM
+from ..media import ffmpeg_has_filter, make_thumb
+from . import jobs
+from .store import (CAPTION_STYLES, DEFAULTS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, WHISPER, Store,
+                    render_signature)
+
+STATIC = Path(__file__).parent / "static"
+PID = r"([0-9a-f]{10})"
+MAX_JSON = 1_000_000
+
+
+class ApiError(Exception):
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+# ---------------------------------------------------------------------------- app state
+
+class App:
+    def __init__(self, store: Store | None = None):
+        self.store = store or Store()
+        self.manager = jobs.Manager(self.store)
+        self.token = secrets.token_urlsafe(16)
+        self._status: tuple[float, dict] | None = None
+
+    # -- what the UI shows about this computer
+    def status(self) -> dict:
+        if self._status and time.time() - self._status[0] < 8:
+            return self._status[1]
+        ollama = {"ok": False, "model": None, "error": None}
+        try:
+            llm = OllamaLLM()
+            llm.ensure_ready(timeout=1.5)
+            ollama.update(ok=True, model=llm.model)
+        except LLMError as e:
+            ollama["error"] = str(e)
+        data = {
+            "version": __version__, "ffmpeg": shutil.which("ffmpeg") is not None,
+            "captions": shutil.which("ffmpeg") is not None and ffmpeg_has_filter("ass"),
+            "ollama": ollama, "groq_key": bool(self.store.settings().get("groq_key")),
+            "home": str(self.store.root),
+        }
+        self._status = (time.time(), data)
+        return data
+
+    # -- shaping data for the browser
+    def serialize(self, p: dict) -> dict:
+        out = dict(p)
+        exp = p.get("export", {})
+        clips = []
+        for c in p.get("clips", []):
+            c = dict(c)
+            c["stale"] = bool(c.get("render") == "done" and c.get("rendered_with") != render_signature(c, exp))
+            c.pop("rendered_with", None)
+            clips.append(c)
+        out["clips"] = clips
+        name = None
+        if p.get("source"):
+            f = Path(p["source"])
+            name = f.name
+            if f.parent == self.store.uploads_dir.resolve():  # drop the internal "ab12cd34_" prefix
+                name = re.sub(r"^[0-9a-f]{8}_", "", name)
+        out["source_name"] = name
+        out.pop("source", None)
+        return out
+
+    def summary(self, p: dict) -> dict:
+        clips = p.get("clips", [])
+        return {
+            "id": p["id"], "title": p["title"], "status": p["status"], "stage": p.get("stage"),
+            "progress": p.get("progress", 0), "message": p.get("message", ""), "error": p.get("error", ""),
+            "duration": p.get("duration", 0), "created": p.get("created", 0), "clips": len(clips),
+            "exported": sum(1 for c in clips if c.get("render") == "done"),
+            "best": max((c["score"] for c in clips), default=None),
+            "thumb_start": clips[0]["start"] if clips else None,
+        }
+
+
+def clean_options(o: dict, base: dict) -> dict:
+    """Validate what the browser sent; anything odd falls back to the saved default."""
+    s = {k: v for k, v in base.items() if k != "groq_key"}
+    for key, allowed in (("whisper", WHISPER), ("llm", LLMS), ("caption_style", CAPTION_STYLES),
+                         ("reframe", REFRAMES), ("length", LENGTHS), ("res", RESOLUTIONS)):
+        if o.get(key) in allowed:
+            s[key] = o[key]
+    if isinstance(o.get("n"), (int, float)) and not isinstance(o.get("n"), bool):
+        s["n"] = int(max(1, min(20, o["n"])))
+    for key in ("hook", "auto_render"):
+        if isinstance(o.get(key), bool):
+            s[key] = o[key]
+    if isinstance(o.get("language"), str):
+        s["language"] = re.sub(r"[^a-zA-Z-]", "", o["language"])[:8]
+    s["find"] = str(o.get("find") or "").strip()[:200]
+    s["min_s"], s["max_s"] = LENGTHS[s["length"]]
+    return s
+
+
+def export_from(s: dict) -> dict:
+    return {"caption_style": s["caption_style"], "reframe": s["reframe"], "hook": bool(s["hook"]),
+            "res": s["res"]}
+
+
+def _clock(value) -> float:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        raise ApiError(400, "That time isn't a number.")
+    if v != v or v < 0 or v > 24 * 3600:
+        raise ApiError(400, "That time is out of range.")
+    return v
+
+
+# ---------------------------------------------------------------------------- HTTP handler
+
+class Handler(BaseHTTPRequestHandler):
+    app: App
+
+    def log_message(self, *args):  # keep the console quiet
+        pass
+
+    # -- plumbing
+    def _send(self, code: int, body: bytes, ctype: str, extra: dict | None = None) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, obj, code: int = 200) -> None:
+        self._send(code, json.dumps(obj).encode("utf-8"), "application/json")
+
+    def _body(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_JSON:
+            raise ApiError(413, "Request too large.")
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            data = json.loads(raw or b"{}")
+        except ValueError:
+            raise ApiError(400, "Bad request.")
+        return data if isinstance(data, dict) else {}
+
+    def _host_ok(self) -> bool:
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+        return host in ("127.0.0.1", "localhost")
+
+    def _authorized(self, qs: dict) -> bool:
+        sent = self.headers.get("X-Token") or (qs.get("t") or [""])[0]
+        return secrets.compare_digest(sent, self.app.token)
+
+    def _project(self, pid: str) -> dict:
+        p = self.app.store.get(pid)
+        if p is None:
+            raise ApiError(404, "That project doesn't exist any more.")
+        return p
+
+    def _clip_index(self, p: dict, idx: str) -> int:
+        i = int(idx)
+        if not 0 <= i < len(p.get("clips", [])):
+            raise ApiError(404, "No such clip.")
+        return i
+
+    # -- dispatch
+    def do_GET(self):
+        self._dispatch("GET")
+
+    do_HEAD = do_GET
+
+    def do_POST(self):
+        self._dispatch("POST")
+
+    def do_DELETE(self):
+        self._dispatch("DELETE")
+
+    def _dispatch(self, method: str) -> None:
+        try:
+            if not self._host_ok():
+                raise ApiError(403, "Not allowed.")
+            u = urllib.parse.urlsplit(self.path)
+            path, qs = urllib.parse.unquote(u.path), urllib.parse.parse_qs(u.query)
+            if method in ("GET", "HEAD"):
+                if path == "/":
+                    return self._index()
+                if path == "/ping":
+                    return self._send(200, b"freeopusclip", "text/plain")
+                if path.startswith("/static/"):
+                    return self._static(path[len("/static/"):])
+            if not path.startswith(("/api/", "/media/")):
+                raise ApiError(404, "Not found.")
+            if not self._authorized(qs):
+                self.close_connection = True
+                raise ApiError(403, "This page is out of date. Reload it.")
+            for m, rx, fn in ROUTES:
+                if (m == method or (m == "GET" and method == "HEAD")) and (hit := rx.fullmatch(path)):
+                    return fn(self, qs, *hit.groups())
+            raise ApiError(404, "Not found.")
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except ApiError as e:
+            self._json({"error": str(e)}, e.code)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+            try:
+                self._json({"error": "Something went wrong inside the app. Check the black window for details."}, 500)
+            except OSError:
+                pass
+
+    # -- pages
+    def _index(self) -> None:
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+        html = html.replace("__TOKEN__", self.app.token).replace("__VERSION__", __version__)
+        self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
+
+    def _static(self, name: str) -> None:
+        f = (STATIC / name).resolve()
+        if STATIC.resolve() not in f.parents or not f.is_file():
+            raise ApiError(404, "Not found.")
+        ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype.endswith("javascript"):
+            ctype += "; charset=utf-8"
+        self._send(200, f.read_bytes(), ctype)
+
+    def _send_file(self, path: Path, ctype: str | None = None, download: str | None = None,
+                   cache: str = "no-store") -> None:
+        """Serve a file with Range support (the browser needs it to scrub through videos)."""
+        size = path.stat().st_size
+        start, end, code = 0, size - 1, 200
+        rng = self.headers.get("Range")
+        if rng and (m := re.fullmatch(r"bytes=(\d*)-(\d*)", rng.strip())):
+            a, b = m.groups()
+            if a == "" and b != "":
+                start = max(0, size - int(b))
+            elif a != "":
+                start = int(a)
+                end = min(int(b), size - 1) if b else size - 1
+            if start > end or start >= size:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            code = 206
+        ctype = ctype or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", cache)
+        if code == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        if download:
+            self.send_header("Content-Disposition", f'attachment; filename="{download}"')
+        self.send_header("Content-Length", str(end - start + 1))
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        with open(path, "rb") as fh:
+            fh.seek(start)
+            left = end - start + 1
+            while left > 0:
+                chunk = fh.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
+
+    # -- api: status & settings
+    def h_status(self, qs):
+        self._json(self.app.status())
+
+    def h_settings_get(self, qs):
+        s = dict(self.app.store.settings())
+        s["groq_key_set"] = bool(s.pop("groq_key", ""))
+        self._json(s)
+
+    def h_settings_post(self, qs):
+        body = self._body()
+        patch = {}
+        if isinstance(body.get("groq_key"), str):
+            patch["groq_key"] = body["groq_key"].strip()[:200]
+        self.app.store.save_settings(patch)
+        self.app._status = None
+        self.h_settings_get(qs)
+
+    # -- api: picking a video
+    def h_browse(self, qs):
+        code = (
+            "import tkinter as tk\n"
+            "from tkinter import filedialog\n"
+            "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True)\n"
+            "print(filedialog.askopenfilename(title='Choose a video', filetypes=["
+            "('Videos', '*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.flv *.wmv *.mpg *.mpeg'), ('All files', '*.*')]))\n"
+        )
+        try:
+            r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=900,
+                               encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        except subprocess.TimeoutExpired:
+            raise ApiError(408, "The file picker was left open too long.")
+        lines = [ln for ln in r.stdout.splitlines() if ln.strip()]
+        if r.returncode != 0 and not lines:
+            raise ApiError(501, "Couldn't open the file picker on this computer. Drag your video into the box instead.")
+        self._json({"path": lines[-1].strip() if lines else ""})
+
+    def h_upload(self, qs):
+        name = re.sub(r"[^\w.\- ]+", "_", (qs.get("name") or ["video"])[0])[-120:] or "video"
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            raise ApiError(400, "Empty upload.")
+        dest = self.app.store.uploads_dir / f"{uuid.uuid4().hex[:8]}_{name}"
+        left = length
+        with open(dest, "wb") as fh:
+            while left > 0:
+                chunk = self.rfile.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                fh.write(chunk)
+                left -= len(chunk)
+        if left > 0:
+            dest.unlink(missing_ok=True)
+            raise ApiError(400, "The upload was cut off. Try again.")
+        self._json({"path": str(dest), "name": name})
+
+    def h_open_root(self, qs):
+        _open_folder(self.app.store.root)
+        self._json({"ok": True})
+
+    # -- api: projects
+    def h_projects_list(self, qs):
+        self._json([self.app.summary(p) for p in self.app.store.all()])
+
+    def h_projects_create(self, qs):
+        body = self._body()
+        store = self.app.store
+        path, url = str(body.get("path") or "").strip(), str(body.get("url") or "").strip()
+        if path:
+            f = Path(path)
+            if not f.is_file():
+                raise ApiError(400, "That video file wasn't found.")
+            source, title = str(f.resolve()), (str(body.get("title") or "") or f.stem)
+        elif re.match(r"https?://", url):
+            source, title = None, str(body.get("title") or "Video from link")
+        else:
+            raise ApiError(400, "Choose a video file or paste a link first.")
+        options = body.get("options") if isinstance(body.get("options"), dict) else {}
+        s = clean_options(options, store.settings())
+        saved = {k: v for k, v in s.items() if k in DEFAULTS}
+        store.save_settings(saved)  # remember these as the next defaults (the topic prompt isn't kept)
+        p = store.create(title=title[:120], source=source, url=url or None, settings=s, export=export_from(s))
+        self.app.manager.submit_analyze(p["id"])
+        self._json(self.app.serialize(store.get(p["id"])), 201)
+
+    def h_project_get(self, qs, pid):
+        self._json(self.app.serialize(self._project(pid)))
+
+    def h_project_delete(self, qs, pid):
+        self._project(pid)
+        self.app.manager.cancel(pid)
+        for _ in range(50):
+            if not self.app.manager.busy(pid):
+                break
+            time.sleep(0.2)
+        self.app.store.delete(pid)
+        self._json({"ok": True})
+
+    def h_project_retry(self, qs, pid):
+        self._project(pid)
+        self.app.manager.submit_analyze(pid)
+        self._json(self.app.serialize(self.app.store.get(pid)))
+
+    def h_project_cancel(self, qs, pid):
+        self._project(pid)
+        self.app.manager.cancel(pid)
+        self._json({"ok": True})
+
+    def h_project_open(self, qs, pid):
+        self._project(pid)
+        _open_folder(self.app.store.dir(pid))
+        self._json({"ok": True})
+
+    def h_project_log(self, qs, pid):
+        self._project(pid)
+        f = self.app.store.dir(pid) / "log.txt"
+        text = f.read_text(encoding="utf-8", errors="replace")[-20000:] if f.exists() else ""
+        self._send(200, text.encode("utf-8"), "text/plain; charset=utf-8")
+
+    def h_project_export_settings(self, qs, pid):
+        p = self._project(pid)
+        body = self._body()
+        cur = p["export"]
+        merged = clean_options({**cur, **body}, {**DEFAULTS, **p["settings"]})
+        new = export_from(merged)
+        self.app.store.update(pid, lambda q: q.update(export=new))
+        self._json(self.app.serialize(self.app.store.get(pid)))
+
+    def h_clip_patch(self, qs, pid, idx):
+        p = self._project(pid)
+        i = self._clip_index(p, idx)
+        body = self._body()
+        c = p["clips"][i]
+        start = _clock(body["start"]) if "start" in body else c["start"]
+        end = _clock(body["end"]) if "end" in body else c["end"]
+        if p.get("duration"):
+            end = min(end, float(p["duration"]))
+        if end - start < 3:
+            raise ApiError(400, "A clip needs to be at least 3 seconds long.")
+        if end - start > 300:
+            raise ApiError(400, "Clips can be at most 5 minutes long.")
+        title = str(body["title"])[:120] if "title" in body else c.get("title", "")
+        hook = str(body["hook"])[:120] if "hook" in body else c.get("hook", "")
+
+        def apply(q):
+            q["clips"][i].update(start=round(start, 2), end=round(end, 2), title=title, hook=hook)
+        self.app.store.update(pid, apply)
+        out = self.app.serialize(self.app.store.get(pid))
+        self._json(out["clips"][i])
+
+    def h_export(self, qs, pid):
+        p = self._project(pid)
+        if p["status"] in ("queued", "analyzing"):
+            raise ApiError(409, "Still finding clips. Try again in a moment.")
+        body = self._body()
+        if any(k in body for k in ("caption_style", "reframe", "hook", "res")):
+            merged = clean_options({**p["export"], **{k: body[k] for k in ("caption_style", "reframe", "hook", "res") if k in body}},
+                                   {**DEFAULTS, **p["settings"]})
+            self.app.store.update(pid, lambda q: q.update(export=export_from(merged)))
+        n = len(p["clips"])
+        wanted = body.get("indexes")
+        idxs = list(range(n)) if wanted is None else [i for i in wanted if isinstance(i, int) and 0 <= i < n]
+        busy = {i for i, c in enumerate(p["clips"]) if c.get("render") in ("queued", "rendering")}
+        idxs = [i for i in dict.fromkeys(idxs) if i not in busy]
+        if idxs:
+            self.app.manager.submit_render(pid, idxs)
+        self._json(self.app.serialize(self.app.store.get(pid)))
+
+    # -- media
+    def h_media_source(self, qs, pid):
+        p = self._project(pid)
+        f = Path(p.get("source") or "")
+        if not f.is_file():
+            raise ApiError(404, "The original video is gone.")
+        self._send_file(f)
+
+    def h_media_clip(self, qs, pid, idx):
+        p = self._project(pid)
+        c = p["clips"][self._clip_index(p, idx)]
+        f = self.app.store.dir(pid) / (c.get("file") or "-")
+        if not c.get("file") or not f.is_file():
+            raise ApiError(404, "This clip hasn't been exported yet.")
+        dl = f.name if (qs.get("dl") or [""])[0] == "1" else None
+        self._send_file(f, "video/mp4", download=dl, cache="private, max-age=60")
+
+    def h_media_thumb(self, qs, pid):
+        p = self._project(pid)
+        s = _clock((qs.get("s") or ["0"])[0])
+        src = p.get("source")
+        if not src or not Path(src).is_file():
+            raise ApiError(404, "No thumbnail.")
+        f = self.app.store.dir(pid) / "thumbs" / f"{int(s * 10)}.jpg"
+        if not f.exists() and not make_thumb(src, s + 1.0, f):
+            raise ApiError(404, "No thumbnail.")
+        self._send_file(f, "image/jpeg", cache="private, max-age=3600")
+
+
+ROUTES = [
+    ("GET", re.compile(r"/api/status"), Handler.h_status),
+    ("GET", re.compile(r"/api/settings"), Handler.h_settings_get),
+    ("POST", re.compile(r"/api/settings"), Handler.h_settings_post),
+    ("POST", re.compile(r"/api/browse"), Handler.h_browse),
+    ("POST", re.compile(r"/api/upload"), Handler.h_upload),
+    ("POST", re.compile(r"/api/open-folder"), Handler.h_open_root),
+    ("GET", re.compile(r"/api/projects"), Handler.h_projects_list),
+    ("POST", re.compile(r"/api/projects"), Handler.h_projects_create),
+    ("GET", re.compile(rf"/api/projects/{PID}"), Handler.h_project_get),
+    ("DELETE", re.compile(rf"/api/projects/{PID}"), Handler.h_project_delete),
+    ("POST", re.compile(rf"/api/projects/{PID}/retry"), Handler.h_project_retry),
+    ("POST", re.compile(rf"/api/projects/{PID}/cancel"), Handler.h_project_cancel),
+    ("POST", re.compile(rf"/api/projects/{PID}/open-folder"), Handler.h_project_open),
+    ("GET", re.compile(rf"/api/projects/{PID}/log"), Handler.h_project_log),
+    ("POST", re.compile(rf"/api/projects/{PID}/export-settings"), Handler.h_project_export_settings),
+    ("POST", re.compile(rf"/api/projects/{PID}/export"), Handler.h_export),
+    ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)"), Handler.h_clip_patch),
+    ("GET", re.compile(rf"/media/{PID}/source"), Handler.h_media_source),
+    ("GET", re.compile(rf"/media/{PID}/clip/(\d+)"), Handler.h_media_clip),
+    ("GET", re.compile(rf"/media/{PID}/thumb"), Handler.h_media_thumb),
+]
+
+
+def _open_folder(path: Path) -> None:
+    try:
+        if sys.platform.startswith("win"):
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        else:
+            subprocess.Popen(["xdg-open", str(path)])
+    except OSError:
+        raise ApiError(501, f"Couldn't open the folder. It is here: {path}")
+
+
+# ---------------------------------------------------------------------------- startup
+
+def make_server(app: App, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
+    handler = type("BoundHandler", (Handler,), {"app": app})
+    server = ThreadingHTTPServer((host, port), handler)
+    server.daemon_threads = True
+    return server
+
+
+def _already_running(port: int) -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/ping", timeout=0.7) as r:
+            return r.read() == b"freeopusclip"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(prog="freeopusclip.gui", description="Open the FreeOpusClip app.")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--no-browser", action="store_true", help="don't open the browser automatically")
+    args = ap.parse_args(argv)
+
+    if _already_running(args.port):
+        print("FreeOpusClip is already running; opening it in your browser.")
+        if not args.no_browser:
+            webbrowser.open(f"http://127.0.0.1:{args.port}/")
+        return
+
+    app = App()
+    server = None
+    for port in range(args.port, args.port + 20):
+        try:
+            server = make_server(app, port=port)
+            break
+        except OSError:
+            continue
+    if server is None:
+        sys.exit("Couldn't start: no free port found.")
+    url = f"http://127.0.0.1:{port}/"
+    print(f"\n  FreeOpusClip is running at {url}")
+    print(f"  Your projects are saved in: {app.store.root}")
+    if shutil.which("ffmpeg") is None:
+        print("\n  WARNING: ffmpeg was not found. Install it:  winget install Gyan.FFmpeg  (then restart this)")
+    print("\n  Leave this window open while you use the app. Close it to stop.\n")
+    if not args.no_browser:
+        threading.Timer(0.8, webbrowser.open, [url]).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
