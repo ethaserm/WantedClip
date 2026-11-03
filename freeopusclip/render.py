@@ -1,0 +1,126 @@
+"""Cut, reframe and caption one clip in a single pass (one ffmpeg decode -> Python -> one encode)."""
+from __future__ import annotations
+
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from .captions import build_ass, clip_words
+from .highlights import Clip
+from .media import VideoInfo
+from .reframe import FaceDetector, plan_reframe
+
+
+@dataclass
+class RenderOptions:
+    size: tuple[int, int] = (1080, 1920)
+    reframe: str = "auto"          # auto | face | center | fit
+    caption_style: str = "pop"     # pop | green | minimal | none
+    font: str = "Arial"
+    hook: bool = True
+    captions_available: bool = True  # False if ffmpeg has no libass
+
+
+def _compose_fit(frame: np.ndarray, out_w: int, out_h: int) -> np.ndarray:
+    """Whole frame centred over a blurred, zoomed copy of itself (for content without a face)."""
+    h, w = frame.shape[:2]
+    target = out_w / out_h
+    if w / h > target:
+        cw, ch = int(h * target), h
+    else:
+        cw, ch = w, int(w / target)
+    x0, y0 = (w - cw) // 2, (h - ch) // 2
+    small = cv2.resize(frame[y0:y0 + ch, x0:x0 + cw], (max(2, out_w // 8), max(2, out_h // 8)),
+                       interpolation=cv2.INTER_AREA)
+    small = cv2.GaussianBlur(small, (0, 0), 3)
+    canvas = (cv2.resize(small, (out_w, out_h), interpolation=cv2.INTER_LINEAR) * 0.55).astype(np.uint8)
+    fh = int(round(h * out_w / w))
+    fg = cv2.resize(frame, (out_w, fh), interpolation=cv2.INTER_AREA if w > out_w else cv2.INTER_LINEAR)
+    top = (out_h - fh) // 2
+    if top >= 0:
+        canvas[top:top + fh] = fg
+    else:  # source narrower than the output: just centre-crop it
+        canvas = cv2.resize(frame[y0:y0 + ch, x0:x0 + cw], (out_w, out_h))
+    return canvas
+
+
+def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_path: Path,
+                work: Path, opts: RenderOptions, detector: FaceDetector | None, name: str,
+                log=print) -> str:
+    """Render one clip to out_path. Returns the layout mode that was used."""
+    out_w, out_h = opts.size
+    dur = clip.end - clip.start
+    fps = 30 if info.fps >= 29 else max(1, int(round(info.fps)))
+    n_frames = max(1, int(round(dur * fps)))
+
+    plan = plan_reframe(src, info, clip.start, dur, fps, opts.size, opts.reframe, detector, log)
+
+    use_captions = opts.captions_available and opts.caption_style != "none"
+    use_hook = opts.captions_available and opts.hook and bool(clip.hook.strip())
+    ass_name = f"{name}.ass"
+    vf = None
+    if use_captions or use_hook:
+        cw = clip_words(words, clip.start, clip.end) if use_captions else []
+        (work / ass_name).write_text(
+            build_ass(cw, dur, opts.size, opts.caption_style if use_captions else "pop", opts.font,
+                      hook=clip.hook if use_hook else ""),
+            encoding="utf-8",
+        )
+        vf = f"ass={ass_name}"  # relative name + cwd=work avoids Windows drive-letter escaping
+
+    frame_bytes = info.width * info.height * 3
+    decoder = subprocess.Popen(
+        ["ffmpeg", "-v", "error", "-ss", f"{clip.start:.3f}", "-t", f"{dur:.3f}", "-i", src,
+         "-an", "-vf", f"fps={fps}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=frame_bytes,
+    )
+    enc_cmd = ["ffmpeg", "-y", "-v", "error",
+               "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{out_w}x{out_h}", "-framerate", str(fps),
+               "-i", "pipe:0", "-ss", f"{clip.start:.3f}", "-t", f"{dur:.3f}", "-i", src,
+               "-map", "0:v:0", "-map", "1:a:0?"]
+    if vf:
+        enc_cmd += ["-vf", vf]
+    enc_cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-shortest",
+                "-t", f"{dur:.3f}", str(out_path.resolve())]
+    err_path = work / f"{name}.ffmpeg.log"
+    with open(err_path, "wb") as err:
+        encoder = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stderr=err, cwd=str(work))
+        last = None
+        try:
+            for i in range(n_frames):
+                buf = decoder.stdout.read(frame_bytes)
+                if len(buf) == frame_bytes:
+                    last = np.frombuffer(buf, np.uint8).reshape(info.height, info.width, 3)
+                elif last is None:
+                    break  # decoder produced nothing
+                frame = last  # on early EOF repeat the final frame
+                if plan.mode == "fit":
+                    out = _compose_fit(frame, out_w, out_h)
+                else:
+                    x, y = int(plan.x0[min(i, len(plan.x0) - 1)]), int(plan.y0[min(i, len(plan.y0) - 1)])
+                    x = max(0, min(info.width - plan.cw, x))
+                    y = max(0, min(info.height - plan.ch, y))
+                    crop = frame[y:y + plan.ch, x:x + plan.cw]
+                    up = out_w > plan.cw
+                    out = cv2.resize(crop, (out_w, out_h),
+                                     interpolation=cv2.INTER_CUBIC if up else cv2.INTER_AREA)
+                encoder.stdin.write(out.tobytes())
+        except BrokenPipeError:
+            pass
+        finally:
+            decoder.stdout.close()
+            decoder.terminate()
+            decoder.wait()
+            try:
+                encoder.stdin.close()
+            except BrokenPipeError:
+                pass
+            encoder.wait()
+    if encoder.returncode != 0 or not out_path.exists():
+        tail = err_path.read_text(errors="replace")[-800:]
+        raise RuntimeError(f"ffmpeg failed while rendering {out_path.name}:\n{tail}")
+    return plan.mode

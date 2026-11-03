@@ -1,0 +1,50 @@
+import pytest
+
+from freeopusclip.llm import LLMError, extract_json, make_llm
+
+
+def test_plain_json():
+    assert extract_json('{"clips": []}') == {"clips": []}
+
+
+def test_code_fence_and_chatter():
+    text = 'Sure! Here you go:\n```json\n{"clips": [{"start_id": 1}]}\n```\nHope that helps.'
+    assert extract_json(text) == {"clips": [{"start_id": 1}]}
+
+
+def test_think_block_removed():
+    assert extract_json('<think>{"x": 1} hmm</think>{"clips": []}') == {"clips": []}
+
+
+def test_garbage_raises():
+    with pytest.raises(LLMError):
+        extract_json("no json here")
+
+
+def test_make_llm_none():
+    assert make_llm("none") is None
+
+
+def test_make_llm_needs_key(monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    with pytest.raises(LLMError, match="GROQ_API_KEY"):
+        make_llm("groq")
+
+
+def test_make_llm_groq_with_key(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "x")
+    assert make_llm("groq").model
+
+
+def test_complete_json_retries_on_bad_reply():
+    from freeopusclip.llm import _Base
+
+    class Flaky(_Base):
+        calls = 0
+
+        def _chat(self, system, user):
+            Flaky.calls += 1
+            return "nope" if Flaky.calls == 1 else '{"ok": true}'
+
+    assert Flaky().complete_json("s", "u") == {"ok": True}
+    assert Flaky.calls == 2
