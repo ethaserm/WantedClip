@@ -1,6 +1,8 @@
 """Speech to text with word-level timestamps (faster-whisper, runs locally)."""
 from __future__ import annotations
 
+import re
+
 
 def _cuda_available() -> bool:
     try:
@@ -10,13 +12,38 @@ def _cuda_available() -> bool:
         return False
 
 
+def decode_audio(path: str):
+    """Any video/audio file -> 16 kHz mono float32 samples, using ffmpeg.
+
+    faster-whisper can decode files itself, but through PyAV, and PyAV 19 removed an argument
+    faster-whisper 1.2 still passes (every fresh install failed with "open() got an unexpected
+    keyword argument 'metadata_errors'"). We need ffmpeg anyway, so use it directly.
+    """
+    import subprocess
+
+    import numpy as np
+
+    proc = subprocess.run(
+        ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-vn", "-ac", "1", "-ar", "16000",
+         "-f", "f32le", "-"],
+        capture_output=True,
+    )
+    err = proc.stderr.decode("utf-8", "replace").strip()
+    if proc.returncode != 0 or not proc.stdout:
+        if "does not contain any stream" in err or (proc.returncode == 0 and not proc.stdout):
+            raise SystemExit("This video has no audio track, so there is no speech to transcribe.")
+        raise RuntimeError(f"ffmpeg couldn't read the audio from this video: {err[-300:]}")
+    return np.frombuffer(proc.stdout, dtype=np.float32)
+
+
 def _run(path: str, model_size: str, language: str | None, device: str, compute_type: str, log,
          on_progress=None):
     from faster_whisper import WhisperModel
 
+    audio = decode_audio(path)
     model = WhisperModel(model_size, device=device, compute_type=compute_type)
     segments, info = model.transcribe(
-        path, word_timestamps=True, vad_filter=True, language=language, beam_size=5
+        audio, word_timestamps=True, vad_filter=True, language=language, beam_size=5
     )
     total = float(info.duration or 0)
     words: list[dict] = []
@@ -67,9 +94,12 @@ def transcribe(path: str, model_size: str = "small", language: str | None = None
             if dev == "cuda":
                 log(f"  GPU transcription failed ({e}); falling back to CPU. Use --device cpu to skip this.")
                 continue
-            raise SystemExit(
-                f"Transcription failed: {type(e).__name__}: {e}\n"
-                "The first run downloads the Whisper model from huggingface.co. If that is the problem, "
-                "check your internet connection, VPN/proxy and antivirus, then try again "
-                "(--whisper-model base is a smaller download).") from e
+            text = f"{type(e).__name__}: {e}"
+            hint = ""
+            if re.search(r"connect|proxy|ssl|certificate|resolve|timed? ?out|huggingface|offline|403|404",
+                         text, re.I):
+                hint = ("\nThe first run downloads the Whisper model from huggingface.co. Check your internet "
+                        "connection, VPN/proxy and antivirus, then try again "
+                        "(a smaller speech model is a smaller download).")
+            raise SystemExit(f"Transcription failed: {text}{hint}") from e
     raise RuntimeError("transcription failed")  # pragma: no cover

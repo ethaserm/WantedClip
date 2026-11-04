@@ -196,7 +196,12 @@ class Manager:
                 raise SystemExit("The video file isn't there any more. It may have been moved or deleted.")
             self._set(pid, True, stage="download", message="Downloading the video...")
             src, title = self._download(pid, p["source_url"], ev, log)
-            self.store.update(pid, lambda q: q.update(source=src, title=q.get("title") or title or "Video"))
+
+            def got_video(q):
+                q["source"] = src
+                if title and q.get("title") in (None, "", "Video from link"):
+                    q["title"] = title[:120]
+            self.store.update(pid, got_video)
         if ev.is_set():
             raise Cancelled()
 
