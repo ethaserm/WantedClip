@@ -17,6 +17,10 @@ long video ──► Whisper ──► AI picks highlights ──► face-tracki
 **Windows**
 
 1. Install ffmpeg once: open a terminal and run `winget install Gyan.FFmpeg`, then close it.
+   **If winget doesn't work** (it's broken on some school/managed laptops): download
+   <https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip> and unzip it into your
+   **Downloads** folder. The app finds it there by itself, no settings to change. (It also looks next
+   to the app, on the Desktop, in Documents, and in `C:\`.)
 2. Install [Python](https://www.python.org/downloads/) if you don't have it (tick **"Add python.exe to PATH"**).
 3. Unzip this folder anywhere and **double-click `Start FreeOpusClip.bat`**.
    The first time it installs what it needs (a few minutes). Then the app opens in your browser.

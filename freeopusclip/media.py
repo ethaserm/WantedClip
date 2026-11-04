@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass
@@ -17,12 +19,55 @@ class VideoInfo:
     has_audio: bool
 
 
+def _has_tools(folder: Path) -> bool:
+    exe = ".exe" if os.name == "nt" else ""
+    return (folder / f"ffmpeg{exe}").is_file() and (folder / f"ffprobe{exe}").is_file()
+
+
+def find_local_ffmpeg(roots=None) -> Path | None:
+    """Find an ffmpeg that was just unzipped somewhere obvious, so no PATH editing is needed.
+
+    Looks for folders like `ffmpeg-9.0-essentials_build/bin` next to the app, in the user's
+    home, Downloads, Desktop or Documents, and (on Windows) directly under C:\\.
+    """
+    if roots is None:
+        home = Path.home()
+        roots = [Path(__file__).resolve().parent.parent, home, home / "Downloads", home / "Desktop",
+                 home / "Documents"]
+        if os.name == "nt":
+            roots += [Path("C:/"), Path("C:/Program Files")]
+    found = []
+    for root in roots:
+        try:
+            for pattern in ("ffmpeg*/bin", "ffmpeg*/*/bin", "ffmpeg*"):
+                for folder in root.glob(pattern):
+                    if folder.is_dir() and _has_tools(folder):
+                        found.append(folder)
+        except OSError:
+            continue
+    return max(found, key=lambda f: f.stat().st_mtime) if found else None
+
+
+def use_local_ffmpeg_if_needed() -> Path | None:
+    """If ffmpeg isn't installed system-wide, use an unzipped copy if we can find one."""
+    if shutil.which("ffmpeg") and shutil.which("ffprobe"):
+        return None
+    folder = find_local_ffmpeg()
+    if folder:
+        os.environ["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", "")
+    return folder
+
+
+LOCAL_FFMPEG = use_local_ffmpeg_if_needed()
+
+
 def require_ffmpeg() -> None:
     missing = [t for t in ("ffmpeg", "ffprobe") if shutil.which(t) is None]
     if missing:
         raise SystemExit(
-            f"Missing: {', '.join(missing)}. Install ffmpeg and make sure it is on your PATH.\n"
-            "  Windows:  winget install Gyan.FFmpeg   (then open a NEW terminal window)\n"
+            f"Missing: {', '.join(missing)}. Install ffmpeg first.\n"
+            "  Windows:  download https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip and unzip it\n"
+            "            into your Downloads folder (it is found automatically), or: winget install Gyan.FFmpeg\n"
             "  macOS:    brew install ffmpeg\n"
             "  Linux:    sudo apt install ffmpeg"
         )

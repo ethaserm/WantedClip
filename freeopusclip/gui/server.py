@@ -20,7 +20,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .. import __version__
+from .. import __version__, media
 from ..llm import LLMError, OllamaLLM
 from ..media import ffmpeg_has_filter, make_thumb
 from . import jobs
@@ -566,8 +566,11 @@ def main(argv: list[str] | None = None) -> None:
     url = f"http://127.0.0.1:{port}/"
     print(f"\n  FreeOpusClip is running at {url}")
     print(f"  Your projects are saved in: {app.store.root}")
+    if media.LOCAL_FFMPEG:
+        print(f"  Using the ffmpeg found in: {media.LOCAL_FFMPEG}")
     if shutil.which("ffmpeg") is None:
-        print("\n  WARNING: ffmpeg was not found. Install it:  winget install Gyan.FFmpeg  (then restart this)")
+        print("\n  WARNING: ffmpeg was not found. Download https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip,"
+              "\n  unzip it into your Downloads folder, then start this again.")
     print("\n  Leave this window open while you use the app. Close it to stop.\n")
     if not args.no_browser:
         threading.Timer(0.8, webbrowser.open, [url]).start()
