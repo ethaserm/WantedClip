@@ -60,16 +60,30 @@ class Store:
             os.replace(tmp, path)
 
     # -- settings
-    def settings(self) -> dict:
+    def _saved(self) -> dict:
         data = self._read(self.root / "settings.json") or {}
-        return {**DEFAULTS, **{k: v for k, v in data.items() if k in DEFAULTS}}
+        return {k: v for k, v in data.items() if k in DEFAULTS}
+
+    def settings(self) -> dict:
+        saved = self._saved()
+        merged = {**DEFAULTS, **saved}
+        # A hosted copy can be given its Groq key as a secret (GROQ_API_KEY) instead of typing it in.
+        env_key = os.environ.get("GROQ_API_KEY", "").strip()
+        if env_key and not merged["groq_key"]:
+            merged["groq_key"] = env_key
+            if "llm" not in saved:
+                merged["llm"] = "groq"
+        default_res = os.environ.get("FREEOPUSCLIP_DEFAULT_RES", "")
+        if default_res in RESOLUTIONS and "res" not in saved:
+            merged["res"] = default_res
+        return merged
 
     def save_settings(self, patch: dict) -> dict:
         with self.lock:
-            cur = self.settings()
-            cur.update({k: v for k, v in patch.items() if k in DEFAULTS})
-            self._write(self.root / "settings.json", cur)
-            return cur
+            saved = self._saved()  # only what was really saved, so an env-provided key never lands on disk
+            saved.update({k: v for k, v in patch.items() if k in DEFAULTS})
+            self._write(self.root / "settings.json", saved)
+            return self.settings()
 
     # -- projects
     def dir(self, pid: str) -> Path:

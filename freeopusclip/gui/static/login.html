@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FreeOpusClip: sign in</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%237c5cff'/%3E%3Cstop offset='1' stop-color='%23ff5cb8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Cpath d='M12 9l11 7-11 7z' fill='white'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  .login-wrap{min-height:calc(100vh - 70px);display:grid;place-items:center;padding:24px}
+  .login{width:min(420px,100%);text-align:center;padding:34px 30px}
+  .login .logo{display:inline-block;margin-bottom:14px}
+  .login h1{margin:0 0 6px;font-size:26px;letter-spacing:-.5px}
+  .login p{margin:0 0 22px;color:var(--muted)}
+  .login input{margin-bottom:14px;text-align:center}
+  .login .btn{width:100%}
+  .login .msg{min-height:22px;margin-top:12px;color:var(--bad);font-size:14px}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">
+    <span class="logo"><svg viewBox="0 0 32 32" width="30" height="30"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c5cff"/><stop offset="1" stop-color="#ff5cb8"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#lg)"/><path d="M12 9l11 7-11 7z" fill="#fff"/></svg></span>
+    <span class="brand-name">Free<b>Opus</b>Clip</span>
+  </a>
+</header>
+<main class="login-wrap">
+  <form class="card login" id="form">
+    <h1>Welcome back</h1>
+    <p>Enter the password to use FreeOpusClip.</p>
+    <input id="pw" type="password" placeholder="Password" autocomplete="current-password" autofocus required>
+    <button class="btn primary big" type="submit" id="go">Sign in</button>
+    <div class="msg" id="msg" role="alert"></div>
+  </form>
+</main>
+<script>
+document.getElementById('form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const go = document.getElementById('go'), msg = document.getElementById('msg');
+  go.disabled = true; msg.textContent = '';
+  try {
+    const r = await fetch('/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: document.getElementById('pw').value }) });
+    if (r.ok) { location.reload(); return; }
+    let d = {}; try { d = await r.json(); } catch (err) { /* not json */ }
+    msg.textContent = d.error || 'Something went wrong. Try again.';
+  } catch (err) { msg.textContent = "Couldn't reach the site. Check your connection."; }
+  go.disabled = false;
+});
+</script>
+</body>
+</html>

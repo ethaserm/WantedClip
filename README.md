@@ -53,6 +53,28 @@ it; sessions time out when idle and everything in them is deleted (download your
 step 1 again each new session. The notebook carries its own copy of the code. After changing the code,
 rebuild it with `python colab/build_notebook.py`.
 
+## Run it as a website (Hugging Face Spaces)
+
+An always-on site with its own address, usable from any device. Free to start, and you can rent a graphics
+card by the hour when you want speed. It sits behind a password you choose.
+
+1. Make a free account at <https://huggingface.co>.
+2. **New Space**: name it `freeopusclip`, SDK **Docker** (Blank), hardware **CPU basic** (free),
+   visibility **Public** (the app itself is locked behind your password).
+3. In the Space, **Settings > Variables and secrets > New secret**: `APP_PASSWORD` = the password you want.
+   Optional second secret: `GROQ_API_KEY` (free from console.groq.com) to switch on the AI clip picker.
+4. **Files > Add file > Upload files**: build the bundle with `python deploy/make_space_bundle.py` (or take
+   `FreeOpusClip-Space.zip`), unzip it, and drag everything inside into the Space. Commit.
+5. Wait for it to build (about 10 minutes the first time), open `https://<your-username>-freeopusclip.hf.space`
+   in its own browser tab, and sign in.
+6. For speed, **Settings > Space hardware** and pick a GPU. It is billed per hour while it runs, so switch back
+   to CPU basic when you're done. Variables you can set: `FREEOPUSCLIP_DEVICE` (`cpu` if the GPU misbehaves),
+   `FREEOPUSCLIP_MAX_UPLOAD_MB`.
+
+Good to know: the site refuses to start without `APP_PASSWORD`; its storage is wiped whenever it restarts, so
+download your clips; the free CPU is slow at transcribing (use short videos); YouTube often blocks links from
+hosting providers, so uploading the video is more reliable; Hugging Face may limit very large uploads.
+
 ## What it copies from Opus Clip (and what it doesn't)
 
 Built from Opus Clip's publicly described features, using open-source parts. No Opus code or

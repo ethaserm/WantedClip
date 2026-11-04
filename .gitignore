@@ -12,3 +12,4 @@ venv/
 *.mp3
 output/
 tmp/
+dist/

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import queue
 import threading
 import time
@@ -224,7 +225,8 @@ class Manager:
 
         _, _, clips = pipeline.analyze(
             src, str(out), n=s["n"], min_s=s["min_s"], max_s=s["max_s"], find=s.get("find", ""),
-            whisper_model=s["whisper"], language=s.get("language") or None, llm_provider=provider,
+            whisper_model=s["whisper"], language=s.get("language") or None,
+            device=os.environ.get("FREEOPUSCLIP_DEVICE", "auto"), llm_provider=provider,
             llm_api_key=key, log=log, progress=progress)
 
         dicts = [{**c.to_dict(), "render": "none", "pct": 0, "file": None, "layout": None, "error": ""}

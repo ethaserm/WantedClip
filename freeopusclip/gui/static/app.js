@@ -70,9 +70,11 @@ async function api(method, url, body) {
   });
   let data = null;
   try { data = await r.json(); } catch (e) { /* not json */ }
+  if (r.status === 401 && !window.__signingIn) { window.__signingIn = true; location.reload(); }  // login expired
   if (!r.ok) throw new Error((data && data.error) || `Something went wrong (${r.status})`);
   return data;
 }
+const isPublic = () => !!(lastStatus && lastStatus.public);  // true on the website version
 const mediaUrl = (path, q = {}) => path + '?' + new URLSearchParams({ t: TOKEN, ...q }).toString();
 
 function toast(msg, bad = false) {
@@ -129,6 +131,8 @@ async function refreshStatus() {
   const s = lastStatus;
   let dot = 'warn', text = 'Basic mode: no AI found';
   if (!s.ffmpeg) { dot = 'bad'; text = 'ffmpeg missing'; }
+  else if (s.public && s.groq_key) { dot = 'good'; text = 'Online AI ready (Groq)'; }
+  else if (s.public) { text = 'Basic mode: add a Groq key for AI'; }
   else if (s.ollama.ok) { dot = 'good'; text = `Local AI ready: ${s.ollama.model}`; }
   else if (s.groq_key) { dot = 'good'; text = 'Online AI ready (Groq)'; }
   statusChip.replaceChildren(h('span', { class: 'dot ' + dot }), text);
@@ -146,7 +150,7 @@ async function openSettings() {
   const m = openModal(h('div', {},
     h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'Settings'), h('div', { class: 'hint' }, `FreeOpusClip v${s.version || ''}`)),
       h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))),
-    row('Local AI (Ollama)', s.ollama.ok ? `Using ${s.ollama.model}` : 'Free and private. Install Ollama from ollama.com and download a model, then reopen this.', tag(s.ollama.ok, 'Ready', 'Not found')),
+    s.public ? null : row('Local AI (Ollama)', s.ollama.ok ? `Using ${s.ollama.model}` : 'Free and private. Install Ollama from ollama.com and download a model, then reopen this.', tag(s.ollama.ok, 'Ready', 'Not found')),
     row('Video tools (ffmpeg)', 'Needed to cut and export clips.', tag(s.ffmpeg, 'Ready', 'Missing')),
     row('Captions', 'Burned-in animated captions.', tag(s.captions, 'Available', 'Not in this ffmpeg')),
     h('div', { style: { marginTop: '16px' } },
@@ -157,9 +161,11 @@ async function openSettings() {
         catch (e) { toast(e.message, true); }
       } }, 'Save')),
       h('div', { class: 'hint' }, 'Get a free key at console.groq.com. It is only stored on this computer.')),
-    h('div', { style: { marginTop: '18px', display: 'flex', alignItems: 'center', gap: '10px' } },
-      h('div', { class: 'hint', style: { flex: 1, margin: 0, overflowWrap: 'anywhere' } }, `Your projects are saved in ${s.home}`),
-      h('button', { class: 'btn small', onclick: () => api('POST', '/api/open-folder', {}).catch((e) => toast(e.message, true)) }, icon('folder', 15), 'Open')),
+    s.public
+      ? h('div', { class: 'hint', style: { marginTop: '18px' } }, 'This is the website version. Download your clips when they are ready: the site clears its storage when it restarts.')
+      : h('div', { style: { marginTop: '18px', display: 'flex', alignItems: 'center', gap: '10px' } },
+        h('div', { class: 'hint', style: { flex: 1, margin: 0, overflowWrap: 'anywhere' } }, `Your projects are saved in ${s.home}`),
+        h('button', { class: 'btn small', onclick: () => api('POST', '/api/open-folder', {}).catch((e) => toast(e.message, true)) }, icon('folder', 15), 'Open')),
   ));
 }
 
@@ -217,7 +223,7 @@ function homeView() {
   const projSlot = h('div');
   root.append(
     h('div', { class: 'hero' }, h('h1', {}, 'Turn long videos into ', h('span', {}, 'viral clips')),
-      h('p', {}, 'Free and private. Everything runs on your own computer.')),
+      h('p', {}, isPublic() ? 'Drop in a video and get short, captioned clips ready to post.' : 'Free and private. Everything runs on your own computer.')),
     createSlot, projSlot);
   let timer = null, dead = false;
   const fileInput = h('input', { type: 'file', accept: 'video/*,.mkv,.avi,.mov', hidden: true });
@@ -235,6 +241,7 @@ function homeView() {
   fileInput.addEventListener('change', () => { pickFile(fileInput.files[0]); fileInput.value = ''; });
 
   async function browse() {
+    if (isPublic()) { fileInput.click(); return; }  // on the website the browser's own picker uploads the file
     try {
       const d = await api('POST', '/api/browse');
       if (d.path) { state.picked = { path: d.path, name: d.path.split(/[\\/]/).pop() }; render(); }
@@ -291,8 +298,11 @@ function homeView() {
       h('div', { class: 'field' }, h('label', {}, 'How many clips'),
         (() => { const n = h('input', { type: 'number', min: 1, max: 20, value: o.n }); n.addEventListener('change', () => { o.n = Math.max(1, Math.min(20, +n.value || 5)); n.value = o.n; }); return n; })()),
       selectField('Clip length', [['short', 'Under 30 seconds'], ['medium', 'Up to 60 seconds'], ['long', '60 to 90 seconds'], ['extra', 'Up to 3 minutes']], o.length, (v) => { o.length = v; }),
-      selectField('Who picks the best moments', [['auto', 'Smart: local AI'], ['groq', 'Smart: online AI (Groq)'], ['none', 'Basic: no AI']], o.llm, (v) => { o.llm = v; },
-        'Smart = Ollama on this computer (or a free Groq key). Basic needs nothing installed.'),
+      isPublic()
+        ? selectField('Who picks the best moments', [['groq', 'Smart: online AI (Groq)'], ['none', 'Basic: no AI']], o.llm === 'groq' ? 'groq' : 'none', (v) => { o.llm = v; },
+          'Smart needs a Groq key (set it in Settings). Basic needs nothing.')
+        : selectField('Who picks the best moments', [['auto', 'Smart: local AI'], ['groq', 'Smart: online AI (Groq)'], ['none', 'Basic: no AI']], o.llm, (v) => { o.llm = v; },
+          'Smart = Ollama on this computer (or a free Groq key). Basic needs nothing installed.'),
       h('div', { class: 'field wide' }, h('label', {}, 'What should we look for? (optional)'),
         (() => { const f = h('input', { type: 'text', maxlength: 200, placeholder: 'e.g. funny moments, money advice, the story about...', value: o.find || '' }); f.addEventListener('input', () => { o.find = f.value; }); return f; })(),
         h('div', { class: 'hint' }, 'Only used when a Smart option is on.')),
@@ -383,10 +393,10 @@ function projectView(pid) {
   }
 
   function paintHead() {
-    head.replaceChildren(
+    fill(head,
       h('a', { class: 'btn ghost small', href: '#/' }, icon('arrowLeft', 16), 'Projects'),
       h('h1', {}, p.title),
-      h('button', { class: 'btn small', onclick: () => api('POST', `/api/projects/${pid}/open-folder`, {}).catch((e) => toast(e.message, true)) }, icon('folder', 16), 'Open folder'),
+      isPublic() ? null : h('button', { class: 'btn small', onclick: () => api('POST', `/api/projects/${pid}/open-folder`, {}).catch((e) => toast(e.message, true)) }, icon('folder', 16), 'Open folder'),
       h('button', { class: 'btn small danger', onclick: async () => {
         if (!confirm('Delete this project and its clips?')) return;
         try { await api('DELETE', '/api/projects/' + pid); location.hash = '#/'; } catch (e) { toast(e.message, true); }
@@ -633,8 +643,9 @@ function previewSource(pid, clip) {
 
 /* ------------------------------------------------------------------ router */
 let view = null;
-function route() {
+async function route() {
   if (view && view.destroy) view.destroy();
+  if (!lastStatus) await refreshStatus();  // pages adapt to the website version, so know which one this is
   const m = location.hash.match(/^#\/p\/([0-9a-f]{10})/);
   view = m ? projectView(m[1]) : homeView();
   $app.replaceChildren(view.root);
@@ -644,6 +655,6 @@ function route() {
 // a missed drop must not make the browser navigate away to the video file
 ['dragover', 'drop'].forEach((ev) => window.addEventListener(ev, (e) => e.preventDefault()));
 window.addEventListener('hashchange', route);
-refreshStatus(); setInterval(refreshStatus, 30000);
+setInterval(refreshStatus, 30000);
 route();
 })();

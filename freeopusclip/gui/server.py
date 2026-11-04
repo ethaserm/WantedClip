@@ -1,7 +1,12 @@
-"""Local web server for the FreeOpusClip app. Only reachable from this computer."""
+"""Web server for the FreeOpusClip app.
+
+By default it only answers to this computer. Started on a public address (the website version) it
+refuses to run without a password (APP_PASSWORD) and requires a login for everything.
+"""
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import mimetypes
 import os
@@ -17,6 +22,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import webbrowser
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -40,12 +46,51 @@ class ApiError(Exception):
 
 # ---------------------------------------------------------------------------- app state
 
+COOKIE = "foc_session"
+SESSION_DAYS = 30
+LOGIN_TRIES, LOGIN_WINDOW = 10, 300  # at most 10 wrong passwords per 5 minutes per address
+
+
 class App:
-    def __init__(self, store: Store | None = None):
+    def __init__(self, store: Store | None = None, password: str | None = None, public: bool = False,
+                 max_upload_mb: int | None = None):
         self.store = store or Store()
         self.manager = jobs.Manager(self.store)
         self.token = secrets.token_urlsafe(16)
+        self.password = password or None
+        self.public = bool(public)
+        # 0 = no limit (your own computer); the website version caps uploads so the disk can't fill up
+        self.max_upload = (max_upload_mb if max_upload_mb is not None else (4096 if public else 0)) * 1024 * 1024
+        self._cookie_key = (os.environ.get("APP_SECRET") or secrets.token_hex(32)).encode()
+        self._attempts: dict[str, list[float]] = {}
+        self._attempts_lock = threading.Lock()
         self._status: tuple[float, dict] | None = None
+
+    # -- login (only when a password is set)
+    def make_session(self) -> str:
+        expires = int(time.time()) + SESSION_DAYS * 86400
+        sig = hmac.new(self._cookie_key, str(expires).encode(), "sha256").hexdigest()
+        return f"{expires}.{sig}"
+
+    def valid_session(self, value: str) -> bool:
+        try:
+            expires, sig = value.split(".", 1)
+            good = hmac.new(self._cookie_key, expires.encode(), "sha256").hexdigest()
+            return int(expires) > time.time() and hmac.compare_digest(sig, good)
+        except (ValueError, AttributeError):
+            return False
+
+    def check_password(self, given: str) -> bool:
+        return bool(self.password) and hmac.compare_digest(given.encode(), self.password.encode())
+
+    def too_many_tries(self, who: str, record: bool = False) -> bool:
+        now = time.time()
+        with self._attempts_lock:
+            recent = [t for t in self._attempts.get(who, []) if now - t < LOGIN_WINDOW]
+            if record:
+                recent.append(now)
+            self._attempts[who] = recent
+            return len(recent) >= LOGIN_TRIES
 
     # -- what the UI shows about this computer
     def status(self) -> dict:
@@ -62,7 +107,7 @@ class App:
             "version": __version__, "ffmpeg": shutil.which("ffmpeg") is not None,
             "captions": shutil.which("ffmpeg") is not None and ffmpeg_has_filter("ass"),
             "ollama": ollama, "groq_key": bool(self.store.settings().get("groq_key")),
-            "home": str(self.store.root),
+            "home": "" if self.public else str(self.store.root), "public": self.public,
         }
         self._status = (time.time(), data)
         return data
@@ -169,8 +214,37 @@ class Handler(BaseHTTPRequestHandler):
         return data if isinstance(data, dict) else {}
 
     def _host_ok(self) -> bool:
+        if self.app.public:  # reached through a public address; the login is what protects it
+            return True
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
         return host in ("127.0.0.1", "localhost")
+
+    def _signed_in(self) -> bool:
+        if not self.app.password:
+            return True
+        try:
+            cookie = SimpleCookie(self.headers.get("Cookie") or "")
+        except Exception:  # noqa: BLE001 - malformed cookie header
+            return False
+        morsel = cookie.get(COOKIE)
+        return bool(morsel and self.app.valid_session(morsel.value))
+
+    def _client(self) -> str:
+        forwarded = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+        return forwarded or self.client_address[0]
+
+    def _login(self) -> None:
+        who = self._client()
+        if self.app.too_many_tries(who):
+            raise ApiError(429, "Too many wrong passwords. Wait a few minutes and try again.")
+        body = self._body()
+        if not self.app.password or not self.app.check_password(str(body.get("password") or "")):
+            self.app.too_many_tries(who, record=True)
+            raise ApiError(401, "That password isn't right.")
+        secure = (self.headers.get("X-Forwarded-Proto") or "").lower().startswith("https")
+        cookie = (f"{COOKIE}={self.app.make_session()}; Path=/; Max-Age={SESSION_DAYS * 86400}; HttpOnly; "
+                  + ("Secure; SameSite=None" if secure else "SameSite=Lax"))
+        self._send(200, b'{"ok": true}', "application/json", {"Set-Cookie": cookie})
 
     def _authorized(self, qs: dict) -> bool:
         sent = self.headers.get("X-Token") or (qs.get("t") or [""])[0]
@@ -213,8 +287,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, b"freeopusclip", "text/plain")
                 if path.startswith("/static/"):
                     return self._static(path[len("/static/"):])
+            if method == "POST" and path == "/login":
+                return self._login()
             if not path.startswith(("/api/", "/media/")):
                 raise ApiError(404, "Not found.")
+            if not self._signed_in():
+                self.close_connection = True
+                raise ApiError(401, "Please sign in.")
             if not self._authorized(qs):
                 self.close_connection = True
                 raise ApiError(403, "This page is out of date. Reload it.")
@@ -235,6 +314,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- pages
     def _index(self) -> None:
+        if not self._signed_in():  # the page carries the session token, so only show it after login
+            return self._send(200, (STATIC / "login.html").read_bytes(), "text/html; charset=utf-8")
         html = (STATIC / "index.html").read_text(encoding="utf-8")
         html = html.replace("__TOKEN__", self.app.token).replace("__VERSION__", __version__)
         self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
@@ -311,6 +392,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- api: picking a video
     def h_browse(self, qs):
+        if self.app.public:  # a file picker on the server would be useless to someone on the website
+            raise ApiError(501, "No file picker on the website version. Drag your video into the box instead.")
         code = (
             "import tkinter as tk\n"
             "from tkinter import filedialog\n"
@@ -333,6 +416,10 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0:
             raise ApiError(400, "Empty upload.")
+        if self.app.max_upload and length > self.app.max_upload:
+            self.close_connection = True
+            raise ApiError(413, f"That file is too big for this site (the limit is "
+                                f"{self.app.max_upload // (1024 * 1024)} MB). Try a shorter or smaller video.")
         dest = self.app.store.uploads_dir / f"{uuid.uuid4().hex[:8]}_{name}"
         left = length
         with open(dest, "wb") as fh:
@@ -348,6 +435,8 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"path": str(dest), "name": name})
 
     def h_open_root(self, qs):
+        if self.app.public:
+            raise ApiError(501, "There's no folder to open on the website version. Download your clips instead.")
         _open_folder(self.app.store.root)
         self._json({"ok": True})
 
@@ -363,6 +452,9 @@ class Handler(BaseHTTPRequestHandler):
             f = Path(path)
             if not f.is_file():
                 raise ApiError(400, "That video file wasn't found.")
+            if self.app.public and store.uploads_dir.resolve() not in f.resolve().parents:
+                # on the website, only files you uploaded may be used (never other files on the server)
+                raise ApiError(400, "Upload your video with the upload box first.")
             source, title = str(f.resolve()), (str(body.get("title") or "") or f.stem)
         elif re.match(r"https?://", url):
             source, title = None, str(body.get("title") or "Video from link")
@@ -401,6 +493,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def h_project_open(self, qs, pid):
         self._project(pid)
+        if self.app.public:
+            raise ApiError(501, "There's no folder to open on the website version. Download your clips instead.")
         _open_folder(self.app.store.dir(pid))
         self._json({"ok": True})
 
@@ -541,38 +635,56 @@ def _already_running(port: int) -> bool:
         return False
 
 
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="freeopusclip.gui", description="Open the FreeOpusClip app.")
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--host", default="127.0.0.1",
+                    help="address to listen on. Anything other than this computer makes it a public website "
+                         "and requires the APP_PASSWORD environment variable")
     ap.add_argument("--no-browser", action="store_true", help="don't open the browser automatically")
     args = ap.parse_args(argv)
 
-    if _already_running(args.port):
+    local = args.host in LOOPBACK
+    password = os.environ.get("APP_PASSWORD") or None
+    if not local and not password:
+        sys.exit("Refusing to start on a public address without a password.\n"
+                 "Set the APP_PASSWORD environment variable (on Hugging Face: Settings > Secrets), then try again.")
+
+    if local and _already_running(args.port):
         print("FreeOpusClip is already running; opening it in your browser.")
         if not args.no_browser:
             webbrowser.open(f"http://127.0.0.1:{args.port}/")
         return
 
-    app = App()
+    try:
+        max_mb = int(os.environ["FREEOPUSCLIP_MAX_UPLOAD_MB"]) if os.environ.get("FREEOPUSCLIP_MAX_UPLOAD_MB") else None
+    except ValueError:
+        max_mb = None
+    app = App(password=password, public=not local, max_upload_mb=max_mb)
     server = None
-    for port in range(args.port, args.port + 20):
+    for port in (range(args.port, args.port + 20) if local else [args.port]):  # a website must use its port
         try:
-            server = make_server(app, port=port)
+            server = make_server(app, host=args.host, port=port)
             break
         except OSError:
             continue
     if server is None:
-        sys.exit("Couldn't start: no free port found.")
-    url = f"http://127.0.0.1:{port}/"
-    print(f"\n  FreeOpusClip is running at {url}")
+        sys.exit(f"Couldn't start: port {args.port} is not available.")
+    url = f"http://{'127.0.0.1' if local else args.host}:{port}/"
+    print(f"\n  FreeOpusClip is running at {url}" + ("" if local else "  (password protected)"))
     print(f"  Your projects are saved in: {app.store.root}")
     if media.LOCAL_FFMPEG:
         print(f"  Using the ffmpeg found in: {media.LOCAL_FFMPEG}")
     if shutil.which("ffmpeg") is None:
         print("\n  WARNING: ffmpeg was not found. Download https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip,"
               "\n  unzip it into your Downloads folder, then start this again.")
-    print("\n  Leave this window open while you use the app. Close it to stop.\n")
-    if not args.no_browser:
+    if local:
+        print("\n  Leave this window open while you use the app. Close it to stop.\n")
+    sys.stdout.flush()
+    if local and not args.no_browser:
         threading.Timer(0.8, webbrowser.open, [url]).start()
     try:
         server.serve_forever()
