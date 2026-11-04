@@ -41,17 +41,19 @@ What you can do in it:
 
 ## Run it in the cloud instead (Google Colab)
 
-Don't want to install anything? Use the notebook in [`colab/FreeOpusClip.ipynb`](colab/FreeOpusClip.ipynb):
+Don't want to install anything? Use the notebook in [`colab/FreeOpusClip.ipynb`](colab/FreeOpusClip.ipynb).
+Colab does the heavy work on a free Google graphics card, and you use **the normal app** in your browser.
 
 1. Go to <https://colab.research.google.com>, choose **File > Upload notebook**, and pick `FreeOpusClip.ipynb`.
 2. **Runtime > Change runtime type > T4 GPU** (free, and much faster for transcribing).
-3. Press play on steps 1 to 5, one at a time. Step 2 uploads your video, step 3 finds and exports the
-   clips and shows them, step 5 downloads a zip.
+3. Press play on **step 1** (set up, about 3 minutes), then on **step 2** (open the app). Step 2 shows a link and
+   a password. Open the link, enter the password, and use the app as usual.
 
-Trade-offs: it's a notebook rather than the app window; the video goes to Google's servers while you use
-it; sessions time out when idle and everything in them is deleted (download your clips); and it needs
-step 1 again each new session. The notebook carries its own copy of the code. After changing the code,
-rebuild it with `python colab/build_notebook.py`.
+Keep the Colab tab open and your computer awake while you use it. Everything in the session is deleted when it
+ends, so download your clips. Uploads through the link are limited to about 95 MB; paste a video link for bigger
+videos. If the Cloudflare link doesn't work, switch `open_with` to "Colab's own link". The notebook also has
+step-by-step cells (A to D) for using it without the app. It carries its own copy of the code; after changing the
+code, rebuild it with `python colab/build_notebook.py`.
 
 ## Run it as a website (Hugging Face Spaces)
 

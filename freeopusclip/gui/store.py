@@ -73,9 +73,12 @@ class Store:
             merged["groq_key"] = env_key
             if "llm" not in saved:
                 merged["llm"] = "groq"
-        default_res = os.environ.get("FREEOPUSCLIP_DEFAULT_RES", "")
-        if default_res in RESOLUTIONS and "res" not in saved:
-            merged["res"] = default_res
+        # hosted copies can pick their own defaults (e.g. 720p exports, a bigger speech model on a GPU)
+        for env_name, key, allowed in (("FREEOPUSCLIP_DEFAULT_RES", "res", RESOLUTIONS),
+                                       ("FREEOPUSCLIP_DEFAULT_WHISPER", "whisper", WHISPER)):
+            value = os.environ.get(env_name, "")
+            if value in allowed and key not in saved:
+                merged[key] = value
         return merged
 
     def save_settings(self, patch: dict) -> dict:

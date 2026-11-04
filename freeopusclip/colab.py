@@ -2,10 +2,18 @@
 from __future__ import annotations
 
 import html
+import os
+import queue
 import re
+import secrets
 import shutil
+import subprocess
+import threading
+import time
+import urllib.request
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 from . import pipeline
 from .highlights import fmt_ts
@@ -152,3 +160,137 @@ def analyze(video: str, out_dir: str = "/content/output", *, clips: int = 5, len
         llm_provider=provider, llm_api_key=key, log=log)
     opts = {"reframe": reframe, "caption_style": caption_style, "hook": bool(hook), "res": res}
     return Session(video, out_dir, info, words, picked, opts, log)
+
+
+# ---------------------------------------------------------------------------- the app, inside Colab
+
+CLOUDFLARED_URL = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
+TUNNEL_URL = re.compile(r"https://[-a-z0-9]+\.trycloudflare\.com")
+PASSWORD_CHARS = "abcdefghjkmnpqrstuvwxyz23456789"  # no look-alikes (0/o, 1/l/i)
+
+
+def start_cloudflare_tunnel(port: int, binary: str | Path | None = None, timeout: float = 60):
+    """Open a free public https link (trycloudflare.com) to a server on this machine.
+
+    Returns (url, process). Raises RuntimeError if no link appears in time."""
+    binary = Path(binary or "/content/cloudflared")
+    if not binary.exists():
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        urllib.request.urlretrieve(CLOUDFLARED_URL, binary)
+        binary.chmod(0o755)
+    proc = subprocess.Popen(
+        [str(binary), "tunnel", "--url", f"http://127.0.0.1:{port}", "--no-autoupdate", "--protocol", "http2"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    lines: queue.Queue = queue.Queue()
+
+    def drain():  # keep reading so the tunnel never stalls on a full pipe
+        for line in proc.stdout:
+            lines.put(line)
+
+    threading.Thread(target=drain, daemon=True).start()
+    deadline, seen = time.time() + timeout, []
+    while time.time() < deadline:
+        try:
+            line = lines.get(timeout=0.5)
+        except queue.Empty:
+            if proc.poll() is not None:
+                break
+            continue
+        seen.append(line.strip())
+        found = TUNNEL_URL.search(line)
+        if found:
+            return found.group(0), proc
+    proc.terminate()
+    raise RuntimeError("no link appeared: " + " | ".join(seen[-3:]))
+
+
+def _show_link(url: str, password: str) -> None:
+    text = (f"\nFreeOpusClip is ready.\n  1. Open this link: {url}\n  2. Password: {password}\n"
+            "Keep this notebook tab open while you use it. Press stop on this step to turn it off.\n")
+    try:
+        from IPython.display import HTML, display
+        display(HTML(
+            "<div style='font-family:Segoe UI,Arial,sans-serif;padding:18px 20px;border-radius:14px;"
+            "background:#15151f;color:#f2f2f8;max-width:680px;border:1px solid #2a2a3c'>"
+            "<div style='font-size:19px;font-weight:700;margin-bottom:10px'>FreeOpusClip is ready</div>"
+            f"<div style='margin:8px 0'>1. Open this link: <a href='{html.escape(url)}' target='_blank' "
+            f"style='color:#b5a3ff;font-size:16px'>{html.escape(url)}</a></div>"
+            "<div style='margin:8px 0'>2. Password: "
+            f"<code style='font-size:20px;background:#0a0a10;padding:3px 10px;border-radius:8px'>{html.escape(password)}</code></div>"
+            "<div style='color:#9a9ab3;margin-top:12px;font-size:13px'>Keep this notebook tab open while you use the app. "
+            "Press the stop button on this step to turn it off. Download your clips before you leave: "
+            "everything here is deleted when the session ends.</div></div>"))
+    except ImportError:
+        print(text)
+
+
+def serve_app(open_with: str = "Cloudflare link (recommended)", *, port: int = 8765, whisper: str = "small",
+              groq_key: str = "", home: str | None = None, block: bool = True,
+              cloudflared: str | None = None, log=print):
+    """Run the FreeOpusClip app in this notebook and give you a link and a password for it.
+
+    The app does its work on this machine (so it uses Colab's graphics card) while you use it in a normal
+    browser tab. With block=True (the notebook default) this keeps running until you press stop.
+    Returns an object with .url, .password and .stop() when block=False.
+    """
+    from .gui import server, store
+
+    os.environ["FREEOPUSCLIP_DEFAULT_RES"] = "720"            # encoding runs on a small CPU: 720p is much quicker
+    os.environ["FREEOPUSCLIP_DEFAULT_WHISPER"] = whisper
+    if groq_key.strip():
+        os.environ["GROQ_API_KEY"] = groq_key.strip()
+
+    password = "".join(secrets.choice(PASSWORD_CHARS) for _ in range(8))
+    app = server.App(store.Store(home or "/content/freeopusclip_data"), password=password, public=True)
+    httpd = None
+    for candidate in range(port, port + 20):
+        try:
+            httpd = server.make_server(app, host="127.0.0.1", port=candidate)
+            break
+        except OSError:
+            continue
+    if httpd is None:
+        raise SystemExit("Couldn't start the app: no free port. Run Runtime > Restart session, then try again.")
+    port = httpd.server_address[1]
+    worker = threading.Thread(target=httpd.serve_forever, daemon=True)
+    worker.start()
+
+    url, tunnel = None, None
+    mode = open_with.lower()
+    try:
+        if mode.startswith("cloudflare"):
+            try:
+                url, tunnel = start_cloudflare_tunnel(port, cloudflared)
+            except Exception as e:  # noqa: BLE001
+                log(f"The Cloudflare link didn't work ({e}). Trying Colab's own link instead.")
+                mode = "colab"
+        if url is None and mode.startswith("colab"):
+            from google.colab.output import eval_js
+            url = eval_js(f"google.colab.kernel.proxyPort({port})")
+    except BaseException:
+        httpd.shutdown()
+        httpd.server_close()
+        if tunnel:
+            tunnel.terminate()
+        raise
+
+    def stop():
+        httpd.shutdown()
+        httpd.server_close()
+        if tunnel:
+            tunnel.terminate()
+
+    if tunnel:  # Cloudflare's free links reject request bodies over ~100 MB: say so clearly instead
+        app.max_upload = 95 * 1024 * 1024
+    handle = SimpleNamespace(url=url or f"http://127.0.0.1:{port}/", password=password, stop=stop, port=port,
+                             app=app)
+    _show_link(handle.url, password)
+    if not block:
+        return handle
+    try:
+        while worker.is_alive():
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print("Stopped.")
+    finally:
+        stop()

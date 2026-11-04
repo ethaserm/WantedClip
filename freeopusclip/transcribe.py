@@ -41,6 +41,9 @@ def _run(path: str, model_size: str, language: str | None, device: str, compute_
     from faster_whisper import WhisperModel
 
     audio = decode_audio(path)
+    if device == "cuda":
+        from .cuda import preload_pip_cuda_libs
+        preload_pip_cuda_libs()
     model = WhisperModel(model_size, device=device, compute_type=compute_type)
     segments, info = model.transcribe(
         audio, word_timestamps=True, vad_filter=True, language=language, beam_size=5

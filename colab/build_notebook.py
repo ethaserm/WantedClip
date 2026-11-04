@@ -16,12 +16,18 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = Path(__file__).resolve().parent / "FreeOpusClip.ipynb"
 
 
+def embedded_files() -> list[Path]:
+    """Everything the app needs at run time: the engine, the app server, and its web pages."""
+    pkg = ROOT / "freeopusclip"
+    files = sorted(pkg.glob("*.py")) + sorted((pkg / "gui").glob("*.py")) + sorted((pkg / "gui" / "static").glob("*"))
+    return [f for f in files if f.is_file()]
+
+
 def code_blob() -> str:
-    """The engine's python files (not the desktop app's UI), zipped and base64'd."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-        for f in sorted((ROOT / "freeopusclip").glob("*.py")):
-            z.write(f, f"freeopusclip/{f.name}")
+        for f in embedded_files():
+            z.write(f, f.relative_to(ROOT).as_posix())
     b64 = base64.b64encode(buf.getvalue()).decode()
     return "\n".join(b64[i:i + 100] for i in range(0, len(b64), 100))
 
@@ -44,8 +50,28 @@ def code(text: str, form: bool = True) -> dict:
             "source": text.strip("\n").splitlines(True)}
 
 
+INTRO = """
+# FreeOpusClip on Colab
+
+Turn a long video into short vertical clips with captions. Free, and nothing to install on your computer.
+Colab does the heavy work on a free Google graphics card; **you use the normal app in your browser.**
+
+**How to use it**
+1. **Runtime menu > Change runtime type > T4 GPU > Save.**
+2. Press the **play** button on **step 1** and wait until it says "Set up done." (about 3 minutes).
+3. Press the **play** button on **step 2**. After a few seconds it shows a **link** and a **password**.
+4. Click the link (it opens in a new tab), type the password, and use the app. Drop in a video or paste a link.
+
+**Good to know**
+- **Keep this Colab tab open and your laptop awake** while you use the app. If it sleeps, Colab disconnects.
+- Everything is deleted when the session ends, so **download your clips** in the app before you leave.
+- Your video is uploaded to Google's servers while you use it.
+- Uploading a file through the link is limited to about 95 MB. For bigger videos, **paste a YouTube link** in the app instead.
+- Each new session needs step 1 again.
+"""
+
 SETUP = '''
-#@title 1. Set up (press play, takes about 2 minutes) { display-mode: "form" }
+#@title 1. Set up (press play, takes about 3 minutes) { display-mode: "form" }
 import base64, io, shutil, subprocess, sys, zipfile
 from pathlib import Path
 
@@ -54,8 +80,9 @@ BASE = Path("/content") if Path("/content").exists() else Path.cwd()
 def _sh(*cmd):
     return subprocess.run(cmd, capture_output=True, text=True)
 
-print("Installing the speech and video tools (about 1-2 minutes)...")
-r = _sh(sys.executable, "-m", "pip", "install", "-q", "faster-whisper", "yt-dlp", "opencv-python-headless<5")
+print("Installing the speech and video tools (about 2-3 minutes)...")
+r = _sh(sys.executable, "-m", "pip", "install", "-q", "faster-whisper", "yt-dlp", "opencv-python-headless<5",
+        "nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*")
 if r.returncode != 0:
     print(r.stderr[-1500:])
 _sh("apt-get", "-qq", "update")
@@ -76,16 +103,46 @@ except OSError:
     gpu = ""
 print("graphics card:", gpu.split(" (UUID")[0] if gpu else
       "none found. It will still work, just slower. (Runtime > Change runtime type > T4 GPU)")
+try:
+    from freeopusclip.cuda import preload_pip_cuda_libs
+    preload_pip_cuda_libs()
+    import ctranslate2
+    print("speech recognition can use the graphics card:",
+          "yes" if ctranslate2.get_cuda_device_count() > 0 else "NO (it will use the slower processor)")
+except Exception as e:  # noqa: BLE001
+    print("graphics card check failed:", e)
 print("\\nSet up done. Go on to step 2.")
 '''
 
+APP = '''
+#@title 2. Open the app (press play, then use the link it shows) { display-mode: "form" }
+open_with = "Cloudflare link (recommended)" #@param ["Cloudflare link (recommended)", "Colab's own link"]
+speech = "small" #@param ["base", "small", "medium", "large-v3"]
+groq_key = "" #@param {type:"string"}
+#@markdown **open_with**: how the link is made. If one doesn't work, try the other.
+#@markdown **speech**: speech-recognition model. `small` is a good balance on the free graphics card.
+#@markdown **groq_key**: optional free key from console.groq.com that turns on the AI clip picker. Don't share this notebook with the key typed in.
+#@markdown
+#@markdown **This step keeps running while you use the app. That is normal.** Press the stop button on it to turn the app off.
+
+from freeopusclip import colab
+colab.serve_app(open_with, whisper=speech, groq_key=groq_key, home=str(BASE / "freeopusclip_data"))
+'''
+
+ALT = """
+---
+## Optional: use this notebook instead of the app
+If you'd rather not use the app, these steps do the same job right here in the notebook.
+Run **step 1** above first, then these in order. You don't need them if you use the app.
+"""
+
 PICK = '''
-#@title 2. Choose your video { display-mode: "form" }
+#@title A. Choose your video { display-mode: "form" }
 how = "Upload a file" #@param ["Upload a file", "Paste a link", "Google Drive file"]
 link = "" #@param {type:"string"}
 drive_path = "" #@param {type:"string"}
-#@markdown **Upload a file**: press play and click "Choose files" (most reliable).
-#@markdown **Paste a link**: put the link above. YouTube often blocks Colab, so if it fails, upload instead.
+#@markdown **Upload a file**: press play and click "Choose files".
+#@markdown **Paste a link**: put the link above. YouTube sometimes blocks Colab, so if it fails, upload instead.
 #@markdown **Google Drive file**: type the path inside My Drive, like `Videos/talk.mp4` (best for very big files).
 
 from freeopusclip import colab
@@ -94,7 +151,7 @@ print("\\nUsing:", video)
 '''
 
 RUN = '''
-#@title 3. Find the best clips and export them { display-mode: "form" }
+#@title B. Find the best clips and export them { display-mode: "form" }
 clips = 5 #@param {type:"slider", min:1, max:15, step:1}
 length = "Up to 60 seconds" #@param ["Under 30 seconds", "Up to 60 seconds", "60 to 90 seconds", "Up to 3 minutes"]
 topic = "" #@param {type:"string"}
@@ -119,11 +176,11 @@ session = colab.analyze(
     use_gpu=use_gpu)
 session.export()
 session.show()
-print("\\nDone! Scroll up to watch your clips, or run step 5 to download them all.")
+print("\\nDone! Scroll up to watch your clips, or run step D to download them all.")
 '''
 
 TRIM = '''
-#@title 4. (Optional) Change where a clip starts and ends { display-mode: "form" }
+#@title C. (Optional) Change where a clip starts and ends { display-mode: "form" }
 clip_number = 1 #@param {type:"integer"}
 start = "0:00" #@param {type:"string"}
 end = "0:30" #@param {type:"string"}
@@ -134,35 +191,17 @@ session.show(only=[clip_number - 1])
 '''
 
 DOWNLOAD = '''
-#@title 5. Download all your clips { display-mode: "form" }
+#@title D. Download all your clips { display-mode: "form" }
 session.download()
 '''
 
-INTRO = """
-# FreeOpusClip on Colab
-
-Turn a long video into short vertical clips with captions. Free, and nothing to install on your computer.
-
-**How to use it**
-1. **Runtime menu > Change runtime type > T4 GPU > Save.** (The free graphics card makes it much faster.)
-2. Press the **play** button on each step below, **one at a time, top to bottom**. Wait for each to finish.
-3. Step 5 downloads a zip of your clips.
-
-**Good to know**
-- Colab is a free Google service. Your video is uploaded to Google's servers while you use it.
-- Sessions shut down when idle, and everything in them disappears. Download your clips before you leave.
-- Each new session needs step 1 again (about 2 minutes).
-"""
-
 HELP = """
 ## If something goes wrong
+- **The link in step 2 doesn't open or shows an error**: press stop on step 2, switch `open_with` to the other choice, and press play again.
 - **Colab shows a "Restart session" button after step 1**: click it, then run step 1 again (it's quick the second time).
-- **"Your session crashed"** during step 3: untick `use_gpu` in step 3 and run it again.
+- **"Your session crashed"** while processing: in the app, nothing to change; in the notebook way untick `use_gpu`.
+- **It stops working after a while**: Colab disconnects when the laptop sleeps or the tab is closed. Run step 1 and step 2 again.
 - **Red error text**: copy it and send it to whoever is helping you.
-- **"No speech found"**: the video has no talking, or the wrong language was picked. Fill in `language`.
-- **Link download fails**: download the video yourself and use *Upload a file* in step 2.
-- **Slow or "no graphics card"**: Runtime > Change runtime type > T4 GPU, then run step 1 again.
-- **Clips look wrong**: try `framing` = `fit` (whole video on a blurred background) or `center`.
 """
 
 
@@ -170,8 +209,8 @@ def build() -> dict:
     sha = version()
     return {
         "cells": [md(INTRO + f"\n<sub>FreeOpusClip build {sha}</sub>"),
-                  code(SETUP.replace("__CODE__", code_blob())), code(PICK), code(RUN), code(TRIM),
-                  code(DOWNLOAD), md(HELP)],
+                  code(SETUP.replace("__CODE__", code_blob())), code(APP),
+                  md(ALT), code(PICK), code(RUN), code(TRIM), code(DOWNLOAD), md(HELP)],
         "metadata": {
             "colab": {"provenance": [], "name": "FreeOpusClip.ipynb"},
             "kernelspec": {"name": "python3", "display_name": "Python 3"},
