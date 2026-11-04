@@ -39,6 +39,20 @@ What you can do in it:
 - Preview the cut before exporting, then download, or open the folder where everything is saved
   (`FreeOpusClip` in your user folder).
 
+## Run it in the cloud instead (Google Colab)
+
+Don't want to install anything? Use the notebook in [`colab/FreeOpusClip.ipynb`](colab/FreeOpusClip.ipynb):
+
+1. Go to <https://colab.research.google.com>, choose **File > Upload notebook**, and pick `FreeOpusClip.ipynb`.
+2. **Runtime > Change runtime type > T4 GPU** (free, and much faster for transcribing).
+3. Press play on steps 1 to 5, one at a time. Step 2 uploads your video, step 3 finds and exports the
+   clips and shows them, step 5 downloads a zip.
+
+Trade-offs: it's a notebook rather than the app window; the video goes to Google's servers while you use
+it; sessions time out when idle and everything in them is deleted (download your clips); and it needs
+step 1 again each new session. The notebook carries its own copy of the code. After changing the code,
+rebuild it with `python colab/build_notebook.py`.
+
 ## What it copies from Opus Clip (and what it doesn't)
 
 Built from Opus Clip's publicly described features, using open-source parts. No Opus code or

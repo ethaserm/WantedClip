@@ -10,14 +10,11 @@ import time
 import uuid
 from pathlib import Path
 
+from ..presets import CAPTION_STYLES, LENGTHS, REFRAMES, RESOLUTIONS, WHISPER  # noqa: F401
+
 PID_RE = re.compile(r"^[0-9a-f]{10}$")
 
-LENGTHS = {"short": (10, 30), "medium": (20, 60), "long": (45, 90), "extra": (75, 180)}
-WHISPER = ("tiny", "base", "small", "medium", "large-v3")
-CAPTION_STYLES = ("pop", "green", "minimal", "none")
-REFRAMES = ("auto", "face", "center", "fit")
 LLMS = ("auto", "groq", "none")
-RESOLUTIONS = {"1080": (1080, 1920), "720": (720, 1280)}
 
 DEFAULTS = {
     "whisper": "base", "llm": "auto", "language": "", "length": "medium", "n": 5,
