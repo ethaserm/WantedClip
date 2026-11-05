@@ -385,6 +385,19 @@ function projectView(pid) {
   const chips = { caption: null };
   let toolKey = '';
 
+  let writing = false;
+  async function writeText(indexes) {
+    if (writing) return;
+    writing = true;
+    toast('Writing titles and hooks...');
+    try {
+      p = await api('POST', `/api/projects/${pid}/write-text`, indexes ? { indexes } : {});
+      paint();
+      toast('Done. Export the clips again to put the new hook text on the videos.');
+    } catch (e) { toast(e.message, true); }
+    writing = false;
+  }
+
   function viewLog() {
     fetch(`/api/projects/${pid}/log`, { headers: { 'X-Token': TOKEN } }).then((r) => r.text()).then((text) => {
       const m = openModal(h('div', {}, h('div', { class: 'mhead' }, h('h2', {}, 'Details'), h('button', { class: 'btn icon ghost', onclick: () => m.close() }, icon('x'))),
@@ -467,6 +480,7 @@ function projectView(pid) {
         h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Quality'), (() => { const s = selectField('', RESES, e.res, (v) => post({ res: v })); s.querySelector('label').remove(); return s; })()),
         toggle('Hook title', e.hook, (v) => post({ hook: v })),
         h('div', { class: 'spacer' }),
+        h('button', { class: 'btn', id: 'write-text', title: 'Keep the same moments, but have the AI write catchier titles and hook lines', onclick: () => writeText(null) }, icon('sparkle', 16), 'Titles & hooks with AI'),
         h('button', { class: 'btn primary', id: 'export-all', onclick: async () => {
           try { p = await api('POST', `/api/projects/${pid}/export`, {}); paint(); } catch (err) { toast(err.message, true); }
         } }, icon('download', 17), 'Export all')));
@@ -524,6 +538,7 @@ function projectView(pid) {
       try { p = await api('POST', `/api/projects/${pid}/export`, { indexes: [idx] }); paint(); } catch (e) { toast(e.message, true); }
     } }, icon('download', 15), label);
     const previewBtn = () => h('button', { class: 'btn small ghost', onclick: () => previewSource(pid, get()) }, icon('play', 14), 'Preview cut');
+    const rewriteBtn = () => h('button', { class: 'btn small ghost', title: 'Have the AI write a new title and hook for this clip', onclick: () => writeText([idx]) }, icon('sparkle', 14), 'New title');
 
     function update(force) {
       const c = get();
@@ -579,8 +594,8 @@ function projectView(pid) {
         if (busy) actions.append(h('button', { class: 'btn small', disabled: true }, 'Exporting...'));
         else if (c.render === 'done') actions.append(
           h('a', { class: 'btn small' + (c.stale ? '' : ' primary'), href: mediaUrl(`/media/${pid}/clip/${idx}`, { dl: 1 }), download: '' }, icon('download', 15), 'Download'),
-          exportBtn('Re-export', c.stale), previewBtn());
-        else actions.append(exportBtn(c.render === 'error' ? 'Try again' : 'Export clip', true), previewBtn());
+          exportBtn('Re-export', c.stale), previewBtn(), rewriteBtn());
+        else actions.append(exportBtn(c.render === 'error' ? 'Try again' : 'Export clip', true), previewBtn(), rewriteBtn());
       }
       errEl.textContent = c.render === 'error' ? (c.error || 'Export failed.') : '';
       errEl.style.display = errEl.textContent ? '' : 'none';

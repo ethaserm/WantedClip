@@ -15,6 +15,7 @@ import re
 from dataclasses import asdict, dataclass, field
 
 from .llm import LLMError
+from .titles import HOOK_WORDS, make_hook, make_title
 
 SCORE_WEIGHTS = {"hook": 0.35, "flow": 0.25, "value": 0.25, "trend": 0.15}
 
@@ -211,11 +212,7 @@ def _llm_window(llm, window: list[dict], units: list[dict], total: float, k: int
 
 # --------------------------------------------------------------------------- heuristic scorer
 
-HOOK_WORDS = {
-    "secret", "never", "always", "mistake", "truth", "why", "how", "nobody", "biggest", "worst",
-    "best", "crazy", "insane", "stop", "actually", "wrong", "everyone", "problem", "money",
-    "free", "believe", "shocking", "learned", "story", "imagine", "listen", "surprising",
-}
+# HOOK_WORDS lives in titles.py
 BAD_STARTS = {"and", "but", "so", "because", "which", "then", "or", "also", "that"}
 
 
@@ -247,10 +244,10 @@ def heuristic_clips(units: list[dict], total: float, min_s: float, max_s: float)
             0.1 if not span[-1]["text"].rstrip("\"'”’").endswith((".", "?", "!")) else 0)
         raw = 0.35 * min(1.0, hook) + 0.25 * density + 0.2 * emph + 0.2 * (1 - silence) - penalty
         start, end = _padded_times(units, a2, b2, total)
-        first_words = span[0]["text"].split()
+        texts = [u["text"] for u in span]
         out.append(Clip(
             start=start, end=end, score=round(100 * max(0.0, min(1.0, raw)), 1),
-            title=" ".join(first_words[:7]), hook=" ".join(first_words[:9]),
+            title=make_title(texts) or "Clip", hook=make_hook(texts),
             reason="Heuristic: hook words, pace, pauses and punctuation (no LLM used).",
             scores={}, scorer="heuristic",
         ))

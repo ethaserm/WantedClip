@@ -27,7 +27,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .. import __version__, media
-from ..llm import LLMError, OllamaLLM
+from ..highlights import Clip
+from ..llm import LLMError, OllamaLLM, make_llm
+from ..titles import polish_text
 from ..media import ffmpeg_has_filter, make_thumb
 from . import jobs
 from .store import (CAPTION_STYLES, DEFAULTS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, WHISPER, Store,
@@ -111,6 +113,18 @@ class App:
         }
         self._status = (time.time(), data)
         return data
+
+    def writing_llm(self):
+        """An AI for writing titles: Groq if a key is saved, otherwise a local Ollama. Raises LLMError."""
+        key = self.store.settings().get("groq_key")
+        if key:
+            return make_llm("groq", api_key=key)
+        try:
+            llm = make_llm("ollama")
+            llm.ensure_ready(timeout=3)
+            return llm
+        except LLMError:
+            raise LLMError("No AI is set up yet. Add your Groq key in Settings (top right), then try again.")
 
     # -- shaping data for the browser
     def serialize(self, p: dict) -> dict:
@@ -535,6 +549,38 @@ class Handler(BaseHTTPRequestHandler):
         out = self.app.serialize(self.app.store.get(pid))
         self._json(out["clips"][i])
 
+    def h_write_text(self, qs, pid):
+        """Have the AI write a better title and hook for some or all clips (the moments stay the same)."""
+        p = self._project(pid)
+        if not p["clips"]:
+            raise ApiError(400, "There are no clips to write titles for yet.")
+        body = self._body()
+        n = len(p["clips"])
+        wanted = body.get("indexes")
+        idxs = list(range(n)) if wanted is None else [i for i in wanted if isinstance(i, int) and 0 <= i < n]
+        if not idxs:
+            raise ApiError(400, "Choose at least one clip.")
+        try:
+            llm = self.app.writing_llm()
+            transcript = json.loads((self.app.store.dir(pid) / "transcript.json").read_text(encoding="utf-8"))
+        except LLMError as e:
+            raise ApiError(400, str(e))
+        except (OSError, ValueError):
+            raise ApiError(400, "This project's transcript is missing, so the AI has nothing to read.")
+        clips = [Clip.from_dict(c) for c in p["clips"]]
+        try:
+            done = polish_text(clips, transcript["words"], llm, only=idxs)
+        except LLMError as e:
+            raise ApiError(502, f"The AI couldn't write the titles: {e}")
+        if not done:
+            raise ApiError(502, "The AI didn't give any usable titles. Try again in a moment.")
+
+        def apply(q):
+            for i in idxs:
+                q["clips"][i].update(title=clips[i].title, hook=clips[i].hook)
+        self.app.store.update(pid, apply)
+        self._json(self.app.serialize(self.app.store.get(pid)))
+
     def h_export(self, qs, pid):
         p = self._project(pid)
         if p["status"] in ("queued", "analyzing"):
@@ -598,6 +644,7 @@ ROUTES = [
     ("POST", re.compile(rf"/api/projects/{PID}/open-folder"), Handler.h_project_open),
     ("GET", re.compile(rf"/api/projects/{PID}/log"), Handler.h_project_log),
     ("POST", re.compile(rf"/api/projects/{PID}/export-settings"), Handler.h_project_export_settings),
+    ("POST", re.compile(rf"/api/projects/{PID}/write-text"), Handler.h_write_text),
     ("POST", re.compile(rf"/api/projects/{PID}/export"), Handler.h_export),
     ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)"), Handler.h_clip_patch),
     ("GET", re.compile(rf"/media/{PID}/source"), Handler.h_media_source),

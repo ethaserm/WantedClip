@@ -203,3 +203,68 @@ def test_unfinished_jobs_are_cleaned_up_on_restart(tmp_path):
     srv.jobs.Manager(store)
     after = store.get(p["id"])
     assert after["status"] == "error" and "Try again" in after["error"]
+
+
+# ---------------------------------------------------------------- AI-written titles and hooks
+
+class FakeWriter:
+    name = "fake-writer"
+
+    def __init__(self, reply):
+        self.reply = reply
+
+    def complete_json(self, system, user):
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+
+def test_write_titles_needs_an_ai_and_then_keeps_the_same_moments(api, video, monkeypatch):
+    from freeopusclip import llm as llm_mod
+    pid = create(api, video, auto_render=False)
+    p = api.wait(pid, lambda p: p["status"] == "ready")
+    before = [(c["start"], c["end"], c["score"]) for c in p["clips"]]
+
+    # no AI set up (no Groq key, no Ollama): a plain-words explanation
+    monkeypatch.setattr(srv, "make_llm", lambda provider, **k: (_ for _ in ()).throw(llm_mod.LLMError("nope")))
+    code, body, _ = api.call("POST", f"/api/projects/{pid}/write-text", {})
+    assert code == 400 and "Groq key" in body["error"]
+
+    # with a key: titles and hooks change, moments and scores do not
+    api.call("POST", "/api/settings", {"groq_key": "gsk_test"})
+    reply = {"clips": [{"id": i, "title": f"Better title {i}", "hook": f"Better hook {i}?"} for i in range(5)]}
+    monkeypatch.setattr(srv, "make_llm", lambda provider, **k: FakeWriter(reply))
+    code, p2, _ = api.call("POST", f"/api/projects/{pid}/write-text", {})
+    assert code == 200
+    assert [(c["start"], c["end"], c["score"]) for c in p2["clips"]] == before
+    assert [c["title"] for c in p2["clips"]] == [f"Better title {i}" for i in range(len(p2["clips"]))]
+    assert p2["clips"][0]["hook"] == "Better hook 0?"
+
+
+def test_write_titles_for_one_clip_and_errors(api, video, monkeypatch):
+    from freeopusclip import llm as llm_mod
+    pid = create(api, video, auto_render=False, n=2)
+    p = api.wait(pid, lambda p: p["status"] == "ready")
+    api.call("POST", "/api/settings", {"groq_key": "gsk_test"})
+    old = [c["title"] for c in p["clips"]]
+    monkeypatch.setattr(srv, "make_llm", lambda provider, **k: FakeWriter(
+        {"clips": [{"id": 0, "title": "Only the first", "hook": "Just one"}]}))
+    _, p2, _ = api.call("POST", f"/api/projects/{pid}/write-text", {"indexes": [0]})
+    assert p2["clips"][0]["title"] == "Only the first"
+    assert [c["title"] for c in p2["clips"]][1:] == old[1:]
+
+    monkeypatch.setattr(srv, "make_llm", lambda provider, **k: FakeWriter(llm_mod.LLMError("rate limited")))
+    code, body, _ = api.call("POST", f"/api/projects/{pid}/write-text", {})
+    assert code == 502 and "rate limited" in body["error"]
+    assert api.call("POST", f"/api/projects/{pid}/write-text", {"indexes": [99]})[0] == 400
+
+
+def test_new_hooks_mark_exported_clips_as_needing_a_re_export(api, video, monkeypatch):
+    pid = create(api, video)                                             # exports automatically
+    api.wait(pid, lambda p: p["status"] == "ready" and p["clips"] and all(c["render"] == "done" for c in p["clips"]))
+    api.call("POST", "/api/settings", {"groq_key": "gsk_test"})
+    reply = {"clips": [{"id": i, "title": f"Title number {i}", "hook": f"A brand new hook {i}"} for i in range(5)]}
+    monkeypatch.setattr(srv, "make_llm", lambda provider, **k: FakeWriter(reply))
+    code, p, _ = api.call("POST", f"/api/projects/{pid}/write-text", {})
+    assert code == 200, p
+    assert all(c["stale"] for c in p["clips"])                           # the hook text is baked into the video
