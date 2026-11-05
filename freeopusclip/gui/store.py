@@ -40,6 +40,8 @@ def render_signature(clip: dict, export: dict) -> dict:
     }
     if (export.get("format") or "vertical") != "vertical":
         sig["format"] = export["format"]
+    if export.get("design"):
+        sig["design"] = export["design"]
     return sig
 
 

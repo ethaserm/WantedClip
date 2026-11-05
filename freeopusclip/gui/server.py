@@ -6,6 +6,7 @@ refuses to run without a password (APP_PASSWORD) and requires a login for everyt
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hmac
 import json
 import mimetypes
@@ -30,6 +31,9 @@ from pathlib import Path
 from .. import __version__, media
 from ..highlights import Clip, build_units, fmt_ts
 from ..llm import LLMError, OllamaLLM, make_llm
+from ..captions import CAPTION_FONTS, SIZE_SCALE, STYLES, clean_design
+from ..presets import output_size
+from ..preview import render_preview
 from ..titles import make_hook, make_title, polish_text
 from ..media import ffmpeg_has_filter, make_thumb
 from . import jobs
@@ -183,7 +187,7 @@ def clean_options(o: dict, base: dict) -> dict:
 
 def export_from(s: dict) -> dict:
     return {"caption_style": s["caption_style"], "reframe": s["reframe"], "hook": bool(s["hook"]),
-            "res": s["res"], "format": s.get("format", "vertical")}
+            "res": s["res"], "format": s.get("format", "vertical"), "design": clean_design(s.get("design"))}
 
 
 def _clock(value) -> float:
@@ -533,6 +537,7 @@ class Handler(BaseHTTPRequestHandler):
         merged = clean_options({k: body[k] for k in EXPORT_KEYS if k in body},
                                {**DEFAULTS, **p["settings"], **p["export"]})   # anything invalid keeps today's value
         new = export_from(merged)
+        new["design"] = clean_design(body["design"]) if "design" in body else clean_design(p["export"].get("design"))
         self.app.store.update(pid, lambda q: q.update(export=new))
         self._json(self.app.serialize(self.app.store.get(pid)))
 
@@ -662,6 +667,53 @@ class Handler(BaseHTTPRequestHandler):
         name = re.sub(r"[^A-Za-z0-9._-]+", "_", p["title"]).strip("_")[:40] or "FreeOpusClip"
         self._send_file(target, "application/zip", download=f"{name}_clips.zip", cache="no-store")
 
+    def h_caption_styles(self, qs):
+        """What the caption designer needs: each preset's settings, the fonts, and the size steps."""
+        self._json({"presets": {name: dataclasses.asdict(st) for name, st in STYLES.items()},
+                    "fonts": list(CAPTION_FONTS), "sizes": list(SIZE_SCALE)})
+
+    def h_preview(self, qs, pid):
+        """A picture of a clip with the captions and hook as they'd really look (nothing is saved)."""
+        p = self._project(pid)
+        body = self._body()
+        try:
+            i = int(body.get("clip", 0))
+        except (TypeError, ValueError):
+            i = -1
+        if not 0 <= i < len(p["clips"]):
+            raise ApiError(404, "No such clip.")
+        src = p.get("source")
+        if not src or not Path(src).is_file():
+            raise ApiError(404, "The original video is gone.")
+        try:
+            words = json.loads((self.app.store.dir(pid) / "transcript.json").read_text(encoding="utf-8"))["words"]
+        except (OSError, ValueError, KeyError):
+            raise ApiError(400, "This project's transcript is missing.")
+        exp = p["export"]
+        style = body["caption_style"] if body.get("caption_style") in CAPTION_STYLES else exp["caption_style"]
+        fmt = body["format"] if body.get("format") in FORMATS else exp.get("format", "vertical")
+        mode = body["reframe"] if body.get("reframe") in REFRAMES else exp["reframe"]
+        design = clean_design(body["design"]) if "design" in body else clean_design(exp.get("design"))
+        hook_on = body["hook"] if isinstance(body.get("hook"), bool) else bool(exp.get("hook"))
+        t = body.get("t")
+        t = None if t is None else _clock(t)
+        full_w, full_h = output_size("1080", fmt)
+        scale = 640 / max(full_w, full_h)                      # the preview is a third of the real size
+        size = (int(round(full_w * scale / 2) * 2), int(round(full_h * scale / 2) * 2))
+        manager = self.app.manager
+        detector = manager.preview_detector(mode)
+        try:
+            if detector is not None:
+                with manager.preview_lock:
+                    jpg = render_preview(src, Clip.from_dict(p["clips"][i]), words, t=t, size=size, mode=mode,
+                                         caption_style=style, design=design, hook_on=hook_on, detector=detector)
+            else:
+                jpg = render_preview(src, Clip.from_dict(p["clips"][i]), words, t=t, size=size, mode=mode,
+                                     caption_style=style, design=design, hook_on=hook_on)
+        except RuntimeError as e:
+            raise ApiError(501, str(e))
+        self._send(200, jpg, "image/jpeg")
+
     def h_export(self, qs, pid):
         p = self._project(pid)
         if p["status"] in ("queued", "analyzing"):
@@ -725,6 +777,8 @@ ROUTES = [
     ("POST", re.compile(rf"/api/projects/{PID}/open-folder"), Handler.h_project_open),
     ("GET", re.compile(rf"/api/projects/{PID}/log"), Handler.h_project_log),
     ("POST", re.compile(rf"/api/projects/{PID}/export-settings"), Handler.h_project_export_settings),
+    ("GET", re.compile(r"/api/caption-styles"), Handler.h_caption_styles),
+    ("POST", re.compile(rf"/api/projects/{PID}/preview"), Handler.h_preview),
     ("POST", re.compile(rf"/api/projects/{PID}/write-text"), Handler.h_write_text),
     ("POST", re.compile(rf"/api/projects/{PID}/export"), Handler.h_export),
     ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)"), Handler.h_clip_patch),

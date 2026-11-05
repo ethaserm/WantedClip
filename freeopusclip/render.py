@@ -22,6 +22,7 @@ class RenderOptions:
     font: str = "Arial"
     hook: bool = True
     captions_available: bool = True  # False if ffmpeg has no libass
+    design: dict | None = None     # caption/hook style overrides (font, colours, size, position...)
 
 
 def _compose_fit(frame: np.ndarray, out_w: int, out_h: int) -> np.ndarray:
@@ -66,7 +67,7 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
         cw = clip_words(words, clip.start, clip.end) if use_captions else []
         (work / ass_name).write_text(
             build_ass(cw, dur, opts.size, opts.caption_style if use_captions else "pop", opts.font,
-                      hook=clip.hook if use_hook else ""),
+                      hook=clip.hook if use_hook else "", design=opts.design),
             encoding="utf-8",
         )
         vf = f"ass={ass_name}"  # relative name + cwd=work avoids Windows drive-letter escaping

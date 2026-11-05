@@ -1,22 +1,66 @@
 """Animated word-by-word captions as an ASS subtitle file (burned in by ffmpeg/libass)."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, fields, replace
 
 
 @dataclass(frozen=True)
 class CaptionStyle:
-    text: str = "#FFFFFF"       # normal words
-    highlight: str = "#FFE600"  # the word being spoken
+    text: str = "#FFFFFF"        # normal words
+    highlight: str = "#FFE600"   # the word being spoken
     outline: str = "#000000"
     upper: bool = True
+    font: str | None = None      # None = the font passed to build_ass
+    size: str = "medium"         # small | medium | large | xlarge
+    position: str = "bottom"     # bottom | middle | top
+    words: int = 3               # most words on screen at once
+    highlight_on: bool = True    # colour the word being spoken
+    hook_bg: str = "#FFFFFF"     # the hook title's box
+    hook_color: str = "#000000"  # ... and its text
+    hook_position: str = "top"   # top | middle
 
 
 STYLES = {
     "pop": CaptionStyle(),
     "green": CaptionStyle(highlight="#39FF14"),
-    "minimal": CaptionStyle(highlight="#FFFFFF", upper=False),
+    "minimal": CaptionStyle(highlight="#FFFFFF", upper=False, highlight_on=False),
 }
+
+CAPTION_FONTS = ("Arial", "Arial Black", "Impact", "Verdana", "Tahoma", "Trebuchet MS", "Georgia",
+                 "Comic Sans MS", "Courier New", "Segoe UI")
+SIZE_SCALE = {"small": 0.8, "medium": 1.0, "large": 1.25, "xlarge": 1.5}
+_HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def clean_design(design) -> dict:
+    """Keep only valid style overrides (fonts, colours, sizes...). Anything odd is dropped, never trusted."""
+    if not isinstance(design, dict):
+        return {}
+    out: dict = {}
+    for key in ("text", "highlight", "outline", "hook_bg", "hook_color"):
+        v = design.get(key)
+        if isinstance(v, str) and _HEX.match(v):
+            out[key] = v.upper()
+    choices = {"font": CAPTION_FONTS, "size": tuple(SIZE_SCALE), "position": ("bottom", "middle", "top"),
+               "hook_position": ("top", "middle")}
+    for key, allowed in choices.items():
+        if design.get(key) in allowed:
+            out[key] = design[key]
+    for key in ("upper", "highlight_on"):
+        if isinstance(design.get(key), bool):
+            out[key] = design[key]
+    n = design.get("words")
+    if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 5:
+        out["words"] = n
+    return out
+
+
+def resolve_style(name: str, design=None) -> CaptionStyle:
+    """A preset ("pop", "green", "minimal") with any of the user's overrides applied on top."""
+    base = STYLES.get(name, STYLES["pop"])
+    overrides = {k: v for k, v in clean_design(design).items() if k in {f.name for f in fields(CaptionStyle)}}
+    return replace(base, **overrides) if overrides else base
 
 
 def _bgr(hex_rgb: str) -> str:
@@ -68,14 +112,24 @@ def group_lines(words: list[dict], max_words: int = 3, max_chars: int = 20,
 
 
 def build_ass(words: list[dict], duration: float, size: tuple[int, int], style: str = "pop",
-              font: str = "Arial", hook: str = "", hook_seconds: float = 3.0) -> str:
-    """words: clip-relative word list. size: (width, height) of the output video."""
-    st = STYLES.get(style, STYLES["pop"])
+              font: str = "Arial", hook: str = "", hook_seconds: float = 3.0, design=None) -> str:
+    """words: clip-relative word list. size: (width, height) of the output video.
+
+    style is a preset name; design holds the user's overrides (font, colours, size, position...)."""
+    st = resolve_style(style, design)
+    font = st.font or font
     w, h = size
     k = h / 1920.0
-    fs, outline = int(round(100 * k)), max(2, int(round(7 * k)))
-    margin_v = int(round(h * 0.27))
-    hook_fs, hook_margin = int(round(62 * k)), int(round(h * 0.09))
+    scale = SIZE_SCALE.get(st.size, 1.0)
+    fs, outline = int(round(100 * k * scale)), max(2, int(round(7 * k * scale)))
+    if st.position == "top":
+        cap_align, margin_v = 8, int(round(h * 0.12))
+    elif st.position == "middle":
+        cap_align, margin_v = 5, 0
+    else:
+        cap_align, margin_v = 2, int(round(h * 0.27))
+    hook_fs = int(round(62 * k))
+    hook_align, hook_margin = (5, 0) if st.hook_position == "middle" else (8, int(round(h * 0.09)))
 
     out = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {h}",
@@ -85,9 +139,9 @@ def build_ass(words: list[dict], duration: float, size: tuple[int, int], style: 
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
         f"Style: Cap,{font},{fs},&H00{_bgr(st.text)},&H000000FF,&H00{_bgr(st.outline)},&H80000000,"
-        f"-1,0,0,0,100,100,0,0,1,{outline},{max(1, outline // 3)},2,{int(w * 0.06)},{int(w * 0.06)},{margin_v},1",
-        f"Style: Hook,{font},{hook_fs},&H00000000,&H000000FF,&H00FFFFFF,&H00FFFFFF,"
-        f"-1,0,0,0,100,100,0,0,3,{int(18 * k)},0,8,{int(w * 0.08)},{int(w * 0.08)},{hook_margin},1",
+        f"-1,0,0,0,100,100,0,0,1,{outline},{max(1, outline // 3)},{cap_align},{int(w * 0.06)},{int(w * 0.06)},{margin_v},1",
+        f"Style: Hook,{font},{hook_fs},&H00{_bgr(st.hook_color)},&H000000FF,&H00{_bgr(st.hook_bg)},&H00{_bgr(st.hook_bg)},"
+        f"-1,0,0,0,100,100,0,0,3,{int(18 * k)},0,{hook_align},{int(w * 0.08)},{int(w * 0.08)},{hook_margin},1",
         "", "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
@@ -97,11 +151,18 @@ def build_ass(words: list[dict], duration: float, size: tuple[int, int], style: 
                    f"{{\\fad(150,250)}}{_escape(hook.strip())}")
 
     hi = f"{{\\1c&H{_bgr(st.highlight)}&}}"
-    # keep each caption on ONE line: bold caps are wide, so allow fewer characters than mixed case
-    lines = group_lines(words, max_chars=15 if st.upper else 18)
+    # keep each caption on ONE line: bold caps are wide and big text is wider still, so allow fewer characters
+    max_chars = max(6, int((15 if st.upper else 18) / scale))
+    lines = group_lines(words, max_words=st.words, max_chars=max_chars)
     for li, line in enumerate(lines):
         line_end = line[-1]["e"]
         next_start = lines[li + 1][0]["s"] if li + 1 < len(lines) else duration
+        if not st.highlight_on:  # one steady line, no word-by-word colouring
+            end = min(line_end + 0.3, next_start, duration)
+            if end - line[0]["s"] >= 0.04:
+                text = " ".join(_escape(x["w"].upper() if st.upper else x["w"]) for x in line)
+                out.append(f"Dialogue: 0,{_ts(line[0]['s'])},{_ts(end)},Cap,,0,0,0,,{text}")
+            continue
         for j, word in enumerate(line):
             start = word["s"]
             end = line[j + 1]["s"] if j + 1 < len(line) else min(line_end + 0.3, next_start, duration)

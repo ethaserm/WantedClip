@@ -405,6 +405,7 @@ function projectView(pid) {
   root.append(head, meta, statusSlot, toolSlot, grid);
 
   const chips = { caption: null };
+  let customTag = null;
   let toolKey = '';
 
   let writing = false;
@@ -495,12 +496,15 @@ function projectView(pid) {
       const post = async (patch) => {
         try { p = await api('POST', `/api/projects/${pid}/export-settings`, patch); paintCards(); } catch (err) { toast(err.message, true); }
       };
-      chips.caption = styleChips(e.caption_style, (v) => post({ caption_style: v }));
+      chips.caption = styleChips(e.caption_style, (v) => post({ caption_style: v, design: {} }));   // a preset replaces any custom look
+      customTag = h('span', { class: 'tag', title: 'You changed fonts, colours or layout' }, 'Customized');
       const picker = (label, options, value, key) => h('div', { class: 'grp' }, h('span', { class: 'lab' }, label),
         (() => { const sel = selectField('', options, value, (v) => post({ [key]: v })); sel.querySelector('label').remove(); return sel; })());
       toolSlot.replaceChildren(h('div', { class: 'card toolbar col' },
         h('div', { class: 'trow' },
-          h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Captions'), chips.caption.el),
+          h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Captions'), chips.caption.el,
+            h('button', { class: 'btn small', title: 'Choose fonts, colours, size and position, with a live preview', onclick: openDesigner }, icon('sliders', 15), 'Design'),
+            customTag),
           picker('Framing', REFRAMES, e.reframe, 'reframe'),
           picker('Format', FORMATS, e.format || 'vertical', 'format'),
           picker('Quality', RESES, e.res, 'res'),
@@ -515,10 +519,117 @@ function projectView(pid) {
     } else {
       chips.caption.set(e.caption_style);
     }
+    if (customTag) customTag.style.display = Object.keys(e.design || {}).length ? '' : 'none';
     const btn = document.getElementById('export-all');
     if (btn) btn.disabled = running(p);
     const zip = document.getElementById('zip-all');
     if (zip) zip.classList.toggle('disabled', !p.clips.some((c) => c.render === 'done'));
+  }
+
+  async function openDesigner() {
+    let meta;
+    try { meta = await api('GET', '/api/caption-styles'); } catch (err) { return toast(err.message, true); }
+    const e = p.export;
+    const draft = { style: e.caption_style === 'none' ? 'pop' : e.caption_style, design: { ...(e.design || {}) }, clip: 0, t: 0.8,
+      hook: e.hook, format: e.format || 'vertical', reframe: e.reframe, captionsOn: e.caption_style !== 'none' };
+    const ctrl = {};
+    const eff = () => ({ ...meta.presets[draft.style], ...draft.design });
+    const syncControls = () => { const f = eff(); Object.entries(ctrl).forEach(([k, c]) => c.set(f[k])); };
+    let timer = null, seq = 0, lastUrl = null;
+    const img = h('img', { alt: 'Preview of the clip with its captions' });
+    const note = h('div', { class: 'dnote' });
+    const frame = h('div', { class: 'dframe' }, img, h('div', { class: 'dspin' }, h('span', { class: 'spinner' })));
+    async function refresh() {
+      const mine = ++seq;
+      frame.classList.add('busy'); note.textContent = '';
+      try {
+        const r = await fetch(`/api/projects/${pid}/preview`, { method: 'POST', headers: { 'X-Token': TOKEN, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ clip: draft.clip, t: draft.t, caption_style: draft.captionsOn ? draft.style : 'none', design: draft.design,
+            hook: draft.hook, format: draft.format, reframe: draft.reframe }) });
+        if (mine !== seq) return;
+        if (!r.ok) { let d = {}; try { d = await r.json(); } catch (x) { /* not json */ } note.textContent = d.error || 'Could not draw the preview.'; return; }
+        const url = URL.createObjectURL(await r.blob());
+        if (mine !== seq) { URL.revokeObjectURL(url); return; }
+        img.src = url; if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = url;
+      } catch (x) { if (mine === seq) note.textContent = 'Could not reach the app.'; }
+      finally { if (mine === seq) frame.classList.remove('busy'); }
+    }
+    const schedule = () => { clearTimeout(timer); timer = setTimeout(refresh, 200); };
+    const setDesign = (k, v) => { draft.design[k] = v; syncControls(); schedule(); };
+
+    const seg = (key, options) => {
+      const wrap = h('div', { class: 'seg' }), btns = {};
+      options.forEach(([v, l]) => { btns[v] = h('button', { type: 'button', class: 'seg-b', onclick: () => setDesign(key, v) }, l); wrap.append(btns[v]); });
+      ctrl[key] = { set: (v) => Object.entries(btns).forEach(([k, b]) => b.classList.toggle('on', String(k) === String(v))) };
+      return wrap;
+    };
+    const color = (key, label) => {
+      const input = h('input', { type: 'color', 'aria-label': label });
+      input.addEventListener('input', () => setDesign(key, input.value.toUpperCase()));
+      ctrl[key] = { set: (v) => { input.value = (v || '#000000').toLowerCase(); } };
+      return h('label', { class: 'swatch' }, input, label);
+    };
+    const flag = (key, label) => {
+      const t = toggle(label, false, (v) => setDesign(key, v));
+      ctrl[key] = { set: (v) => { t.querySelector('input').checked = !!v; } };
+      return t;
+    };
+    const fontSel = h('select', {}, meta.fonts.map((f) => h('option', { value: f }, f)));
+    fontSel.addEventListener('change', () => setDesign('font', fontSel.value));
+    ctrl.font = { set: (v) => { fontSel.value = v || 'Arial'; } };
+
+    const presetRow = h('div', { class: 'styles' });
+    const presetBtns = {};
+    CAPTION_DEFS.filter(([k]) => k !== 'none').forEach(([key, label, cls]) => {
+      presetBtns[key] = h('button', { type: 'button', class: 'style-chip', onclick: () => { draft.style = key; draft.design = {}; draft.captionsOn = true; syncControls(); markPresets(); schedule(); } },
+        h('span', {}, 'Hello ', cls === '' ? 'World' : h('span', { class: cls }, 'World')), h('small', {}, label));
+      presetRow.append(presetBtns[key]);
+    });
+    const markPresets = () => Object.entries(presetBtns).forEach(([k, b]) => b.classList.toggle('on', k === draft.style));
+
+    const clipSel = h('select', {}, p.clips.map((c, i) => h('option', { value: i }, `#${i + 1}  ${c.title || 'Clip'}`.slice(0, 48))));
+    clipSel.addEventListener('change', () => { draft.clip = +clipSel.value; updateSlider(); schedule(); });
+    const slider = h('input', { type: 'range', min: 0, max: 10, step: 0.1, value: draft.t });
+    const stamp = h('span', { class: 'hint' });
+    const updateSlider = () => { const c = p.clips[draft.clip]; slider.max = Math.max(1, Math.min(c.end - c.start - 0.1, 12)).toFixed(1); draft.t = Math.min(draft.t, +slider.max); slider.value = draft.t; stamp.textContent = draft.t.toFixed(1) + 's into the clip'; };
+    slider.addEventListener('input', () => { draft.t = +slider.value; stamp.textContent = draft.t.toFixed(1) + 's into the clip'; schedule(); });
+    const hookOn = toggle('Show the hook box', draft.hook, (v) => { draft.hook = v; schedule(); });
+    const capsOn = toggle('Show captions', draft.captionsOn, (v) => { draft.captionsOn = v; schedule(); });
+
+    const save = async () => {
+      try {
+        p = await api('POST', `/api/projects/${pid}/export-settings`, { caption_style: draft.captionsOn ? draft.style : 'none', design: draft.design, hook: draft.hook });
+        m.close(); paint();
+        toast('Saved for all clips. Export again to apply it to the videos.');
+      } catch (err) { toast(err.message, true); }
+    };
+    const field = (label, ...kids) => h('div', { class: 'dfield' }, h('div', { class: 'lab' }, label), kids);
+    const m = openModal(h('div', {},
+      h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'Design your captions'), h('div', { class: 'hint' }, 'The picture on the right is how a real frame will look. Nothing changes until you save.')),
+        h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))),
+      h('div', { class: 'designer' },
+        h('div', { class: 'dcontrols' },
+          field('Start from', presetRow),
+          capsOn,
+          field('Font', fontSel),
+          field('Size', seg('size', [['small', 'S'], ['medium', 'M'], ['large', 'L'], ['xlarge', 'XL']])),
+          field('Position', seg('position', [['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']])),
+          field('Words on screen', seg('words', [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']])),
+          h('div', { class: 'dfield colors' }, color('text', 'Text'), color('highlight', 'Spoken word'), color('outline', 'Outline')),
+          h('div', { class: 'dfield colors' }, flag('upper', 'CAPITALS'), flag('highlight_on', 'Highlight the spoken word')),
+          h('div', { class: 'dsep' }),
+          hookOn,
+          h('div', { class: 'dfield colors' }, color('hook_bg', 'Hook box'), color('hook_color', 'Hook text')),
+          field('Hook position', seg('hook_position', [['top', 'Top'], ['middle', 'Middle']]))),
+        h('div', { class: 'dpreview' },
+          field('Preview clip', clipSel), frame, note, field('Moment', slider, stamp))),
+      h('div', { class: 'dfoot' },
+        h('button', { class: 'btn ghost', onclick: () => { draft.design = {}; syncControls(); schedule(); } }, icon('refresh', 15), 'Reset to the preset'),
+        h('div', { class: 'spacer' }),
+        h('button', { class: 'btn', onclick: () => m.close() }, 'Cancel'),
+        h('button', { class: 'btn primary', onclick: save }, icon('check', 16), 'Save for all clips'))),
+      { wide: true, onClose: () => { clearTimeout(timer); seq++; if (lastUrl) URL.revokeObjectURL(lastUrl); } });
+    syncControls(); markPresets(); updateSlider(); refresh();
   }
 
   function addClipDialog() {

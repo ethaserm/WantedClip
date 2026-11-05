@@ -142,6 +142,16 @@ class Manager:
             p.update(status="error" if not p.get("clips") else "ready", error=msg, message="")
         self.store.update(pid, fix)
 
+    def preview_detector(self, reframe: str):
+        """A face detector reserved for preview images (with its own lock). None if unavailable."""
+        if reframe not in ("auto", "face"):
+            return None
+        if getattr(self, "_preview_det", None) is None and not getattr(self, "_preview_failed", False):
+            self._preview_det = pipeline.get_detector(reframe, lambda *_: None)
+            self._preview_failed = self._preview_det is None
+            self.preview_lock = threading.Lock()
+        return self._preview_det
+
     def _get_detector(self, reframe: str, log):
         if reframe not in ("auto", "face"):
             return None
@@ -284,7 +294,7 @@ class Manager:
                     src, info, words, clips, str(out), [idx], reframe=exp["reframe"],
                     size=output_size(exp.get("res", "1080"), exp.get("format", "vertical")),
                     caption_style=exp["caption_style"], hook=bool(exp["hook"]), detector=detector,
-                    log=log, progress=progress, names=names)[0]
+                    log=log, progress=progress, names=names, design=exp.get("design") or None)[0]
             except Cancelled:
                 raise
             except (Exception, SystemExit) as e:  # noqa: BLE001 - one bad clip shouldn't stop the rest

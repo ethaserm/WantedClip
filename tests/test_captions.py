@@ -78,3 +78,71 @@ def test_build_ass_hook_and_escaping():
 def test_no_hook_line_when_empty():
     ass = build_ass([W("a", 0, 0.5)], 5.0, (1080, 1920), hook="")
     assert ",Hook," not in "\n".join(l for l in ass.splitlines() if l.startswith("Dialogue"))
+
+
+# ---------------------------------------------------------------- caption designer
+
+from freeopusclip.captions import CAPTION_FONTS, STYLES, clean_design, resolve_style  # noqa: E402
+
+
+def test_clean_design_keeps_only_valid_values():
+    good = {"font": "Impact", "text": "#ff0000", "highlight": "#00FF00", "outline": "#101010", "size": "large",
+            "position": "top", "words": 2, "upper": False, "highlight_on": False, "hook_bg": "#112233",
+            "hook_color": "#ffffff", "hook_position": "middle"}
+    out = clean_design(good)
+    assert out["text"] == "#FF0000" and out["font"] == "Impact" and out["words"] == 2 and out["upper"] is False
+    assert set(out) == set(good)
+    bad = {"font": "Wingdings; DROP", "text": "red", "highlight": "#12", "size": "huge", "position": "left",
+           "words": 99, "upper": "yes", "hook_bg": "#GGGGGG", "evil": "{\\an1}", "words2": 3}
+    assert clean_design(bad) == {}
+    assert clean_design(None) == {} and clean_design("x") == {} and clean_design({"words": True}) == {}
+    assert all(f in CAPTION_FONTS for f in ("Arial", "Impact"))
+
+
+def test_resolve_style_layers_overrides_on_the_preset():
+    assert resolve_style("pop") == STYLES["pop"]
+    st = resolve_style("green", {"text": "#FF0000", "words": 1, "junk": 5})
+    assert st.text == "#FF0000" and st.words == 1 and st.highlight == STYLES["green"].highlight
+    assert resolve_style("nonsense") == STYLES["pop"]
+
+
+def _events(ass):
+    return [ln for ln in ass.splitlines() if ln.startswith("Dialogue") and ",Cap," in ln]
+
+
+def test_design_changes_the_subtitle_file():
+    words = [W(f"w{i}", i * 0.4, i * 0.4 + 0.3) for i in range(9)]
+    base = build_ass(words, 5.0, (1080, 1920), "pop", "Arial", hook="A hook")
+    ass = build_ass(words, 5.0, (1080, 1920), "pop", "Arial", hook="A hook", design={
+        "font": "Impact", "text": "#FF0000", "highlight": "#00FF00", "outline": "#0000FF", "size": "xlarge",
+        "position": "top", "words": 2, "upper": False, "hook_bg": "#112233", "hook_color": "#FFFFFF",
+        "hook_position": "middle"})
+    cap = next(ln for ln in ass.splitlines() if ln.startswith("Style: Cap"))
+    hook = next(ln for ln in ass.splitlines() if ln.startswith("Style: Hook"))
+    assert "Impact" in cap and "&H000000FF" in cap.split(",")[3]                       # text red (BGR)
+    assert ",150,&H00" in cap or ",150," in cap                                        # 100 * 1.5 at full height
+    assert cap.split(",")[18] == "8"                                                    # alignment: top
+    assert "&H00332211" in hook and hook.split(",")[18] == "5"                           # box colour (BGR), centred
+    assert "&H00FFFFFF" in hook.split(",")[3]                                           # hook text white
+    sizes = {len(ln.split(",,")[-1].replace("{\\r}", "").split()) for ln in _events(ass)}
+    assert max(sizes) == 2                                                              # never more than 2 words a line
+    assert "W0" not in ass and "w0" in ass                                              # not upper-cased
+    assert base != ass and "Impact" not in base
+
+
+def test_no_highlight_means_one_steady_line_per_group():
+    words = [W(f"w{i}", i * 0.4, i * 0.4 + 0.3) for i in range(6)]
+    steady = build_ass(words, 4.0, (1080, 1920), "pop", design={"highlight_on": False})
+    assert len(_events(steady)) == 2 and "\\1c" not in "".join(_events(steady))         # 6 words / 3 = 2 lines
+    assert len(_events(build_ass(words, 4.0, (1080, 1920), "pop"))) == 6               # normally one event per word
+
+
+def test_position_and_size_numbers():
+    words = [W("hi", 0, 0.5)]
+    bottom = next(ln for ln in build_ass(words, 2, (1080, 1920)).splitlines() if ln.startswith("Style: Cap")).split(",")
+    middle = next(ln for ln in build_ass(words, 2, (1080, 1920), design={"position": "middle"}).splitlines()
+                  if ln.startswith("Style: Cap")).split(",")
+    assert bottom[18] == "2" and int(bottom[21]) > 400 and middle[18] == "5" and middle[21] == "0"
+    small = next(ln for ln in build_ass(words, 2, (1080, 1920), design={"size": "small"}).splitlines()
+                 if ln.startswith("Style: Cap")).split(",")
+    assert int(small[2]) == 80 and int(bottom[2]) == 100

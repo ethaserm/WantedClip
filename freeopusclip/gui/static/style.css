@@ -214,3 +214,26 @@ select{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='ht
 .trow{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
 .trow.end{justify-content:flex-end;gap:10px;padding-top:14px;border-top:1px solid var(--border)}
 .btn.disabled{opacity:.45;pointer-events:none}
+
+/* caption designer */
+.designer{display:grid;grid-template-columns:minmax(260px,1fr) minmax(240px,340px);gap:26px;align-items:start}
+.dcontrols{display:flex;flex-direction:column;gap:14px}
+.dfield .lab{margin-bottom:6px}
+.dfield.colors{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.dsep{height:1px;background:var(--border);margin:4px 0}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:11px;overflow:hidden;background:var(--bg2)}
+.seg-b{background:transparent;border:0;padding:8px 14px;cursor:pointer;font-weight:600;font-size:13.5px;color:var(--muted);border-right:1px solid var(--border)}
+.seg-b:last-child{border-right:0}
+.seg-b.on{background:rgba(124,92,255,.22);color:var(--text)}
+.swatch{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);cursor:pointer;background:var(--bg2);border:1px solid var(--border);border-radius:11px;padding:5px 11px 5px 6px}
+.swatch input{width:30px;height:26px;border:0;background:none;padding:0;cursor:pointer}
+.dpreview{display:flex;flex-direction:column;gap:12px;position:sticky;top:0}
+.dframe{position:relative;border-radius:14px;overflow:hidden;background:#05050a;border:1px solid var(--border);display:grid;place-items:center;min-height:200px}
+.dframe img{display:block;max-width:100%;max-height:min(62vh,560px)}
+.dframe .dspin{position:absolute;inset:0;display:none;place-items:center;background:rgba(5,5,10,.35)}
+.dframe.busy .dspin{display:grid}
+.dnote{color:var(--bad);font-size:13px;min-height:0}
+.dfoot{display:flex;align-items:center;gap:10px;margin-top:20px;padding-top:16px;border-top:1px solid var(--border);flex-wrap:wrap}
+input[type=range]{width:100%;accent-color:var(--accent)}
+@media (max-width:760px){.designer{grid-template-columns:1fr}.dpreview{position:static}}
+.modal .dfoot{position:sticky;bottom:-24px;background:var(--surface);padding:16px 0 6px;margin-bottom:-6px;z-index:3}
