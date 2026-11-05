@@ -126,10 +126,11 @@ def render_clips(video: str, info, words: list[dict], clips: list[Clip], out_dir
                  indexes: list[int] | None = None, *, reframe: str = "auto",
                  size: tuple[int, int] = (1080, 1920), caption_style: str = "pop",
                  font: str = "Arial", hook: bool = True, detector=None, log=print,
-                 progress=None) -> list[dict]:
+                 progress=None, names: list[str] | None = None) -> list[dict]:
     """Render the chosen clips (default: all). Returns [{"index", "file", "layout"}, ...].
 
     progress(stage, fraction, message) is called with stage 'render' (fraction over all chosen clips).
+    names[i] is the file name stem for clips[i] (default clip_01, clip_02, ... by position).
     """
     out = Path(out_dir)
     work = out / ".work"
@@ -147,7 +148,7 @@ def render_clips(video: str, info, words: list[dict], clips: list[Clip], out_dir
     results = []
     for k, i in enumerate(chosen):
         c = clips[i]
-        name = f"clip_{i + 1:02d}"
+        name = names[i] if names else f"clip_{i + 1:02d}"
         for old in out.glob(f"{name}_*.mp4"):  # drop earlier versions of this clip
             try:
                 old.unlink()

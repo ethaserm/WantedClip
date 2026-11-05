@@ -5,3 +5,12 @@ WHISPER = ("tiny", "base", "small", "medium", "large-v3")
 CAPTION_STYLES = ("pop", "green", "minimal", "none")
 REFRAMES = ("auto", "face", "center", "fit")
 RESOLUTIONS = {"1080": (1080, 1920), "720": (720, 1280)}
+FORMATS = {"vertical": (9, 16), "square": (1, 1), "portrait": (4, 5), "wide": (16, 9)}
+
+
+def output_size(res: str = "1080", fmt: str = "vertical") -> tuple[int, int]:
+    """Video size for a quality ("1080"/"720" = length of the short side) and a format."""
+    short = int(res) if str(res) in RESOLUTIONS else 1080
+    a, b = FORMATS.get(fmt, FORMATS["vertical"])
+    w, h = (short, short * b / a) if a <= b else (short * a / b, short)
+    return int(round(w / 2) * 2), int(round(h / 2) * 2)

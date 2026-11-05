@@ -22,22 +22,25 @@ import urllib.parse
 import urllib.request
 import uuid
 import webbrowser
+import zipfile
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .. import __version__, media
-from ..highlights import Clip
+from ..highlights import Clip, build_units, fmt_ts
 from ..llm import LLMError, OllamaLLM, make_llm
-from ..titles import polish_text
+from ..titles import make_hook, make_title, polish_text
 from ..media import ffmpeg_has_filter, make_thumb
 from . import jobs
-from .store import (CAPTION_STYLES, DEFAULTS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, WHISPER, Store,
-                    render_signature)
+from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, WHISPER,
+                    Store, render_signature)
 
 STATIC = Path(__file__).parent / "static"
 PID = r"([0-9a-f]{10})"
 MAX_JSON = 1_000_000
+EXPORT_KEYS = ("caption_style", "reframe", "hook", "res", "format")
+MAX_CLIPS = 60
 
 
 class ApiError(Exception):
@@ -163,7 +166,7 @@ def clean_options(o: dict, base: dict) -> dict:
     """Validate what the browser sent; anything odd falls back to the saved default."""
     s = {k: v for k, v in base.items() if k != "groq_key"}
     for key, allowed in (("whisper", WHISPER), ("llm", LLMS), ("caption_style", CAPTION_STYLES),
-                         ("reframe", REFRAMES), ("length", LENGTHS), ("res", RESOLUTIONS)):
+                         ("reframe", REFRAMES), ("length", LENGTHS), ("res", RESOLUTIONS), ("format", FORMATS)):
         if o.get(key) in allowed:
             s[key] = o[key]
     if isinstance(o.get("n"), (int, float)) and not isinstance(o.get("n"), bool):
@@ -180,14 +183,20 @@ def clean_options(o: dict, base: dict) -> dict:
 
 def export_from(s: dict) -> dict:
     return {"caption_style": s["caption_style"], "reframe": s["reframe"], "hook": bool(s["hook"]),
-            "res": s["res"]}
+            "res": s["res"], "format": s.get("format", "vertical")}
 
 
 def _clock(value) -> float:
+    """Seconds from 83.5, "83.5", "1:23" or "1:02:03"."""
     try:
-        v = float(value)
+        if isinstance(value, str) and ":" in value:
+            v = 0.0
+            for part in value.strip().split(":"):
+                v = v * 60 + float(part)
+        else:
+            v = float(value)
     except (TypeError, ValueError):
-        raise ApiError(400, "That time isn't a number.")
+        raise ApiError(400, "That time isn't a number. Use something like 1:23 or 83.5")
     if v != v or v < 0 or v > 24 * 3600:
         raise ApiError(400, "That time is out of range.")
     return v
@@ -521,8 +530,8 @@ class Handler(BaseHTTPRequestHandler):
     def h_project_export_settings(self, qs, pid):
         p = self._project(pid)
         body = self._body()
-        cur = p["export"]
-        merged = clean_options({**cur, **body}, {**DEFAULTS, **p["settings"]})
+        merged = clean_options({k: body[k] for k in EXPORT_KEYS if k in body},
+                               {**DEFAULTS, **p["settings"], **p["export"]})   # anything invalid keeps today's value
         new = export_from(merged)
         self.app.store.update(pid, lambda q: q.update(export=new))
         self._json(self.app.serialize(self.app.store.get(pid)))
@@ -581,14 +590,86 @@ class Handler(BaseHTTPRequestHandler):
         self.app.store.update(pid, apply)
         self._json(self.app.serialize(self.app.store.get(pid)))
 
+    def _auto_text(self, pid: str, start: float, end: float) -> tuple[str, str]:
+        """A title and hook for a clip you cut yourself, from what is said in it (best effort)."""
+        try:
+            words = json.loads((self.app.store.dir(pid) / "transcript.json").read_text(encoding="utf-8"))["words"]
+        except (OSError, ValueError, KeyError):
+            return "", ""
+        inside = [w for w in words if w["e"] > start and w["s"] < end]
+        if not inside:
+            return "", ""
+        texts = [u["text"] for u in build_units(inside)]
+        return make_title(texts), make_hook(texts)
+
+    def h_clip_add(self, qs, pid):
+        """Add a clip you choose yourself (start/end), for a moment the AI didn't pick."""
+        p = self._project(pid)
+        if p["status"] in ("queued", "analyzing"):
+            raise ApiError(409, "Still finding clips. Try again in a moment.")
+        if len(p["clips"]) >= MAX_CLIPS:
+            raise ApiError(400, f"That's a lot of clips already (the limit is {MAX_CLIPS}). Remove some first.")
+        body = self._body()
+        start, end = _clock(body.get("start")), _clock(body.get("end"))
+        if p.get("duration"):
+            end = min(end, float(p["duration"]))
+        if end - start < 3:
+            raise ApiError(400, "A clip needs to be at least 3 seconds long.")
+        if end - start > 300:
+            raise ApiError(400, "Clips can be at most 5 minutes long.")
+        title, hook = self._auto_text(pid, start, end)
+        title = (str(body.get("title") or "").strip() or title or "Custom clip")[:120]
+
+        def add(q):
+            uid = max((c.get("uid") or 0 for c in q["clips"]), default=0) + 1
+            q["clips"].append({
+                "start": round(start, 2), "end": round(end, 2), "score": 0, "title": title, "hook": hook,
+                "reason": "Added by you.", "scores": {}, "scorer": "manual", "render": "none", "pct": 0,
+                "file": None, "layout": None, "error": "", "uid": uid})
+        self.app.store.update(pid, add)
+        self._json(self.app.serialize(self.app.store.get(pid)), 201)
+
+    def h_clip_delete(self, qs, pid, idx):
+        p = self._project(pid)
+        i = self._clip_index(p, idx)
+        if p["clips"][i].get("render") in ("queued", "rendering"):
+            raise ApiError(409, "That clip is being exported. Wait for it to finish, then remove it.")
+        gone = p["clips"][i].get("file")
+        self.app.store.update(pid, lambda q: q["clips"].pop(i))
+        if gone:
+            try:
+                (self.app.store.dir(pid) / gone).unlink()
+            except OSError:
+                pass
+        self._json(self.app.serialize(self.app.store.get(pid)))
+
+    def h_media_zip(self, qs, pid):
+        """Every exported clip in one zip, plus clips.txt with each clip's title, hook and times."""
+        p = self._project(pid)
+        folder = self.app.store.dir(pid)
+        ready = [(i, c) for i, c in enumerate(p["clips"])
+                 if c.get("render") == "done" and c.get("file") and (folder / c["file"]).is_file()]
+        if not ready:
+            raise ApiError(404, "Nothing has been exported yet.")
+        lines = [f"{p['title']}\n{'=' * len(p['title'])}\n"]
+        target = folder / "clips.zip"
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_STORED) as z:
+            for i, c in ready:
+                z.write(folder / c["file"], c["file"])
+                lines.append(f"{c['file']}\n  Title: {c.get('title', '')}\n  Hook: {c.get('hook', '')}\n"
+                             f"  From {fmt_ts(c['start'])} to {fmt_ts(c['end'])}  (score {c.get('score', 0):.0f})\n")
+            z.writestr("clips.txt", "\n".join(lines))
+        name = re.sub(r"[^A-Za-z0-9._-]+", "_", p["title"]).strip("_")[:40] or "FreeOpusClip"
+        self._send_file(target, "application/zip", download=f"{name}_clips.zip", cache="no-store")
+
     def h_export(self, qs, pid):
         p = self._project(pid)
         if p["status"] in ("queued", "analyzing"):
             raise ApiError(409, "Still finding clips. Try again in a moment.")
         body = self._body()
-        if any(k in body for k in ("caption_style", "reframe", "hook", "res")):
-            merged = clean_options({**p["export"], **{k: body[k] for k in ("caption_style", "reframe", "hook", "res") if k in body}},
-                                   {**DEFAULTS, **p["settings"]})
+        if any(k in body for k in EXPORT_KEYS):
+            merged = clean_options({k: body[k] for k in EXPORT_KEYS if k in body},
+                                   {**DEFAULTS, **p["settings"], **p["export"]})
             self.app.store.update(pid, lambda q: q.update(export=export_from(merged)))
         n = len(p["clips"])
         wanted = body.get("indexes")
@@ -647,6 +728,9 @@ ROUTES = [
     ("POST", re.compile(rf"/api/projects/{PID}/write-text"), Handler.h_write_text),
     ("POST", re.compile(rf"/api/projects/{PID}/export"), Handler.h_export),
     ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)"), Handler.h_clip_patch),
+    ("DELETE", re.compile(rf"/api/projects/{PID}/clips/(\d+)"), Handler.h_clip_delete),
+    ("POST", re.compile(rf"/api/projects/{PID}/clips"), Handler.h_clip_add),
+    ("GET", re.compile(rf"/media/{PID}/zip"), Handler.h_media_zip),
     ("GET", re.compile(rf"/media/{PID}/source"), Handler.h_media_source),
     ("GET", re.compile(rf"/media/{PID}/clip/(\d+)"), Handler.h_media_clip),
     ("GET", re.compile(rf"/media/{PID}/thumb"), Handler.h_media_thumb),

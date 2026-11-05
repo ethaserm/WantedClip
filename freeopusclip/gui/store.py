@@ -10,7 +10,7 @@ import time
 import uuid
 from pathlib import Path
 
-from ..presets import CAPTION_STYLES, LENGTHS, REFRAMES, RESOLUTIONS, WHISPER  # noqa: F401
+from ..presets import CAPTION_STYLES, FORMATS, LENGTHS, REFRAMES, RESOLUTIONS, WHISPER  # noqa: F401
 
 PID_RE = re.compile(r"^[0-9a-f]{10}$")
 
@@ -19,6 +19,7 @@ LLMS = ("auto", "groq", "none")
 DEFAULTS = {
     "whisper": "base", "llm": "auto", "language": "", "length": "medium", "n": 5,
     "caption_style": "pop", "reframe": "auto", "hook": True, "auto_render": True, "res": "1080",
+    "format": "vertical",
     "groq_key": "",
 }
 
@@ -28,12 +29,18 @@ def default_home() -> Path:
 
 
 def render_signature(clip: dict, export: dict) -> dict:
-    """What a rendered file was made from. If this changes, the clip needs re-exporting."""
-    return {
+    """What a rendered file was made from. If this changes, the clip needs re-exporting.
+
+    Newer options only appear when they differ from the default, so clips exported by an older
+    version are not wrongly flagged as edited."""
+    sig = {
         "start": round(float(clip["start"]), 2), "end": round(float(clip["end"]), 2),
         "hook": (clip.get("hook") or "") if export.get("hook") else "",
         "style": export.get("caption_style"), "reframe": export.get("reframe"), "res": export.get("res"),
     }
+    if (export.get("format") or "vertical") != "vertical":
+        sig["format"] = export["format"]
+    return sig
 
 
 class Store:

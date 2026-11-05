@@ -13,7 +13,8 @@ from .. import pipeline
 from ..highlights import Clip
 from ..media import make_thumb, probe
 from ..pipeline import Cancelled
-from .store import RESOLUTIONS, Store, render_signature
+from ..presets import output_size
+from .store import Store, render_signature
 
 # where each engine stage sits on the project's 0-1 progress bar
 RANGES = {"download": (0.0, 0.08), "transcribe": (0.08, 0.72), "highlights": (0.72, 0.99)}
@@ -229,8 +230,8 @@ class Manager:
             device=os.environ.get("FREEOPUSCLIP_DEVICE", "auto"), llm_provider=provider,
             llm_api_key=key, log=log, progress=progress)
 
-        dicts = [{**c.to_dict(), "render": "none", "pct": 0, "file": None, "layout": None, "error": ""}
-                 for c in clips]
+        dicts = [{**c.to_dict(), "render": "none", "pct": 0, "file": None, "layout": None, "error": "",
+                  "uid": i + 1} for i, c in enumerate(clips)]
         for c in dicts:  # thumbnails are nice-to-have
             make_thumb(src, c["start"] + 1.0, out / "thumbs" / f"{int(c['start'] * 10)}.jpg")
         self._set(pid, True, status="ready", stage="done", progress=1.0, message="", clips=dicts)
@@ -247,7 +248,15 @@ class Manager:
             raise SystemExit("The video file isn't there any more. It may have been moved or deleted.")
         info = probe(src)
         words = json.loads((out / "transcript.json").read_text(encoding="utf-8"))["words"]
+        def give_ids(q):  # projects made by older versions have no clip ids yet
+            used = {c["uid"] for c in q["clips"] if c.get("uid")}
+            nxt = max(used, default=0) + 1
+            for c in q["clips"]:
+                if not c.get("uid"):
+                    c["uid"], nxt = nxt, nxt + 1
+        p = self.store.update(pid, give_ids) or p
         clips = [Clip.from_dict(c) for c in p["clips"]]
+        names = [f"clip_{c['uid']:02d}" for c in p["clips"]]
         detector = self._get_detector(exp["reframe"], log)
         total = len(indexes)
         self._set(pid, True, status="rendering", stage="render", progress=0.0,
@@ -273,9 +282,9 @@ class Manager:
             try:
                 res = pipeline.render_clips(
                     src, info, words, clips, str(out), [idx], reframe=exp["reframe"],
-                    size=RESOLUTIONS.get(exp.get("res", "1080"), (1080, 1920)),
+                    size=output_size(exp.get("res", "1080"), exp.get("format", "vertical")),
                     caption_style=exp["caption_style"], hook=bool(exp["hook"]), detector=detector,
-                    log=log, progress=progress)[0]
+                    log=log, progress=progress, names=names)[0]
             except Cancelled:
                 raise
             except (Exception, SystemExit) as e:  # noqa: BLE001 - one bad clip shouldn't stop the rest
@@ -287,8 +296,14 @@ class Manager:
 
             def done(q, idx=idx, res=res):
                 c = q["clips"][idx]
+                old_file = c.get("file")
                 c.update(render="done", pct=1.0, file=res["file"], layout=res["layout"], error="",
                          rendered_with=render_signature(c, q["export"]))
+                if old_file and old_file != res["file"]:
+                    try:
+                        (out / old_file).unlink()
+                    except OSError:
+                        pass
             self.store.update(pid, done)
 
         self._set(pid, True, status="ready", stage="done", progress=1.0, message="")

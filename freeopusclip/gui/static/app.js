@@ -19,6 +19,7 @@ const ICONS = {
   alert: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
   chevron: '<polyline points="9 18 15 12 9 6"/>',
   arrowLeft: '<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>',
+  scissors: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/>',
   sparkle: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>',
 };
 function icon(name, size = 18) {
@@ -197,7 +198,9 @@ function toggle(label, checked, onChange) {
   return h('label', { class: 'toggle' }, input, h('span', { class: 'sw' }), label);
 }
 const REFRAMES = [['auto', 'Auto (follow the face)'], ['face', 'Always follow the face'], ['center', 'Center crop'], ['fit', 'Blurred background']];
-const RESES = [['1080', 'Full HD 1080×1920'], ['720', 'Faster 720×1280']];
+const RESES = [['1080', 'Full HD (sharper)'], ['720', 'Faster (HD 720)']];
+const FORMATS = [['vertical', 'Vertical 9:16 (TikTok, Reels, Shorts)'], ['square', 'Square 1:1'], ['portrait', 'Portrait 4:5 (Instagram feed)'], ['wide', 'Widescreen 16:9']];
+const parseLinks = (text) => [...new Set((text || '').match(/https?:\/\/[^\s]+/gi) || [])];
 
 function uploadFile(file, onProgress) {
   return new Promise((resolve, reject) => {
@@ -251,13 +254,23 @@ function homeView() {
   }
 
   async function go() {
-    const body = { options: state.opts };
-    if (state.picked) { body.path = state.picked.path; body.title = stem(state.picked.name); }
-    else body.url = state.url.trim();
-    try {
-      const p = await api('POST', '/api/projects', body);
-      location.hash = '#/p/' + p.id;
-    } catch (e) { toast(e.message, true); }
+    if (state.picked) {
+      try {
+        const p = await api('POST', '/api/projects', { options: state.opts, path: state.picked.path, title: stem(state.picked.name) });
+        location.hash = '#/p/' + p.id;
+      } catch (e) { toast(e.message, true); }
+      return;
+    }
+    const links = parseLinks(state.url);
+    let first = null, made = 0;
+    for (const url of links) {  // each link becomes its own project; they run one after another
+      try { const p = await api('POST', '/api/projects', { options: state.opts, url }); first = first || p; made++; }
+      catch (e) { toast(`${url}: ${e.message}`, true); }
+    }
+    if (!made) return;
+    if (made === 1) { location.hash = '#/p/' + first.id; return; }
+    toast(`Queued ${made} videos. They run one after another, and you can leave this page.`);
+    state.url = ''; render(); refreshProjects();
   }
 
   let upBar = null;
@@ -287,11 +300,19 @@ function homeView() {
       top = drop;
     }
 
-    const urlIn = h('input', { type: 'text', placeholder: 'Paste a YouTube or video link', value: state.url });
-    urlIn.addEventListener('input', () => { state.url = urlIn.value; syncGo(); });
-    urlIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !goBtn.disabled) go(); });
-    const goBtn = h('button', { class: 'btn primary big', onclick: go }, icon('sparkle', 19), 'Get clips');
-    const syncGo = () => { goBtn.disabled = !(state.picked || /^https?:\/\//i.test(state.url.trim())); };
+    const urlIn = h('textarea', { class: 'multi', rows: 1, placeholder: 'Paste a YouTube or video link. Paste several, one per line, to queue them all.' });
+    urlIn.value = state.url;
+    urlIn.addEventListener('input', () => {
+      state.url = urlIn.value; urlIn.style.height = 'auto'; urlIn.style.height = Math.min(urlIn.scrollHeight, 170) + 'px'; syncGo();
+    });
+    urlIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!goBtn.disabled) go(); } });
+    const goLabel = document.createTextNode('Get clips');
+    const goBtn = h('button', { class: 'btn primary big', onclick: go }, icon('sparkle', 19), goLabel);
+    const syncGo = () => {
+      const n = parseLinks(state.url).length;
+      goBtn.disabled = !(state.picked || n);
+      goLabel.textContent = !state.picked && n > 1 ? `Get clips for ${n} videos` : 'Get clips';
+    };
 
     const styles = styleChips(o.caption_style, (v) => { o.caption_style = v; });
     const optsGrid = h('div', { class: 'opts' },
@@ -308,6 +329,7 @@ function homeView() {
         h('div', { class: 'hint' }, 'Only used when a Smart option is on.')),
       h('div', { class: 'field wide' }, h('label', {}, 'Caption style'), styles.el),
       selectField('Framing', REFRAMES, o.reframe, (v) => { o.reframe = v; }),
+      selectField('Format', FORMATS, o.format || 'vertical', (v) => { o.format = v; }),
       selectField('Export quality', RESES, o.res, (v) => { o.res = v; }),
       selectField('Speech recognition', [['tiny', 'Fastest (less accurate)'], ['base', 'Fast (good for laptops)'], ['small', 'Balanced'], ['medium', 'Best accuracy (slow)']], o.whisper, (v) => { o.whisper = v; }),
       selectField('Spoken language', [['', 'Auto-detect'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['pt', 'Portuguese'], ['it', 'Italian'], ['nl', 'Dutch'], ['pl', 'Polish'], ['ru', 'Russian'], ['tr', 'Turkish'], ['ar', 'Arabic'], ['hi', 'Hindi'], ['ja', 'Japanese'], ['ko', 'Korean'], ['zh', 'Chinese']], o.language, (v) => { o.language = v; }),
@@ -474,24 +496,53 @@ function projectView(pid) {
         try { p = await api('POST', `/api/projects/${pid}/export-settings`, patch); paintCards(); } catch (err) { toast(err.message, true); }
       };
       chips.caption = styleChips(e.caption_style, (v) => post({ caption_style: v }));
-      toolSlot.replaceChildren(h('div', { class: 'card toolbar' },
-        h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Captions'), chips.caption.el),
-        h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Framing'), (() => { const s = selectField('', REFRAMES, e.reframe, (v) => post({ reframe: v })); s.querySelector('label').remove(); return s; })()),
-        h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Quality'), (() => { const s = selectField('', RESES, e.res, (v) => post({ res: v })); s.querySelector('label').remove(); return s; })()),
-        toggle('Hook title', e.hook, (v) => post({ hook: v })),
-        h('div', { class: 'spacer' }),
-        h('button', { class: 'btn', id: 'write-text', title: 'Keep the same moments, but have the AI write catchier titles and hook lines', onclick: () => writeText(null) }, icon('sparkle', 16), 'Titles & hooks with AI'),
-        h('button', { class: 'btn primary', id: 'export-all', onclick: async () => {
-          try { p = await api('POST', `/api/projects/${pid}/export`, {}); paint(); } catch (err) { toast(err.message, true); }
-        } }, icon('download', 17), 'Export all')));
+      const picker = (label, options, value, key) => h('div', { class: 'grp' }, h('span', { class: 'lab' }, label),
+        (() => { const sel = selectField('', options, value, (v) => post({ [key]: v })); sel.querySelector('label').remove(); return sel; })());
+      toolSlot.replaceChildren(h('div', { class: 'card toolbar col' },
+        h('div', { class: 'trow' },
+          h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Captions'), chips.caption.el),
+          picker('Framing', REFRAMES, e.reframe, 'reframe'),
+          picker('Format', FORMATS, e.format || 'vertical', 'format'),
+          picker('Quality', RESES, e.res, 'res'),
+          toggle('Hook title', e.hook, (v) => post({ hook: v }))),
+        h('div', { class: 'trow end' },
+          h('button', { class: 'btn', title: 'Add a clip from any moment you choose', onclick: addClipDialog }, icon('scissors', 16), 'Add a clip'),
+          h('button', { class: 'btn', id: 'write-text', title: 'Keep the same moments, but have the AI write catchier titles and hook lines', onclick: () => writeText(null) }, icon('sparkle', 16), 'Titles & hooks with AI'),
+          h('a', { class: 'btn', id: 'zip-all', href: mediaUrl(`/media/${pid}/zip`), download: '', title: 'All exported clips in one zip, with a list of titles and hooks' }, icon('download', 16), 'Download all (.zip)'),
+          h('button', { class: 'btn primary', id: 'export-all', onclick: async () => {
+            try { p = await api('POST', `/api/projects/${pid}/export`, {}); paint(); } catch (err) { toast(err.message, true); }
+          } }, icon('download', 17), 'Export all'))));
     } else {
       chips.caption.set(e.caption_style);
     }
     const btn = document.getElementById('export-all');
     if (btn) btn.disabled = running(p);
+    const zip = document.getElementById('zip-all');
+    if (zip) zip.classList.toggle('disabled', !p.clips.some((c) => c.render === 'done'));
+  }
+
+  function addClipDialog() {
+    const startIn = h('input', { type: 'text', value: '0:00', 'aria-label': 'Start time' });
+    const endIn = h('input', { type: 'text', value: '0:30', 'aria-label': 'End time' });
+    const titleIn = h('input', { type: 'text', maxlength: 120, placeholder: 'Optional. Left blank, it is named from what is said.', 'aria-label': 'Title' });
+    const m = openModal(h('div', {},
+      h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'Add a clip'), h('div', { class: 'hint' }, 'Pick any moment, even one the app did not choose. Type where it starts and ends, like 1:23.')),
+        h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))),
+      h('div', { class: 'opts' }, h('div', { class: 'field' }, h('label', {}, 'Starts at'), startIn), h('div', { class: 'field' }, h('label', {}, 'Ends at'), endIn),
+        h('div', { class: 'field wide' }, h('label', {}, 'Title'), titleIn)),
+      h('div', { class: 'go' }, h('button', { class: 'btn primary', onclick: async () => {
+        const a = parseClock(startIn.value), b = parseClock(endIn.value);
+        if (a == null || b == null) return toast('Use a time like 1:23 or 83.5', true);
+        try {
+          p = await api('POST', `/api/projects/${pid}/clips`, { start: a, end: b, title: titleIn.value });
+          m.close(); paint(); toast('Clip added. Click Export clip when you are ready.');
+          const last = grid.lastElementChild; if (last) last.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } catch (err) { toast(err.message, true); }
+      } }, icon('scissors', 16), 'Add clip'))));
   }
 
   function paintCards() {
+    while (cards.length > p.clips.length) cards.pop().root.remove();   // a clip was removed
     while (cards.length < p.clips.length) {
       const c = clipCard(cards.length);
       cards.push(c); grid.append(c.root);
@@ -504,7 +555,7 @@ function projectView(pid) {
     const rank = h('div', { class: 'rank' }, '#' + (idx + 1));
     const dur = h('div', { class: 'dur' });
     const phone = h('div', { class: 'phone' });
-    const ringNum = h('span'); const ring = h('div', { class: 'ring' }, ringNum);
+    const ringNum = h('span'); const ring = h('div', { class: 'ring' }, ringNum); const ringLabel = h('small', {}, 'Score');
     const titleIn = h('textarea', { class: 'edit t', rows: 1, maxlength: 120, 'aria-label': 'Clip title' });
     const hookIn = h('textarea', { class: 'edit k', rows: 1, maxlength: 120, placeholder: 'Hook text shown at the start', 'aria-label': 'Hook text' });
     [titleIn, hookIn].forEach((el) => {
@@ -538,6 +589,10 @@ function projectView(pid) {
       try { p = await api('POST', `/api/projects/${pid}/export`, { indexes: [idx] }); paint(); } catch (e) { toast(e.message, true); }
     } }, icon('download', 15), label);
     const previewBtn = () => h('button', { class: 'btn small ghost', onclick: () => previewSource(pid, get()) }, icon('play', 14), 'Preview cut');
+    const removeBtn = () => h('button', { class: 'btn small ghost danger', title: 'Remove this clip', 'aria-label': 'Remove this clip', onclick: async () => {
+      if (!confirm('Remove this clip? Its exported video is deleted too.')) return;
+      try { p = await api('DELETE', `/api/projects/${pid}/clips/${idx}`); paint(); } catch (e) { toast(e.message, true); }
+    } }, icon('trash', 14));
     const rewriteBtn = () => h('button', { class: 'btn small ghost', title: 'Have the AI write a new title and hook for this clip', onclick: () => writeText([idx]) }, icon('sparkle', 14), 'New title');
 
     function update(force) {
@@ -545,9 +600,11 @@ function projectView(pid) {
       if (!c) return;
       rank.textContent = '#' + (idx + 1);
       dur.textContent = fmtDur(c.end - c.start);
-      ring.style.setProperty('--v', Math.round(c.score));
+      const manual = c.scorer === 'manual';
+      ring.style.setProperty('--v', manual ? 0 : Math.round(c.score));
       ring.style.setProperty('--c', scoreColor(c.score));
-      ringNum.textContent = Math.round(c.score);
+      ringNum.textContent = manual ? '—' : Math.round(c.score);
+      ringLabel.textContent = manual ? 'Yours' : 'Score';
       setVal(titleIn, c.title || ''); setVal(hookIn, c.hook || '');
       requestAnimationFrame(() => { autosize(titleIn); autosize(hookIn); });
       setVal(startIn, fmtClock(c.start)); setVal(endIn, fmtClock(c.end));
@@ -594,8 +651,8 @@ function projectView(pid) {
         if (busy) actions.append(h('button', { class: 'btn small', disabled: true }, 'Exporting...'));
         else if (c.render === 'done') actions.append(
           h('a', { class: 'btn small' + (c.stale ? '' : ' primary'), href: mediaUrl(`/media/${pid}/clip/${idx}`, { dl: 1 }), download: '' }, icon('download', 15), 'Download'),
-          exportBtn('Re-export', c.stale), previewBtn(), rewriteBtn());
-        else actions.append(exportBtn(c.render === 'error' ? 'Try again' : 'Export clip', true), previewBtn(), rewriteBtn());
+          exportBtn('Re-export', c.stale), previewBtn(), rewriteBtn(), removeBtn());
+        else actions.append(exportBtn(c.render === 'error' ? 'Try again' : 'Export clip', true), previewBtn(), rewriteBtn(), removeBtn());
       }
       errEl.textContent = c.render === 'error' ? (c.error || 'Export failed.') : '';
       errEl.style.display = errEl.textContent ? '' : 'none';
@@ -615,7 +672,7 @@ function projectView(pid) {
     const root = h('article', { class: 'clip' }, phone,
       h('div', { class: 'cbody' },
         h('div', { class: 'crow' },
-          h('div', { class: 'ring-wrap' }, ring, h('small', {}, 'Score')),
+          h('div', { class: 'ring-wrap' }, ring, ringLabel),
           h('div', { class: 'titles' }, titleIn, hookIn)),
         h('div', { class: 'times' },
           h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'Start'), startIn),
