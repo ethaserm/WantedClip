@@ -252,3 +252,64 @@ def test_cloudflare_mode_caps_uploads_under_its_own_100mb_limit(tmp_path):
         assert h.app.max_upload == 95 * 1024 * 1024
     finally:
         h.stop()
+
+
+# ---------------------------------------------------------------- Groq key from Colab Secrets
+
+def fake_secrets(monkeypatch, values=None, boom=None):
+    """Pretend google.colab.userdata holds `values` (or raises `boom`)."""
+    def get(name):
+        if boom:
+            raise boom
+        if name not in (values or {}):
+            raise KeyError(name)
+        return values[name]
+    google = types.ModuleType("google")
+    gc = types.ModuleType("google.colab")
+    gc.userdata = types.SimpleNamespace(get=get)
+    google.colab = gc
+    monkeypatch.setitem(sys.modules, "google", google)
+    monkeypatch.setitem(sys.modules, "google.colab", gc)
+
+
+def test_saved_colab_secret_is_used_when_the_box_is_empty(tmp_path, monkeypatch):
+    fake_secrets(monkeypatch, {"GROQ_API_KEY": " gsk_saved "})
+    h = colab.serve_app("No link", port=18910, home=str(tmp_path / "d"), groq_key="", block=False, log=lambda *_: None)
+    try:
+        assert os.environ["GROQ_API_KEY"] == "gsk_saved"
+    finally:
+        h.stop()
+
+
+def test_a_key_typed_in_the_box_wins_over_the_saved_one(tmp_path, monkeypatch):
+    fake_secrets(monkeypatch, {"GROQ_API_KEY": "gsk_saved"})
+    h = colab.serve_app("No link", port=18920, home=str(tmp_path / "d"), groq_key="gsk_typed", block=False,
+                        log=lambda *_: None)
+    try:
+        assert os.environ["GROQ_API_KEY"] == "gsk_typed"
+    finally:
+        h.stop()
+
+
+@pytest.mark.parametrize("problem", [KeyError("GROQ_API_KEY"), PermissionError("notebook access is off")])
+def test_missing_or_blocked_secret_is_not_an_error(tmp_path, monkeypatch, problem):
+    fake_secrets(monkeypatch, boom=problem)
+    assert colab.colab_secret("GROQ_API_KEY") == ""
+    h = colab.serve_app("No link", port=18930, home=str(tmp_path / "d"), block=False, log=lambda *_: None)
+    try:
+        assert os.environ.get("GROQ_API_KEY", "") == ""
+    finally:
+        h.stop()
+
+
+def test_classic_notebook_path_also_falls_back_to_the_secret(monkeypatch):
+    fake_secrets(monkeypatch, {"GROQ_API_KEY": "gsk_saved"})
+    seen = {}
+
+    def fake_analyze(video, out_dir, **kw):
+        seen.update(kw)
+        raise SystemExit("stop here")
+    monkeypatch.setattr(pipeline, "analyze", fake_analyze)
+    with pytest.raises(SystemExit, match="stop here"):
+        colab.analyze("v.mp4", "out", ai="Groq (free key)", groq_key="")
+    assert seen["llm_provider"] == "groq" and seen["llm_api_key"] == "gsk_saved"

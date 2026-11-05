@@ -121,7 +121,7 @@ speech = "small" #@param ["base", "small", "medium", "large-v3"]
 groq_key = "" #@param {type:"string"}
 #@markdown **open_with**: how the link is made. If one doesn't work, try the other.
 #@markdown **speech**: speech-recognition model. `small` is a good balance on the free graphics card.
-#@markdown **groq_key**: optional free key from console.groq.com that turns on the AI clip picker. Don't share this notebook with the key typed in.
+#@markdown **groq_key**: optional free key from console.groq.com that turns on the AI clip picker. **Better: save it once in Colab Secrets** (the key icon on the left, name `GROQ_API_KEY`, switch on Notebook access) and leave this box empty. Then it works every time. Don't share this notebook with a key typed in.
 #@markdown
 #@markdown **This step keeps running while you use the app. That is normal.** Press the stop button on it to turn the app off.
 
@@ -165,7 +165,7 @@ framing = "auto" #@param ["auto", "face", "center", "fit"]
 hook_title = True #@param {type:"boolean"}
 quality = "720" #@param ["720", "1080"]
 #@markdown **topic**: what to look for, like "funny moments" or "money advice" (needs the Groq option).
-#@markdown **groq_key**: a free key from console.groq.com. Don't share this notebook with the key typed in.
+#@markdown **groq_key**: a free key from console.groq.com, or save it once in Colab Secrets as `GROQ_API_KEY` and leave this empty.
 #@markdown **language**: leave blank to auto-detect, or a code like `en`, `es`, `fr`.
 #@markdown **use_gpu**: untick this if Colab says "Your session crashed" (then it uses the slower processor).
 

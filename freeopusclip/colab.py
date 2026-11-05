@@ -23,6 +23,15 @@ LENGTH_CHOICES = {"Under 30 seconds": "short", "Up to 60 seconds": "medium",
                   "60 to 90 seconds": "long", "Up to 3 minutes": "extra"}
 
 
+def colab_secret(name: str) -> str:
+    """A value saved in Colab's Secrets panel (the key icon on the left), or "" if there isn't one."""
+    try:
+        from google.colab import userdata
+        return (userdata.get(name) or "").strip()
+    except Exception:  # noqa: BLE001 - not in Colab, no such secret, or notebook access not allowed
+        return ""
+
+
 def parse_clock(value) -> float:
     """83.5, '83.5', '1:23', '1:23.5' or '1:02:03' -> seconds."""
     if isinstance(value, (int, float)):
@@ -150,8 +159,10 @@ def analyze(video: str, out_dir: str = "/content/output", *, clips: int = 5, len
     min_s, max_s = LENGTHS[length]
     provider, key = "none", None
     if ai.lower().startswith("groq"):
-        if not groq_key.strip():
-            raise SystemExit("Paste your free Groq key in the box, or choose 'Basic (no AI)'.")
+        groq_key = groq_key.strip() or colab_secret("GROQ_API_KEY")
+        if not groq_key:
+            raise SystemExit("Paste your free Groq key in the box (or save it once in Colab's Secrets as "
+                             "GROQ_API_KEY), or choose 'Basic (no AI)'.")
         provider, key = "groq", groq_key.strip()
     info, words, picked = pipeline.analyze(
         video, out_dir, n=int(clips), min_s=min_s, max_s=max_s, find=find.strip(),
@@ -237,8 +248,10 @@ def serve_app(open_with: str = "Cloudflare link (recommended)", *, port: int = 8
 
     os.environ["FREEOPUSCLIP_DEFAULT_RES"] = "720"            # encoding runs on a small CPU: 720p is much quicker
     os.environ["FREEOPUSCLIP_DEFAULT_WHISPER"] = whisper
-    if groq_key.strip():
-        os.environ["GROQ_API_KEY"] = groq_key.strip()
+    key = groq_key.strip() or colab_secret("GROQ_API_KEY")
+    if key:
+        os.environ["GROQ_API_KEY"] = key
+        log("Using your Groq key" + ("" if groq_key.strip() else " (saved in Colab Secrets)") + ".")
 
     password = "".join(secrets.choice(PASSWORD_CHARS) for _ in range(8))
     app = server.App(store.Store(home or "/content/freeopusclip_data"), password=password, public=True)
