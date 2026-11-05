@@ -39,13 +39,13 @@ from ..titles import clip_text, make_hook, make_title, polish_text
 from ..transcript_edit import in_range, merge_override, retime_words, words_text
 from ..media import ffmpeg_has_filter, make_thumb
 from . import jobs
-from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, WHISPER,
+from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER,
                     Store, render_signature)
 
 STATIC = Path(__file__).parent / "static"
 PID = r"([0-9a-f]{10})"
 MAX_JSON = 1_000_000
-EXPORT_KEYS = ("caption_style", "reframe", "hook", "res", "format")
+EXPORT_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten")
 MAX_CLIPS = 60
 
 
@@ -174,7 +174,8 @@ def clean_options(o: dict, base: dict) -> dict:
     """Validate what the browser sent; anything odd falls back to the saved default."""
     s = {k: v for k, v in base.items() if k != "groq_key"}
     for key, allowed in (("whisper", WHISPER), ("llm", LLMS), ("caption_style", CAPTION_STYLES),
-                         ("reframe", REFRAMES), ("length", LENGTHS), ("res", RESOLUTIONS), ("format", FORMATS)):
+                         ("reframe", REFRAMES), ("length", LENGTHS), ("res", RESOLUTIONS), ("format", FORMATS),
+                         ("tighten", TIGHTEN)):
         if o.get(key) in allowed:
             s[key] = o[key]
     if isinstance(o.get("n"), (int, float)) and not isinstance(o.get("n"), bool):
@@ -191,7 +192,7 @@ def clean_options(o: dict, base: dict) -> dict:
 
 def export_from(s: dict) -> dict:
     return {"caption_style": s["caption_style"], "reframe": s["reframe"], "hook": bool(s["hook"]),
-            "res": s["res"], "format": s.get("format", "vertical"), "design": clean_design(s.get("design"))}
+            "res": s["res"], "format": s.get("format", "vertical"), "tighten": s.get("tighten", "off"), "design": clean_design(s.get("design"))}
 
 
 def _clock(value) -> float:

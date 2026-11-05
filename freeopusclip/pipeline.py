@@ -126,8 +126,9 @@ def render_clips(video: str, info, words: list[dict], clips: list[Clip], out_dir
                  indexes: list[int] | None = None, *, reframe: str = "auto",
                  size: tuple[int, int] = (1080, 1920), caption_style: str = "pop",
                  font: str = "Arial", hook: bool = True, detector=None, log=print,
-                 progress=None, names: list[str] | None = None, design: dict | None = None) -> list[dict]:
-    """Render the chosen clips (default: all). Returns [{"index", "file", "layout"}, ...].
+                 progress=None, names: list[str] | None = None, design: dict | None = None,
+                 tighten: str = "off") -> list[dict]:
+    """Render the chosen clips (default: all). Returns [{"index", "file", "layout", "removed"}, ...].
 
     progress(stage, fraction, message) is called with stage 'render' (fraction over all chosen clips).
     names[i] is the file name stem for clips[i] (default clip_01, clip_02, ... by position).
@@ -141,7 +142,7 @@ def render_clips(video: str, info, words: list[dict], clips: list[Clip], out_dir
     if not has_ass:
         log("! This ffmpeg has no 'ass' filter (libass), so captions are skipped.")
     opts = RenderOptions(size=size, reframe=reframe, caption_style=caption_style, font=font,
-                         hook=hook, captions_available=has_ass, design=design)
+                         hook=hook, captions_available=has_ass, design=design, tighten=tighten)
     if detector is None:
         detector = get_detector(reframe, log)
 
@@ -158,12 +159,12 @@ def render_clips(video: str, info, words: list[dict], clips: list[Clip], out_dir
         if file.exists():  # couldn't delete it (still open in a player): use a fresh name
             file = out / f"{name}_{_slug(c.title)}_{int(time.time())}.mp4"
         log(f"\nRendering {file.name} ...")
-        mode = render_clip(
+        rendered = render_clip(
             video, info, c, words, file, work, opts, detector, name, log,
             on_progress=lambda f, k=k: _emit(progress, "render", (k + f) / len(chosen),
                                              f"Exporting clip {k + 1} of {len(chosen)}"))
-        log(f"  done ({mode} layout)")
-        results.append({"index": i, "file": file.name, "layout": mode})
+        log(f"  done ({rendered.mode} layout)")
+        results.append({"index": i, "file": file.name, "layout": rendered.mode, "removed": rendered.removed})
     return results
 
 
@@ -173,7 +174,7 @@ def process(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
             llm_base_url: str | None = None, llm_api_key: str | None = None,
             reframe: str = "auto", size: tuple[int, int] = (1080, 1920), caption_style: str = "pop",
             font: str = "Arial", hook: bool = True, dry_run: bool = False, redo: bool = False,
-            log=print) -> list[dict]:
+            tighten: str = "off", log=print) -> list[dict]:
     info, words, clips = analyze(
         video, out_dir, n=n, min_s=min_s, max_s=max_s, find=find, whisper_model=whisper_model,
         language=language, device=device, llm_provider=llm_provider, llm_model=llm_model,
@@ -184,7 +185,7 @@ def process(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
         return [c.to_dict() for c in clips]
 
     rendered = render_clips(video, info, words, clips, out_dir, reframe=reframe, size=size,
-                            caption_style=caption_style, font=font, hook=hook, log=log)
+                            caption_style=caption_style, font=font, hook=hook, tighten=tighten, log=log)
     results = [{**clips[r["index"]].to_dict(), "file": r["file"], "layout": r["layout"]} for r in rendered]
     (out / "clips.json").write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
     log(f"\nAll done. {len(results)} clips in {out.resolve()}")

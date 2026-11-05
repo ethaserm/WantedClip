@@ -301,7 +301,8 @@ class Manager:
                     src, info, spoken, clips, str(out), [idx], reframe=exp["reframe"],
                     size=output_size(exp.get("res", "1080"), exp.get("format", "vertical")),
                     caption_style=exp["caption_style"], hook=bool(exp["hook"]), detector=detector,
-                    log=log, progress=progress, names=names, design=exp.get("design") or None)[0]
+                    log=log, progress=progress, names=names, design=exp.get("design") or None,
+                    tighten=exp.get("tighten", "off"))[0]
             except Cancelled:
                 raise
             except (Exception, SystemExit) as e:  # noqa: BLE001 - one bad clip shouldn't stop the rest
@@ -315,6 +316,7 @@ class Manager:
                 c = q["clips"][idx]
                 old_file = c.get("file")
                 c.update(render="done", pct=1.0, file=res["file"], layout=res["layout"], error="",
+                         tightened=res.get("removed", 0),
                          rendered_with=render_signature(c, q["export"]))
                 if old_file and old_file != res["file"]:
                     try:

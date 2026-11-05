@@ -10,7 +10,7 @@ import time
 import uuid
 from pathlib import Path
 
-from ..presets import CAPTION_STYLES, FORMATS, LENGTHS, REFRAMES, RESOLUTIONS, WHISPER  # noqa: F401
+from ..presets import CAPTION_STYLES, FORMATS, LENGTHS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER  # noqa: F401
 
 PID_RE = re.compile(r"^[0-9a-f]{10}$")
 
@@ -19,7 +19,7 @@ LLMS = ("auto", "groq", "none")
 DEFAULTS = {
     "whisper": "base", "llm": "auto", "language": "", "length": "medium", "n": 5,
     "caption_style": "pop", "reframe": "auto", "hook": True, "auto_render": True, "res": "1080",
-    "format": "vertical",
+    "format": "vertical", "tighten": "off",
     "groq_key": "",
 }
 
@@ -40,6 +40,8 @@ def render_signature(clip: dict, export: dict) -> dict:
     }
     if (export.get("format") or "vertical") != "vertical":
         sig["format"] = export["format"]
+    if (export.get("tighten") or "off") != "off":
+        sig["tighten"] = export["tighten"]
     if export.get("design"):
         sig["design"] = export["design"]
     if clip.get("words_override") is not None:

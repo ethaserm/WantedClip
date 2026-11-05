@@ -252,3 +252,51 @@ def test_post_text_does_not_make_exported_clips_stale(api, video):
     api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" for c in p["clips"]))
     _, p, _ = api.call("POST", f"/api/projects/{pid}/post-text", {})
     assert p["clips"][0]["post"]["description"] and not any(c["stale"] for c in p["clips"])
+
+
+# ---------------------------------------------------------------- tighten (cut ums and pauses)
+
+def test_old_exports_are_not_flagged_by_the_tighten_option():
+    clip = {"start": 1.0, "end": 9.0, "hook": "hi"}
+    old_export = {"hook": True, "caption_style": "pop", "reframe": "auto", "res": "720"}
+    base = render_signature(clip, old_export)
+    assert render_signature(clip, {**old_export, "tighten": "off"}) == base
+    assert render_signature(clip, {**old_export, "tighten": "natural"}) != base
+    assert render_signature(clip, {**old_export, "tighten": "natural"}) != render_signature(clip, {**old_export, "tighten": "tight"})
+
+
+def test_tighten_setting_marks_clips_stale_and_ignores_junk(api, video):
+    pid = create(api, video, reframe="center", res="720", n=1)
+    p = api.wait(pid, lambda p: p["status"] == "ready" and p["clips"] and all(c["render"] == "done" for c in p["clips"]))
+    assert p["export"]["tighten"] == "off" and p["clips"][0]["tightened"] == 0 and not p["clips"][0]["stale"]
+    _, p, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"tighten": "natural"})
+    assert p["export"]["tighten"] == "natural" and p["clips"][0]["stale"]
+    _, p, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"tighten": "extreme"})
+    assert p["export"]["tighten"] == "natural"                                   # invalid value keeps today's
+
+
+def test_exporting_with_tighten_makes_a_shorter_clip_with_matching_captions(api, video, monkeypatch):
+    from freeopusclip import pipeline
+    speech = [{"w": w, "s": round(s, 2), "e": round(s + 0.35, 2)} for w, s in [
+        ("here", 0.6), ("is", 1.0), ("the", 1.4), ("thing.", 1.8), ("People", 2.4), ("forget", 2.8),
+        ("sleep", 8.6), ("matters", 9.0), ("most", 9.4), ("of", 9.8), ("all.", 10.2)]]
+    monkeypatch.setattr(pipeline, "transcribe", lambda *a, **k: {"language": "en", "duration": 14.0, "model": "base",
+                                                                  "words": speech})
+    pid = create(api, video, auto_render=False, n=1, reframe="center", res="720", tighten="tight")
+    p = api.wait(pid, lambda p: p["status"] == "ready")
+    assert p["export"]["tighten"] == "tight"                                      # chosen when creating the project
+    add_clip(api, pid, 0, 12, "Whole thing")
+    i = len(p["clips"])                                                           # index of the new clip
+    api.call("POST", f"/api/projects/{pid}/export", {"indexes": [i]})
+    p = api.wait(pid, lambda p: p["status"] == "ready" and p["clips"][i]["render"] == "done")
+    c = p["clips"][i]
+    assert 3 < c["tightened"] < 9 and not c["stale"]
+    info = probe(str(api.app.store.dir(pid) / c["file"]))
+    assert abs(info.duration - (12 - c["tightened"])) < 0.4
+
+    _, p, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"tighten": "off"})
+    assert p["clips"][i]["stale"]
+    api.call("POST", f"/api/projects/{pid}/export", {"indexes": [i]})
+    p = api.wait(pid, lambda p: p["status"] == "ready" and p["clips"][i]["render"] == "done" and not p["clips"][i]["stale"])
+    assert p["clips"][i]["tightened"] == 0
+    assert abs(probe(str(api.app.store.dir(pid) / p["clips"][i]["file"])).duration - 12) < 0.4

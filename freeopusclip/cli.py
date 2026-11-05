@@ -58,6 +58,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--size", type=_size, default=(1080, 1920), help="output size (default 1080x1920)")
     p.add_argument("--caption-style", default="pop", choices=[*STYLES, "none"])
     p.add_argument("--font", default="Arial", help="caption font (must be installed; try 'Impact')")
+    p.add_argument("--tighten", default="off", choices=["off", "natural", "tight"],
+                   help="cut ums and long pauses out of each clip (natural = gentle, tight = more)")
     p.add_argument("--no-hook", action="store_true", help="don't show the hook title at the start")
     p.add_argument("--dry-run", action="store_true", help="only transcribe + pick clips, don't render")
     p.add_argument("--redo", action="store_true", help="ignore cached transcript/highlights")
@@ -81,5 +83,5 @@ def main(argv: list[str] | None = None) -> None:
         llm_provider=args.llm, llm_model=args.llm_model, llm_base_url=args.llm_base_url,
         llm_api_key=args.llm_api_key, reframe=args.reframe, size=args.size,
         caption_style=args.caption_style, font=args.font, hook=not args.no_hook,
-        dry_run=args.dry_run, redo=args.redo,
+        dry_run=args.dry_run, redo=args.redo, tighten=args.tighten,
     )

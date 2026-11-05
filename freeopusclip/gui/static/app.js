@@ -209,6 +209,7 @@ function toggle(label, checked, onChange) {
   return h('label', { class: 'toggle' }, input, h('span', { class: 'sw' }), label);
 }
 const REFRAMES = [['auto', 'Auto (follow the face)'], ['face', 'Always follow the face'], ['center', 'Center crop'], ['fit', 'Blurred background']];
+const TIGHTENS = [['off', 'Off'], ['natural', 'Cut ums and long pauses'], ['tight', 'Tighter (cut more pauses)']];
 const POST_PLATFORMS = [['tiktok', 'TikTok'], ['instagram', 'Instagram Reels'], ['shorts', 'YouTube Shorts']];
 const RESES = [['1080', 'Full HD (sharper)'], ['720', 'Faster (HD 720)']];
 const FORMATS = [['vertical', 'Vertical 9:16 (TikTok, Reels, Shorts)'], ['square', 'Square 1:1'], ['portrait', 'Portrait 4:5 (Instagram feed)'], ['wide', 'Widescreen 16:9']];
@@ -342,6 +343,7 @@ function homeView() {
       h('div', { class: 'field wide' }, h('label', {}, 'Caption style'), styles.el),
       selectField('Framing', REFRAMES, o.reframe, (v) => { o.reframe = v; }),
       selectField('Format', FORMATS, o.format || 'vertical', (v) => { o.format = v; }),
+      selectField('Tighten', TIGHTENS, o.tighten || 'off', (v) => { o.tighten = v; }, 'Cut "um"s and long pauses so clips move faster.'),
       selectField('Export quality', RESES, o.res, (v) => { o.res = v; }),
       selectField('Speech recognition', [['tiny', 'Fastest (less accurate)'], ['base', 'Fast (good for laptops)'], ['small', 'Balanced'], ['medium', 'Best accuracy (slow)']], o.whisper, (v) => { o.whisper = v; }),
       selectField('Spoken language', [['', 'Auto-detect'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['pt', 'Portuguese'], ['it', 'Italian'], ['nl', 'Dutch'], ['pl', 'Polish'], ['ru', 'Russian'], ['tr', 'Turkish'], ['ar', 'Arabic'], ['hi', 'Hindi'], ['ja', 'Japanese'], ['ko', 'Korean'], ['zh', 'Chinese']], o.language, (v) => { o.language = v; }),
@@ -549,6 +551,7 @@ function projectView(pid) {
             customTag),
           picker('Framing', REFRAMES, e.reframe, 'reframe'),
           picker('Format', FORMATS, e.format || 'vertical', 'format'),
+          picker('Tighten', TIGHTENS, e.tighten || 'off', 'tighten'),
           picker('Quality', RESES, e.res, 'res'),
           toggle('Hook title', e.hook, (v) => post({ hook: v }))),
         h('div', { class: 'trow end' },
@@ -838,13 +841,14 @@ function projectView(pid) {
       }
 
       // tags + actions
-      const akey = [c.render, c.stale, c.file, c.error, c.captions_edited].join('|');
+      const akey = [c.render, c.stale, c.file, c.error, c.captions_edited, c.tightened].join('|');
       if (actionKey !== akey) {
         actionKey = akey;
         const busy = c.render === 'queued' || c.render === 'rendering';
         fill(tags,
           c.stale ? h('span', { class: 'tag warn' }, 'Edited: export again to apply') : null,
           c.captions_edited ? h('span', { class: 'tag' }, 'Captions edited') : null,
+          c.render === 'done' && c.tightened > 0 ? h('span', { class: 'tag', title: 'Ums and long pauses were cut out' }, `Tightened: ${c.tightened.toFixed(1)}s shorter`) : null,
           c.render === 'done' && !c.stale ? h('span', { class: 'tag good' }, icon('check', 13), 'Exported' + (c.layout ? ' · ' + ({ face: 'face-tracked', fit: 'blurred fit', center: 'centered' }[c.layout] || c.layout) : '')) : null,
           c.render === 'error' ? h('span', { class: 'tag bad', title: c.error }, 'Export failed') : null);
         actions.replaceChildren();
