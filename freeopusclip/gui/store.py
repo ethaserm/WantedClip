@@ -42,6 +42,9 @@ def render_signature(clip: dict, export: dict) -> dict:
         sig["format"] = export["format"]
     if export.get("design"):
         sig["design"] = export["design"]
+    if clip.get("words_override") is not None:
+        from ..transcript_edit import fingerprint
+        sig["captions"] = fingerprint(clip["words_override"])
     return sig
 
 

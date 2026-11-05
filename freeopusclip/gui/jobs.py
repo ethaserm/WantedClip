@@ -12,6 +12,7 @@ from pathlib import Path
 from .. import pipeline
 from ..highlights import Clip
 from ..media import make_thumb, probe
+from ..transcript_edit import merge_override
 from ..pipeline import Cancelled
 from ..presets import output_size
 from .store import Store, render_signature
@@ -290,8 +291,14 @@ class Manager:
                     q["clips"][idx].update(pct=frac)))
 
             try:
+                now = (self.store.get(pid) or {}).get("clips", [])
+                mine = now[idx] if idx < len(now) else {}
+                spoken = words
+                if mine.get("words_override") is not None:   # the user fixed this clip's caption text
+                    a, b = mine.get("override_range") or (mine["start"], mine["end"])
+                    spoken = merge_override(words, mine["words_override"], a, b)
                 res = pipeline.render_clips(
-                    src, info, words, clips, str(out), [idx], reframe=exp["reframe"],
+                    src, info, spoken, clips, str(out), [idx], reframe=exp["reframe"],
                     size=output_size(exp.get("res", "1080"), exp.get("format", "vertical")),
                     caption_style=exp["caption_style"], hook=bool(exp["hook"]), detector=detector,
                     log=log, progress=progress, names=names, design=exp.get("design") or None)[0]

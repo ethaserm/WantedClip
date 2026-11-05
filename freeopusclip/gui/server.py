@@ -35,6 +35,7 @@ from ..captions import CAPTION_FONTS, SIZE_SCALE, STYLES, clean_design
 from ..presets import output_size
 from ..preview import render_preview
 from ..titles import make_hook, make_title, polish_text
+from ..transcript_edit import in_range, merge_override, retime_words, words_text
 from ..media import ffmpeg_has_filter, make_thumb
 from . import jobs
 from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, WHISPER,
@@ -142,6 +143,8 @@ class App:
             c = dict(c)
             c["stale"] = bool(c.get("render") == "done" and c.get("rendered_with") != render_signature(c, exp))
             c.pop("rendered_with", None)
+            c["captions_edited"] = c.pop("words_override", None) is not None
+            c.pop("override_range", None)
             clips.append(c)
         out["clips"] = clips
         name = None
@@ -634,6 +637,55 @@ class Handler(BaseHTTPRequestHandler):
         self.app.store.update(pid, add)
         self._json(self.app.serialize(self.app.store.get(pid)), 201)
 
+    def _transcript_words(self, pid: str) -> list[dict]:
+        try:
+            return json.loads((self.app.store.dir(pid) / "transcript.json").read_text(encoding="utf-8"))["words"]
+        except (OSError, ValueError, KeyError):
+            raise ApiError(400, "This project's transcript is missing, so its words can't be edited.")
+
+    def h_clip_text_get(self, qs, pid, idx):
+        """The words that will appear as captions in this clip (the transcript, or your edited version)."""
+        p = self._project(pid)
+        i = self._clip_index(p, idx)
+        c = p["clips"][i]
+        words = self._transcript_words(pid)
+        if c.get("words_override") is not None:
+            a, b = c.get("override_range") or (c["start"], c["end"])
+            words = merge_override(words, c["words_override"], a, b)
+        self._json({"text": words_text(in_range(words, c["start"], c["end"])),
+                    "edited": c.get("words_override") is not None})
+
+    def h_clip_text_post(self, qs, pid, idx):
+        """Save corrected caption text for a clip. The timing is worked out from the original words."""
+        p = self._project(pid)
+        i = self._clip_index(p, idx)
+        if p["clips"][i].get("render") in ("queued", "rendering"):
+            raise ApiError(409, "That clip is being exported. Wait for it to finish, then edit its captions.")
+        body = self._body()
+        c = p["clips"][i]
+        if body.get("reset"):
+            def clear(q):
+                q["clips"][i].pop("words_override", None)
+                q["clips"][i].pop("override_range", None)
+            self.app.store.update(pid, clear)
+        else:
+            text = body.get("text")
+            if not isinstance(text, str) or len(text) > 8000:
+                raise ApiError(400, "Send the caption text as plain text (up to 8000 characters).")
+            original = in_range(self._transcript_words(pid), c["start"], c["end"])
+            same = [t for t in text.split()] == [w["w"] for w in original]
+            new = None if same else retime_words(original, text)
+
+            def apply(q):
+                if new is None:
+                    q["clips"][i].pop("words_override", None)
+                    q["clips"][i].pop("override_range", None)
+                else:
+                    q["clips"][i]["words_override"] = new
+                    q["clips"][i]["override_range"] = [c["start"], c["end"]]
+            self.app.store.update(pid, apply)
+        self._json(self.app.serialize(self.app.store.get(pid))["clips"][i])
+
     def h_clip_delete(self, qs, pid, idx):
         p = self._project(pid)
         i = self._clip_index(p, idx)
@@ -782,6 +834,8 @@ ROUTES = [
     ("POST", re.compile(rf"/api/projects/{PID}/write-text"), Handler.h_write_text),
     ("POST", re.compile(rf"/api/projects/{PID}/export"), Handler.h_export),
     ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)"), Handler.h_clip_patch),
+    ("GET", re.compile(rf"/api/projects/{PID}/clips/(\d+)/text"), Handler.h_clip_text_get),
+    ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)/text"), Handler.h_clip_text_post),
     ("DELETE", re.compile(rf"/api/projects/{PID}/clips/(\d+)"), Handler.h_clip_delete),
     ("POST", re.compile(rf"/api/projects/{PID}/clips"), Handler.h_clip_add),
     ("GET", re.compile(rf"/media/{PID}/zip"), Handler.h_media_zip),

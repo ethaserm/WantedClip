@@ -129,3 +129,57 @@ def test_re_exporting_replaces_the_old_file_instead_of_piling_up(api, video):
     p = api.wait(pid, lambda p: p["status"] == "ready" and p["clips"][0]["render"] == "done" and not p["clips"][0]["stale"])
     assert len(list(api.app.store.dir(pid).glob("clip_*.mp4"))) == 1
     assert (api.app.store.dir(pid) / p["clips"][0]["file"]).is_file()
+
+
+# ---------------------------------------------------------------- editing caption text
+
+def read_text(api, pid, i=0):
+    return api.call("GET", f"/api/projects/{pid}/clips/{i}/text")
+
+
+def test_fixing_caption_text_end_to_end(api, video):
+    pid = create(api, video, reframe="center", res="720")
+    p = api.wait(pid, lambda p: p["status"] == "ready" and p["clips"] and all(c["render"] == "done" for c in p["clips"]))
+    code, data, _ = read_text(api, pid)
+    original = data["text"]
+    assert code == 200 and data["edited"] is False and len(original.split()) > 5
+    assert p["clips"][0]["captions_edited"] is False and not p["clips"][0]["stale"]
+
+    words = original.split()
+    words[2] = "BANANAS"                                                    # fix one word
+    code, clip, _ = api.call("POST", f"/api/projects/{pid}/clips/0/text", {"text": " ".join(words)})
+    assert code == 200 and clip["captions_edited"] is True and clip["stale"] is True
+    assert "words_override" not in clip and "override_range" not in clip     # the API doesn't ship every word around
+    assert read_text(api, pid)[1] == {"text": " ".join(words), "edited": True}
+
+    api.call("POST", f"/api/projects/{pid}/export", {"indexes": [0]})
+    p = api.wait(pid, lambda p: p["status"] == "ready" and p["clips"][0]["render"] == "done" and not p["clips"][0]["stale"])
+    ass = (api.app.store.dir(pid) / ".work" / f"clip_{p['clips'][0]['uid']:02d}.ass").read_text()
+    assert "BANANAS" in ass                                                 # the fix is on the real video
+
+    # putting the original text back is the same as never editing
+    code, clip, _ = api.call("POST", f"/api/projects/{pid}/clips/0/text", {"text": original})
+    assert clip["captions_edited"] is False and clip["stale"] is True       # the video still has the old words
+    api.call("POST", f"/api/projects/{pid}/clips/0/text", {"text": "totally new words"})
+    code, clip, _ = api.call("POST", f"/api/projects/{pid}/clips/0/text", {"reset": True})
+    assert clip["captions_edited"] is False and read_text(api, pid)[1]["text"] == original
+
+
+def test_caption_edit_survives_trimming_and_validates_input(api, video):
+    pid = create(api, video, auto_render=False, n=1, reframe="center")
+    api.wait(pid, lambda p: p["status"] == "ready")
+    original = read_text(api, pid)[1]["text"]
+    api.call("POST", f"/api/projects/{pid}/clips/0/text", {"text": original.replace(original.split()[0], "ZED", 1)})
+    clip = api.call("GET", f"/api/projects/{pid}")[1]["clips"][0]
+    api.call("POST", f"/api/projects/{pid}/clips/0", {"start": clip["start"], "end": min(clip["end"] + 1, 14)})
+    text = read_text(api, pid)[1]["text"]
+    assert text.startswith("ZED") and read_text(api, pid)[1]["edited"] is True       # still edited after a trim
+
+    assert api.call("POST", f"/api/projects/{pid}/clips/0/text", {"text": 123})[0] == 400
+    assert api.call("POST", f"/api/projects/{pid}/clips/0/text", {"text": "x " * 5000})[0] == 400
+    assert api.call("POST", f"/api/projects/{pid}/clips/0/text", {})[0] == 400
+    assert api.call("GET", f"/api/projects/{pid}/clips/99/text")[0] == 404
+    assert api.call("POST", f"/api/projects/{pid}/clips/99/text", {"text": "a"})[0] == 404
+
+    code, clip, _ = api.call("POST", f"/api/projects/{pid}/clips/0/text", {"text": ""})   # no captions at all
+    assert code == 200 and clip["captions_edited"] is True and read_text(api, pid)[1]["text"] == ""

@@ -676,6 +676,27 @@ function projectView(pid) {
     const startIn = h('input', { type: 'text', 'aria-label': 'Start time' });
     const endIn = h('input', { type: 'text', 'aria-label': 'End time' });
     const why = h('details', { class: 'why' });
+    // fix the words in this clip's captions (the timing is kept)
+    const capArea = h('textarea', { class: 'multi', rows: 4, 'aria-label': 'Caption text', spellcheck: 'true' });
+    const capMsg = h('div', { class: 'hint' });
+    let capLoaded = false;
+    const loadCaps = async () => {
+      try {
+        const d = await api('GET', `/api/projects/${pid}/clips/${idx}/text`);
+        capArea.value = d.text; capMsg.textContent = d.edited ? 'You have edited these captions.' : 'Fix any wrong words, then save. Each word keeps its timing.';
+      } catch (err) { capMsg.textContent = err.message; }
+    };
+    const saveCaps = async (body) => {
+      try {
+        p.clips[idx] = await api('POST', `/api/projects/${pid}/clips/${idx}/text`, body);
+        await loadCaps(); update(); toast(body.reset ? 'Captions reset to what was said.' : 'Saved. Export the clip again to put the new words on the video.');
+      } catch (err) { toast(err.message, true); }
+    };
+    const capEdit = h('details', { class: 'why' }, h('summary', {}, 'Edit caption text'), capArea, capMsg,
+      h('div', { style: { display: 'flex', gap: '8px', marginTop: '8px' } },
+        h('button', { class: 'btn small primary', onclick: () => saveCaps({ text: capArea.value }) }, icon('check', 14), 'Save captions'),
+        h('button', { class: 'btn small ghost', onclick: () => saveCaps({ reset: true }) }, icon('refresh', 14), 'Reset')));
+    capEdit.addEventListener('toggle', () => { if (capEdit.open && !capLoaded) { capLoaded = true; loadCaps(); } });
     const tags = h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } });
     const actions = h('div', { class: 'actions' });
     const errEl = h('div', { class: 'hint', style: { color: 'var(--bad)', display: 'none', overflowWrap: 'anywhere' } });
@@ -685,6 +706,7 @@ function projectView(pid) {
       try {
         const c = await api('POST', `/api/projects/${pid}/clips/${idx}`, body);
         p.clips[idx] = c; update();
+        if (capEdit.open) loadCaps(); else capLoaded = false;
       } catch (e) { toast(e.message, true); update(true); }
     }
     titleIn.addEventListener('change', () => patch({ title: titleIn.value }));
@@ -750,12 +772,13 @@ function projectView(pid) {
       }
 
       // tags + actions
-      const akey = [c.render, c.stale, c.file, c.error].join('|');
+      const akey = [c.render, c.stale, c.file, c.error, c.captions_edited].join('|');
       if (actionKey !== akey) {
         actionKey = akey;
         const busy = c.render === 'queued' || c.render === 'rendering';
         fill(tags,
           c.stale ? h('span', { class: 'tag warn' }, 'Edited: export again to apply') : null,
+          c.captions_edited ? h('span', { class: 'tag' }, 'Captions edited') : null,
           c.render === 'done' && !c.stale ? h('span', { class: 'tag good' }, icon('check', 13), 'Exported' + (c.layout ? ' · ' + ({ face: 'face-tracked', fit: 'blurred fit', center: 'centered' }[c.layout] || c.layout) : '')) : null,
           c.render === 'error' ? h('span', { class: 'tag bad', title: c.error }, 'Export failed') : null);
         actions.replaceChildren();
@@ -788,7 +811,7 @@ function projectView(pid) {
         h('div', { class: 'times' },
           h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'Start'), startIn),
           h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'End'), endIn)),
-        why, tags, errEl, actions));
+        why, capEdit, tags, errEl, actions));
     return { root, update };
   }
 
