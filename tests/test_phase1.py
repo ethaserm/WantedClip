@@ -183,3 +183,72 @@ def test_caption_edit_survives_trimming_and_validates_input(api, video):
 
     code, clip, _ = api.call("POST", f"/api/projects/{pid}/clips/0/text", {"text": ""})   # no captions at all
     assert code == 200 and clip["captions_edited"] is True and read_text(api, pid)[1]["text"] == ""
+
+
+# ---------------------------------------------------------------- post-ready text
+
+def test_post_text_works_without_an_ai_and_with_one(api, video, monkeypatch):
+    from test_gui import FakeWriter
+
+    from freeopusclip import llm as llm_mod
+    from freeopusclip.gui import server as srv
+
+    pid = create(api, video, auto_render=False, n=1)
+    api.wait(pid, lambda p: p["status"] == "ready")
+    add_clip(api, pid, 1, 8, "Second")                                         # two clips to work with
+
+    # no AI at all: the simple rule-based version still gives something usable
+    monkeypatch.setattr(srv, "make_llm", lambda provider, **k: (_ for _ in ()).throw(llm_mod.LLMError("nope")))
+    code, p, _ = api.call("POST", f"/api/projects/{pid}/post-text", {"platform": "instagram"})
+    assert code == 200 and p["_used_ai"] == 0 and "Groq key" in p["_ai_error"]
+    post = p["clips"][0]["post"]
+    assert post["ai"] is False and post["platform"] == "instagram" and post["description"]
+    assert all(t.startswith("#") for t in post["hashtags"]) and len(post["hashtags"]) <= 8
+
+    # with an AI: its words are used, only for the clips asked about
+    api.call("POST", "/api/settings", {"groq_key": "gsk_test"})
+    reply = {"clips": [{"id": 0, "description": "A short and honest description of this clip.",
+                        "hashtags": ["#Money", "#tips", "#money"]}]}
+    monkeypatch.setattr(srv, "make_llm", lambda provider, **k: FakeWriter(reply))
+    code, p, _ = api.call("POST", f"/api/projects/{pid}/post-text", {"indexes": [0], "platform": "shorts"})
+    assert code == 200 and p["_used_ai"] == 1
+    post = p["clips"][0]["post"]
+    assert post == {"description": "A short and honest description of this clip.",
+                    "hashtags": ["#money", "#tips"], "ai": True, "platform": "shorts"}
+    assert p["clips"][1]["post"]["platform"] == "instagram"                    # untouched
+
+    # an AI that fails still leaves a rule-based post instead of an error
+    monkeypatch.setattr(srv, "make_llm", lambda provider, **k: FakeWriter(llm_mod.LLMError("rate limited")))
+    code, p, _ = api.call("POST", f"/api/projects/{pid}/post-text", {"indexes": [1]})
+    assert code == 200 and p["_used_ai"] == 0 and "rate limited" in p["_ai_error"] and p["clips"][1]["post"]["description"]
+
+    assert api.call("POST", f"/api/projects/{pid}/post-text", {"indexes": [99]})[0] == 400
+    assert api.call("POST", "/api/projects/0123456789/post-text", {})[0] == 404
+
+
+def test_saving_post_edits_and_the_zip_includes_them(api, video):
+    pid = create(api, video, auto_render=False, n=1)
+    api.wait(pid, lambda p: p["status"] == "ready")
+    code, clip, _ = api.call("POST", f"/api/projects/{pid}/clips/0/post",
+                             {"description": "My own words \U0001F525 #fyp", "hashtags": "#One, #two  #One", "platform": "tiktok"})
+    assert code == 200
+    assert clip["post"] == {"description": "My own words", "hashtags": ["#one", "#two"], "platform": "tiktok",
+                           "ai": False, "edited": True}
+    assert api.call("POST", f"/api/projects/{pid}/clips/0/post", {"description": 5})[0] == 400
+    assert api.call("POST", f"/api/projects/{pid}/clips/99/post", {"description": "x"})[0] == 404
+
+    _, p, _ = api.call("POST", f"/api/projects/{pid}/clips/0/post", {"platform": "nonsense"})   # keeps the saved text
+    assert p["post"]["description"] == "My own words" and p["post"]["platform"] == "tiktok"
+
+    api.call("POST", f"/api/projects/{pid}/export", {})
+    api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" for c in p["clips"]))
+    _, data, _ = api.call("GET", f"/media/{pid}/zip?t={api.token}", raw=True)
+    listing = zipfile.ZipFile(io.BytesIO(data)).read("clips.txt").decode()
+    assert "My own words" in listing and "#one #two" in listing and "TikTok" in listing
+
+
+def test_post_text_does_not_make_exported_clips_stale(api, video):
+    pid = create(api, video, reframe="center", res="720", n=1)
+    api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" for c in p["clips"]))
+    _, p, _ = api.call("POST", f"/api/projects/{pid}/post-text", {})
+    assert p["clips"][0]["post"]["description"] and not any(c["stale"] for c in p["clips"])

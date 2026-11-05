@@ -34,7 +34,8 @@ from ..llm import LLMError, OllamaLLM, make_llm
 from ..captions import CAPTION_FONTS, SIZE_SCALE, STYLES, clean_design
 from ..presets import output_size
 from ..preview import render_preview
-from ..titles import make_hook, make_title, polish_text
+from ..posttext import PLATFORMS, clean_description, clean_hashtags, rule_based_post, write_post_text
+from ..titles import clip_text, make_hook, make_title, polish_text
 from ..transcript_edit import in_range, merge_override, retime_words, words_text
 from ..media import ffmpeg_has_filter, make_thumb
 from . import jobs
@@ -686,6 +687,70 @@ class Handler(BaseHTTPRequestHandler):
             self.app.store.update(pid, apply)
         self._json(self.app.serialize(self.app.store.get(pid))["clips"][i])
 
+    def h_post_text(self, qs, pid):
+        """Write a description and hashtags per clip, ready to paste into TikTok / Reels / Shorts.
+
+        Uses the AI when one is set up, otherwise falls back to a simple rule-based version."""
+        p = self._project(pid)
+        if not p["clips"]:
+            raise ApiError(400, "There are no clips to write posts for yet.")
+        body = self._body()
+        platform = body.get("platform") if body.get("platform") in PLATFORMS else "tiktok"
+        n = len(p["clips"])
+        wanted = body.get("indexes")
+        idxs = list(range(n)) if wanted is None else [i for i in dict.fromkeys(wanted) if isinstance(i, int) and 0 <= i < n]
+        if not idxs:
+            raise ApiError(400, "Choose at least one clip.")
+        words = self._transcript_words(pid)
+        clips = [Clip.from_dict(c) for c in p["clips"]]
+        written: dict[int, dict] = {}
+        ai_error = ""
+        try:
+            llm = self.app.writing_llm()
+            written = write_post_text(clips, words, llm, platform=platform, only=idxs)
+        except LLMError as e:
+            ai_error = str(e)
+        posts = {}
+        for i in idxs:
+            c = clips[i]
+            if i in written:
+                posts[i] = {**written[i], "ai": True}
+            else:
+                post = rule_based_post(c.title, c.hook, clip_text(words, c.start, c.end), platform)
+                posts[i] = {**post, "ai": False}
+            posts[i]["platform"] = platform
+
+        def apply(q):
+            for i, post in posts.items():
+                q["clips"][i]["post"] = post
+        self.app.store.update(pid, apply)
+        out = self.app.serialize(self.app.store.get(pid))
+        out["_used_ai"] = sum(1 for v in posts.values() if v["ai"])
+        out["_ai_error"] = ai_error if not written else ""
+        self._json(out)
+
+    def h_clip_post(self, qs, pid, idx):
+        """Save your own edits to a clip's description / hashtags."""
+        p = self._project(pid)
+        i = self._clip_index(p, idx)
+        body = self._body()
+        old = p["clips"][i].get("post") or {}
+        platform = body.get("platform") if body.get("platform") in PLATFORMS else old.get("platform", "tiktok")
+        if "description" in body and not isinstance(body["description"], str):
+            raise ApiError(400, "The description must be text.")
+        desc = clean_description(body["description"], 1500) if "description" in body else old.get("description", "")
+        tags = clean_hashtags(body["hashtags"], 30) if "hashtags" in body else old.get("hashtags", [])
+        changed = desc != old.get("description", "") or tags != old.get("hashtags", [])
+        post = {"description": desc, "hashtags": tags, "platform": platform,
+                "ai": bool(old.get("ai")) and not changed}
+        if changed or old.get("edited"):
+            post["edited"] = True
+
+        def apply(q):
+            q["clips"][i]["post"] = post
+        self.app.store.update(pid, apply)
+        self._json(self.app.serialize(self.app.store.get(pid))["clips"][i])
+
     def h_clip_delete(self, qs, pid, idx):
         p = self._project(pid)
         i = self._clip_index(p, idx)
@@ -713,8 +778,14 @@ class Handler(BaseHTTPRequestHandler):
         with zipfile.ZipFile(target, "w", zipfile.ZIP_STORED) as z:
             for i, c in ready:
                 z.write(folder / c["file"], c["file"])
-                lines.append(f"{c['file']}\n  Title: {c.get('title', '')}\n  Hook: {c.get('hook', '')}\n"
-                             f"  From {fmt_ts(c['start'])} to {fmt_ts(c['end'])}  (score {c.get('score', 0):.0f})\n")
+                entry = (f"{c['file']}\n  Title: {c.get('title', '')}\n  Hook: {c.get('hook', '')}\n"
+                         f"  From {fmt_ts(c['start'])} to {fmt_ts(c['end'])}  (score {c.get('score', 0):.0f})\n")
+                post = c.get("post")
+                if post and (post.get("description") or post.get("hashtags")):
+                    where = PLATFORMS.get(post.get("platform"), PLATFORMS["tiktok"])["name"]
+                    desc = post.get("description", "").replace("\n", "\n    ")
+                    entry += f"  Post ({where}):\n    {desc}\n    {' '.join(post.get('hashtags', []))}\n"
+                lines.append(entry)
             z.writestr("clips.txt", "\n".join(lines))
         name = re.sub(r"[^A-Za-z0-9._-]+", "_", p["title"]).strip("_")[:40] or "FreeOpusClip"
         self._send_file(target, "application/zip", download=f"{name}_clips.zip", cache="no-store")
@@ -832,6 +903,8 @@ ROUTES = [
     ("GET", re.compile(r"/api/caption-styles"), Handler.h_caption_styles),
     ("POST", re.compile(rf"/api/projects/{PID}/preview"), Handler.h_preview),
     ("POST", re.compile(rf"/api/projects/{PID}/write-text"), Handler.h_write_text),
+    ("POST", re.compile(rf"/api/projects/{PID}/post-text"), Handler.h_post_text),
+    ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)/post"), Handler.h_clip_post),
     ("POST", re.compile(rf"/api/projects/{PID}/export"), Handler.h_export),
     ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)"), Handler.h_clip_patch),
     ("GET", re.compile(rf"/api/projects/{PID}/clips/(\d+)/text"), Handler.h_clip_text_get),

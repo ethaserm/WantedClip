@@ -21,6 +21,7 @@ const ICONS = {
   arrowLeft: '<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>',
   scissors: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/>',
   sparkle: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>',
+  copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
 };
 function icon(name, size = 18) {
   const s = document.createElement('span');
@@ -82,6 +83,16 @@ function toast(msg, bad = false) {
   const el = h('div', { class: 'toast' + (bad ? ' bad' : '') }, msg);
   document.getElementById('toast-root').append(el);
   setTimeout(() => el.remove(), bad ? 6000 : 3200);
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* not allowed here: fall back */ }
+  const ta = h('textarea', { style: { position: 'fixed', opacity: '0', top: '0' } });
+  ta.value = text; document.body.append(ta); ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  ta.remove();
+  return ok;
 }
 
 function openModal(content, { wide = false, onClose } = {}) {
@@ -198,6 +209,7 @@ function toggle(label, checked, onChange) {
   return h('label', { class: 'toggle' }, input, h('span', { class: 'sw' }), label);
 }
 const REFRAMES = [['auto', 'Auto (follow the face)'], ['face', 'Always follow the face'], ['center', 'Center crop'], ['fit', 'Blurred background']];
+const POST_PLATFORMS = [['tiktok', 'TikTok'], ['instagram', 'Instagram Reels'], ['shorts', 'YouTube Shorts']];
 const RESES = [['1080', 'Full HD (sharper)'], ['720', 'Faster (HD 720)']];
 const FORMATS = [['vertical', 'Vertical 9:16 (TikTok, Reels, Shorts)'], ['square', 'Square 1:1'], ['portrait', 'Portrait 4:5 (Instagram feed)'], ['wide', 'Widescreen 16:9']];
 const parseLinks = (text) => [...new Set((text || '').match(/https?:\/\/[^\s]+/gi) || [])];
@@ -421,6 +433,36 @@ function projectView(pid) {
     writing = false;
   }
 
+  let writingPosts = false;
+  async function writePosts(indexes, platform) {
+    if (writingPosts) return false;
+    writingPosts = true;
+    toast('Writing post text...');
+    try {
+      const r = await api('POST', `/api/projects/${pid}/post-text`, { platform, ...(indexes ? { indexes } : {}) });
+      const used = r._used_ai, err = r._ai_error;
+      delete r._used_ai; delete r._ai_error;
+      p = r; paint();
+      toast(used ? 'Post text written. Edit it, then copy it into your app.'
+        : 'Basic post text written from the clip words. Add a Groq key in Settings for better ones.' + (err && !/Groq key/.test(err) ? ' (' + err + ')' : ''));
+      writingPosts = false;
+      return true;
+    } catch (e) { toast(e.message, true); }
+    writingPosts = false;
+    return false;
+  }
+
+  function postAllDialog() {
+    const sel = h('select', { 'aria-label': 'Platform' }, POST_PLATFORMS.map(([v, t]) => h('option', { value: v }, t)));
+    const m = openModal(h('div', {},
+      h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'Post text for every clip'), h('div', { class: 'hint' }, 'A short description and hashtags for each clip, ready to copy into the app you post to. You can edit each one under the clip afterwards.')),
+        h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))),
+      h('div', { class: 'opts' }, h('div', { class: 'field' }, h('label', {}, 'Where will you post?'), sel)),
+      h('div', { class: 'go' }, h('button', { class: 'btn primary', id: 'post-all-go', onclick: async () => {
+        if (await writePosts(null, sel.value)) { m.close(); document.querySelectorAll('details.post').forEach((d) => { d.open = true; }); }
+      } }, icon('sparkle', 16), 'Write for all clips'))));
+  }
+
   function viewLog() {
     fetch(`/api/projects/${pid}/log`, { headers: { 'X-Token': TOKEN } }).then((r) => r.text()).then((text) => {
       const m = openModal(h('div', {}, h('div', { class: 'mhead' }, h('h2', {}, 'Details'), h('button', { class: 'btn icon ghost', onclick: () => m.close() }, icon('x'))),
@@ -512,6 +554,7 @@ function projectView(pid) {
         h('div', { class: 'trow end' },
           h('button', { class: 'btn', title: 'Add a clip from any moment you choose', onclick: addClipDialog }, icon('scissors', 16), 'Add a clip'),
           h('button', { class: 'btn', id: 'write-text', title: 'Keep the same moments, but have the AI write catchier titles and hook lines', onclick: () => writeText(null) }, icon('sparkle', 16), 'Titles & hooks with AI'),
+          h('button', { class: 'btn', id: 'post-all', title: 'Write a description and hashtags for every clip, ready to paste into TikTok, Reels or Shorts', onclick: postAllDialog }, icon('copy', 16), 'Post text'),
           h('a', { class: 'btn', id: 'zip-all', href: mediaUrl(`/media/${pid}/zip`), download: '', title: 'All exported clips in one zip, with a list of titles and hooks' }, icon('download', 16), 'Download all (.zip)'),
           h('button', { class: 'btn primary', id: 'export-all', onclick: async () => {
             try { p = await api('POST', `/api/projects/${pid}/export`, {}); paint(); } catch (err) { toast(err.message, true); }
@@ -697,10 +740,33 @@ function projectView(pid) {
         h('button', { class: 'btn small primary', onclick: () => saveCaps({ text: capArea.value }) }, icon('check', 14), 'Save captions'),
         h('button', { class: 'btn small ghost', onclick: () => saveCaps({ reset: true }) }, icon('refresh', 14), 'Reset')));
     capEdit.addEventListener('toggle', () => { if (capEdit.open && !capLoaded) { capLoaded = true; loadCaps(); } });
+    // description + hashtags to paste when posting
+    const postSel = h('select', { 'aria-label': 'Platform' }, POST_PLATFORMS.map(([v, t]) => h('option', { value: v }, t)));
+    const postDesc = h('textarea', { class: 'multi', rows: 4, maxlength: 1500, 'aria-label': 'Post description', spellcheck: 'true', placeholder: 'Press "Write" and a description appears here.' });
+    const postTags = h('input', { type: 'text', 'aria-label': 'Hashtags', placeholder: '#hashtags' });
+    const postHint = h('div', { class: 'hint' });
+    const postAll = () => [postDesc.value.trim(), postTags.value.trim()].filter(Boolean).join('\n\n');
+    const savePost = async () => {
+      try {
+        p.clips[idx] = await api('POST', `/api/projects/${pid}/clips/${idx}/post`, { description: postDesc.value, hashtags: postTags.value, platform: postSel.value });
+        update(); toast('Saved.');
+      } catch (err) { toast(err.message, true); }
+    };
+    const postBox = h('details', { class: 'why post' }, h('summary', {}, 'Post text'),
+      h('div', { class: 'field', style: { margin: '8px 0' } }, postSel), postDesc,
+      h('div', { style: { marginTop: '8px' } }, postTags), postHint,
+      h('div', { style: { display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' } },
+        h('button', { class: 'btn small primary', onclick: () => writePosts([idx], postSel.value) }, icon('sparkle', 14), 'Write'),
+        h('button', { class: 'btn small', onclick: async () => {
+          const text = postAll();
+          if (!text) return toast('Nothing to copy yet. Press Write first.', true);
+          toast(await copyText(text) ? 'Copied. Paste it into your post.' : 'Could not copy. Select the text and copy it by hand.', false);
+        } }, icon('copy', 14), 'Copy'),
+        h('button', { class: 'btn small ghost', onclick: savePost }, icon('check', 14), 'Save my edits')));
     const tags = h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } });
     const actions = h('div', { class: 'actions' });
     const errEl = h('div', { class: 'hint', style: { color: 'var(--bad)', display: 'none', overflowWrap: 'anywhere' } });
-    let mediaKey = '', actionKey = '', whyKey = '', pctEl = null;
+    let mediaKey = '', actionKey = '', whyKey = '', postKey = null, pctEl = null;
 
     async function patch(body) {
       try {
@@ -791,6 +857,16 @@ function projectView(pid) {
       errEl.textContent = c.render === 'error' ? (c.error || 'Export failed.') : '';
       errEl.style.display = errEl.textContent ? '' : 'none';
 
+      // post text
+      const post = c.post || {};
+      const pkey = JSON.stringify(post);
+      if (postKey !== pkey) {
+        postKey = pkey;
+        setVal(postDesc, post.description || ''); setVal(postTags, (post.hashtags || []).join(' '));
+        if (post.platform && document.activeElement !== postSel) postSel.value = post.platform;
+        postHint.textContent = !c.post ? '' : post.edited ? 'Your edited version.' : post.ai ? 'Written by the AI. Check it before you post.' : 'Basic version made from the clip words. Add a Groq key in Settings for better ones.';
+      }
+
       // why
       const wkey = [c.reason, JSON.stringify(c.scores)].join('|');
       if (whyKey !== wkey) {
@@ -811,7 +887,7 @@ function projectView(pid) {
         h('div', { class: 'times' },
           h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'Start'), startIn),
           h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'End'), endIn)),
-        why, capEdit, tags, errEl, actions));
+        why, capEdit, postBox, tags, errEl, actions));
     return { root, update };
   }
 
