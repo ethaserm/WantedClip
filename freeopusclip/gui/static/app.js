@@ -165,6 +165,7 @@ async function openSettings() {
     s.public ? null : row('Local AI (Ollama)', s.ollama.ok ? `Using ${s.ollama.model}` : 'Free and private. Install Ollama from ollama.com and download a model, then reopen this.', tag(s.ollama.ok, 'Ready', 'Not found')),
     row('Video tools (ffmpeg)', 'Needed to cut and export clips.', tag(s.ffmpeg, 'Ready', 'Missing')),
     row('Captions', 'Burned-in animated captions.', tag(s.captions, 'Available', 'Not in this ffmpeg')),
+    s.public ? null : row('Graphics card (faster)', s.gpu ? 'An NVIDIA card was found, so speech recognition can use it.' : 'Optional. With an NVIDIA card, speech recognition is much faster. See Enable GPU.bat.', tag(s.gpu, 'Found', 'Not used')),
     h('div', { style: { marginTop: '16px' } },
       h('div', { class: 'label' }, 'Free online AI (optional): Groq key'),
       h('div', { class: 'linkrow' }, keyIn, h('button', { class: 'btn', onclick: async () => {

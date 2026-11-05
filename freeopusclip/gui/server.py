@@ -49,6 +49,12 @@ EXPORT_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten")
 MAX_CLIPS = 60
 
 
+def _gpu_found() -> bool:
+    """Is there an NVIDIA graphics card that speech recognition can use?"""
+    from ..transcribe import _cuda_available
+    return _cuda_available()
+
+
 class ApiError(Exception):
     def __init__(self, code: int, message: str):
         super().__init__(message)
@@ -117,7 +123,7 @@ class App:
         data = {
             "version": __version__, "ffmpeg": shutil.which("ffmpeg") is not None,
             "captions": shutil.which("ffmpeg") is not None and ffmpeg_has_filter("ass"),
-            "ollama": ollama, "groq_key": bool(self.store.settings().get("groq_key")),
+            "ollama": ollama, "groq_key": bool(self.store.settings().get("groq_key")), "gpu": _gpu_found(),
             "home": "" if self.public else str(self.store.root), "public": self.public,
         }
         self._status = (time.time(), data)

@@ -33,11 +33,30 @@ and download your clips. Keep the black window open while you use it; close it t
 What you can do in it:
 
 - Pick how many clips, how long they should be, and what to look for ("funny moments", "money advice"...).
+  Paste several video links at once and they are queued one after another.
 - See each clip's score (hook / flow / value / trend) and why it was picked.
 - Trim a clip's start and end, rename it, edit its hook text, then re-export just that clip.
-- Choose caption style, framing (follow the face / center / blurred background) and quality for all clips.
+  **Add a clip** from any moment you choose, or remove one you don't want.
+- **Titles & hooks with AI:** keep the same moments but have the AI write catchier titles and hook lines.
+- **Caption designer** (the **Design** button): font, text / highlight / outline colours, size, position, words
+  per line, and the hook box, with a live preview of a real frame from your video.
+- **Edit caption text:** fix words the speech recognition got wrong; each word keeps its timing.
+- **Format:** vertical 9:16, square 1:1, portrait 4:5 or widescreen 16:9.
+- **Tighten:** cut "um"/"uh" sounds and long pauses so clips move faster. Picture, sound and captions stay in sync.
+  The label on each clip says how many seconds it saved.
+- **Post text:** a short description and hashtags for TikTok, Instagram Reels or YouTube Shorts, one click to copy.
+  Uses the AI if you have one, and a simple built-in version if you don't.
+- **Download all (.zip):** every exported clip plus a `clips.txt` listing titles, hooks, times and post text.
 - Preview the cut before exporting, then download, or open the folder where everything is saved
   (`FreeOpusClip` in your user folder).
+
+### Faster on Windows with an NVIDIA graphics card (optional)
+
+Speech recognition is the slow part, and an NVIDIA card makes it several times faster. Double-click
+**`Enable GPU.bat`** once (it installs about 1 GB of NVIDIA files), then start the app as usual. Open **Settings**:
+"Graphics card" should say **Found**. If a graphics-card run ever fails, the app quietly falls back to the
+processor, so nothing breaks. AMD and Intel cards aren't supported for this. (This step is the least tested part
+of the project: see Status below.)
 
 ## Run it in the cloud instead (Google Colab)
 
@@ -89,6 +108,10 @@ private API is used.
 | AI reframe | Follows the speaker's face with smooth panning, hard cuts when the subject jumps, and groups nearby faces. No face found? It uses a blurred "fit" layout instead (good for gameplay and screen recordings). |
 | Animated captions | Word-by-word highlighted captions (3 styles) burned in with ffmpeg. |
 | Hook title | A title card for the first 3 s, written by the LLM. |
+| Caption editor / brand look | Fonts, colours, size and position with a live preview, plus fixing the caption words. |
+| Aspect ratios | Vertical, square, 4:5 and widescreen. |
+| Remove filler words / pauses | **Tighten** cuts "um"s and long pauses. (Whisper leaves some "um"s out of its transcript, and the app can only cut what the transcript contains. Long pauses are always found.) |
+| Post descriptions | Description and hashtags per platform, copy with one click. |
 | Works with no AI at all | "Basic" mode uses a built-in scorer. Weaker, but zero setup. |
 
 **Not built yet:** active-speaker detection and split-screen for 2+ people, B-roll, emoji, dubbing,
@@ -112,6 +135,7 @@ speech model (a few hundred MB).
 python -m freeopusclip "C:\videos\podcast.mp4" --dry-run        # just show which clips it would make
 python -m freeopusclip "C:\videos\podcast.mp4"                  # render them
 python -m freeopusclip video.mp4 -n 8 --min 25 --max 50 --find "surprising facts" --caption-style green
+python -m freeopusclip video.mp4 --tighten natural            # also cut ums and long pauses
 python -m freeopusclip "https://youtu.be/..." --llm none        # basic mode
 ```
 
@@ -132,22 +156,33 @@ pip install pytest && python -m pytest
 
 ## Status
 
-What has been verified (56 automated tests, plus manual checks):
+What has been verified (about 220 automated tests, plus manual checks):
 
 - Highlight selection, JSON parsing, caption timing, camera-path smoothing, and the whole pipeline
   through real ffmpeg (clip size, audio, duration), caching and hand-edited highlights.
-- The app's server: upload, progress, export, trimming, stale detection, seeking, deleting, and
-  security checks (it only answers to this computer and needs a per-session token).
+- The app's server: upload, progress, export, trimming, adding and removing clips, stale detection, the
+  zip download, formats, security checks (it only answers to this computer and needs a per-session token), and
+  the password-protected website mode (also built and run in a real Docker container).
 - The app's screens, driven in a real browser (Chromium) with a fake transcript and fake AI.
+- Caption designer output (the subtitle file's fonts, colours, sizes, positions), the live preview image, and
+  the caption-text editing algorithm.
+- **Tighten:** the clip really gets shorter by what the plan says, picture and sound stay the same length,
+  every output frame comes from the moment the plan says (checked by brightness-coded test video), and the
+  captions land inside the shortened video.
 - Face-following on a video where a portrait photo slides across a wide frame and cuts back.
 
-**Not yet run for real** (the test machine couldn't reach these), so expect to report bugs:
+**Not yet run for real** (the test machine had no GPU and couldn't reach these), so expect to report bugs:
 
-- Actual Whisper transcription, and actual Ollama/Groq calls with real models.
+- Actual Whisper transcription, and actual Ollama/Groq calls with real models. (The AI-written titles, hooks and
+  post text are tested with a fake AI that returns the right shape; real models may phrase things differently.)
 - The YuNet face detector (the default; downloads a ~230 KB model on first use). Only the Haar
   fallback was exercised.
 - Playing exported clips inside the app in Chrome/Edge (the test browser can't decode H.264),
   and the native "Choose a video" file picker.
-- Windows specifics (fonts, paths).
+- Windows specifics: fonts (Impact etc. in the caption designer), paths, and the **Enable GPU.bat** step
+  (the logic is unit-tested with a pretend install, but no real NVIDIA card was available).
+- The Colab links (Cloudflare tunnel / Colab proxy) and a live Hugging Face Space deployment.
+- Tighten cuts on real speech: the timings come from Whisper and can be a little off, so listen to a tightened
+  clip once before posting. The "natural" level keeps extra air around each cut for this reason.
 
 Only clip videos you have the rights to use.

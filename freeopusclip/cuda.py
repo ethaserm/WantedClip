@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 import importlib
+import os
 import sys
 from pathlib import Path
 
@@ -18,8 +19,36 @@ _PATTERNS = {
 }
 
 
+def _windows_dll_dirs() -> list[Path]:
+    """Folders holding the DLLs that `pip install nvidia-cublas-cu12 nvidia-cudnn-cu12` puts on Windows."""
+    dirs: list[Path] = []
+    for package in ("nvidia.cublas", "nvidia.cudnn"):
+        try:
+            module = importlib.import_module(package)
+        except ImportError:
+            continue
+        for base in getattr(module, "__path__", []):
+            folder = Path(base) / "bin"
+            if folder.is_dir() and folder not in dirs:
+                dirs.append(folder)
+    return dirs
+
+
 def preload_pip_cuda_libs() -> list[str]:
-    """Load pip-installed cuBLAS and cuDNN. Returns the file names loaded (empty if none installed)."""
+    """Make pip-installed cuBLAS and cuDNN findable. Returns what was made available (empty if none installed).
+
+    Linux: loads the libraries by full path. Windows: adds their folders to the DLL search path,
+    because Python does not look in site-packages for DLLs by itself."""
+    if sys.platform.startswith("win"):
+        added: list[str] = []
+        for folder in _windows_dll_dirs():
+            try:
+                os.add_dll_directory(str(folder))        # for DLLs loaded by Python itself
+            except (AttributeError, OSError):
+                pass
+            os.environ["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", "")   # and for native loads
+            added.append(str(folder))
+        return added
     if not sys.platform.startswith("linux"):
         return []
     loaded: list[str] = []

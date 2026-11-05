@@ -53,8 +53,8 @@ def test_nothing_installed_is_fine(monkeypatch):
     assert cuda.preload_pip_cuda_libs() == []
 
 
-def test_does_nothing_off_linux(fake_nvidia, monkeypatch):
-    monkeypatch.setattr(cuda.sys, "platform", "win32")
+def test_does_nothing_on_a_mac(fake_nvidia, monkeypatch):
+    monkeypatch.setattr(cuda.sys, "platform", "darwin")
     assert cuda.preload_pip_cuda_libs() == []
 
 
@@ -81,3 +81,60 @@ def test_transcribe_preloads_before_loading_the_model_on_gpu(monkeypatch, tmp_pa
     order.clear()
     tr._run("x.mp4", "small", None, "cpu", "int8", lambda *_: None)
     assert order == ["model"]                                               # not needed on the CPU
+
+
+# ---------------------------------------------------------------- Windows
+
+@pytest.fixture
+def fake_windows_nvidia(tmp_path, monkeypatch):
+    """A pretend pip install on Windows: DLLs live in nvidia/<package>/bin."""
+    for name in [n for n in sys.modules if n == "nvidia" or n.startswith("nvidia.")]:
+        monkeypatch.delitem(sys.modules, name)
+    for pkg, files in (("cublas", ["cublas64_12.dll"]), ("cudnn", ["cudnn64_9.dll"])):
+        (tmp_path / "nvidia" / pkg / "bin").mkdir(parents=True)
+        (tmp_path / "nvidia" / pkg / "__init__.py").write_text("")
+        for f in files:
+            (tmp_path / "nvidia" / pkg / "bin" / f).write_bytes(b"x")
+    (tmp_path / "nvidia" / "__init__.py").write_text("")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    return tmp_path
+
+
+def test_windows_adds_the_nvidia_dll_folders_to_the_search_path(fake_windows_nvidia, monkeypatch):
+    import os
+    added = []
+    monkeypatch.setattr(cuda.sys, "platform", "win32")
+    monkeypatch.setattr(os, "add_dll_directory", lambda p: added.append(p), raising=False)
+    monkeypatch.setenv("PATH", "existing")
+    out = cuda.preload_pip_cuda_libs()
+    expected = [str(fake_windows_nvidia / "nvidia" / "cublas" / "bin"), str(fake_windows_nvidia / "nvidia" / "cudnn" / "bin")]
+    assert out == expected and added == expected
+    path = os.environ["PATH"].split(os.pathsep)
+    assert set(expected) <= set(path[:2]) and path[-1] == "existing"      # in front, so these DLLs win
+
+
+def test_windows_without_the_pip_packages_is_fine(monkeypatch):
+    for name in [n for n in sys.modules if n == "nvidia" or n.startswith("nvidia.")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setattr(cuda.sys, "platform", "win32")
+    monkeypatch.setattr(cuda, "_windows_dll_dirs", lambda: [])
+    assert cuda.preload_pip_cuda_libs() == []
+
+
+def test_windows_survives_add_dll_directory_failing(fake_windows_nvidia, monkeypatch):
+    import os
+    monkeypatch.setattr(cuda.sys, "platform", "win32")
+
+    def boom(path):
+        raise OSError("nope")
+    monkeypatch.setattr(os, "add_dll_directory", boom, raising=False)
+    monkeypatch.setenv("PATH", "")
+    assert len(cuda.preload_pip_cuda_libs()) == 2          # still put on PATH
+    assert "cublas" in os.environ["PATH"]
+
+
+def test_the_gpu_helper_batch_file_is_windows_ready():
+    from pathlib import Path
+    bat = (Path(__file__).resolve().parent.parent / "Enable GPU.bat").read_bytes()
+    assert b"\r\n" in bat and b"\n" not in bat.replace(b"\r\n", b"")         # CRLF line endings throughout
+    assert b"nvidia-cublas-cu12" in bat and b"nvidia-cudnn-cu12" in bat and b"nvidia-smi" in bat

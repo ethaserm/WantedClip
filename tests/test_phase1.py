@@ -300,3 +300,13 @@ def test_exporting_with_tighten_makes_a_shorter_clip_with_matching_captions(api,
     p = api.wait(pid, lambda p: p["status"] == "ready" and p["clips"][i]["render"] == "done" and not p["clips"][i]["stale"])
     assert p["clips"][i]["tightened"] == 0
     assert abs(probe(str(api.app.store.dir(pid) / p["clips"][i]["file"])).duration - 12) < 0.4
+
+
+def test_status_reports_whether_a_gpu_was_found(api, monkeypatch):
+    from freeopusclip.gui import server as srv
+    api.app._status = None
+    monkeypatch.setattr(srv, "_gpu_found", lambda: True)
+    assert api.call("GET", "/api/status")[1]["gpu"] is True
+    api.app._status = None
+    monkeypatch.setattr(srv, "_gpu_found", lambda: False)
+    assert api.call("GET", "/api/status")[1]["gpu"] is False
