@@ -43,20 +43,20 @@ from ..media import ffmpeg_has_filter, grab_frame, make_thumb, probe, probe_audi
 from ..subtitles import build_cues, to_srt, to_vtt
 from ..tighten import caption_timeline
 from . import jobs
-from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER,
+from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER, ZOOMS,
                     Store, render_signature)
 
 STATIC = Path(__file__).parent / "static"
 PID = r"([0-9a-f]{10})"
 MAX_JSON = 1_000_000
-EXPORT_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "normalize", "music", "music_volume")
+EXPORT_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "normalize", "music", "music_volume")
 MAX_CLIPS = 60
 MUSIC_TYPES = (".mp3", ".m4a", ".aac", ".wav", ".ogg", ".oga", ".flac", ".opus")
 MAX_MUSIC = 60 * 1024 * 1024
 LOGO_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 MAX_LOGO = 8 * 1024 * 1024
 MAX_LOOKS = 30
-LOOK_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "normalize", "music", "music_volume")
+LOOK_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "normalize", "music", "music_volume")
 
 
 def _gpu_found() -> bool:
@@ -192,7 +192,7 @@ def clean_options(o: dict, base: dict) -> dict:
     s = {k: v for k, v in base.items() if k != "groq_key"}
     for key, allowed in (("whisper", WHISPER), ("llm", LLMS), ("caption_style", CAPTION_STYLES),
                          ("reframe", REFRAMES), ("length", LENGTHS), ("res", RESOLUTIONS), ("format", FORMATS),
-                         ("tighten", TIGHTEN)):
+                         ("tighten", TIGHTEN), ("zoom", ZOOMS)):
         if o.get(key) in allowed:
             s[key] = o[key]
     if isinstance(o.get("n"), (int, float)) and not isinstance(o.get("n"), bool):
@@ -212,7 +212,7 @@ def clean_options(o: dict, base: dict) -> dict:
 def export_from(s: dict) -> dict:
     return {"caption_style": s["caption_style"], "reframe": s["reframe"], "hook": bool(s["hook"]),
             "res": s["res"], "format": s.get("format", "vertical"), "tighten": s.get("tighten", "off"),
-            "normalize": bool(s.get("normalize")), "music": bool(s.get("music")),
+            "zoom": s.get("zoom", "off"), "normalize": bool(s.get("normalize")), "music": bool(s.get("music")),
             "music_volume": int(s.get("music_volume", 20)), "brand": clean_brand(s.get("brand")), "design": clean_design(s.get("design"))}
 
 

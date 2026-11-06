@@ -211,6 +211,8 @@ function toggle(label, checked, onChange) {
   return h('label', { class: 'toggle' }, input, h('span', { class: 'sw' }), label);
 }
 const REFRAMES = [['auto', 'Auto (follow the face)'], ['face', 'Always follow the face'], ['center', 'Center crop'], ['fit', 'Blurred background']];
+const ZOOMS = [['off', 'Off'], ['subtle', 'Slow push-in'], ['dynamic', 'Punch in on sentences']];
+const SORTS = [['found', 'Order found'], ['score', 'Best score first'], ['time', 'Order in the video']];
 const TIGHTENS = [['off', 'Off'], ['natural', 'Cut ums and long pauses'], ['tight', 'Tighter (cut more pauses)']];
 const MUSIC_VOLUMES = [[10, 'Very quiet'], [20, 'Quiet'], [30, 'Medium'], [45, 'Loud']];
 const POST_PLATFORMS = [['tiktok', 'TikTok'], ['instagram', 'Instagram Reels'], ['shorts', 'YouTube Shorts']];
@@ -347,6 +349,7 @@ function homeView() {
       selectField('Framing', REFRAMES, o.reframe, (v) => { o.reframe = v; }),
       selectField('Format', FORMATS, o.format || 'vertical', (v) => { o.format = v; }),
       selectField('Tighten', TIGHTENS, o.tighten || 'off', (v) => { o.tighten = v; }, 'Cut "um"s and long pauses so clips move faster.'),
+      selectField('Zoom', ZOOMS, o.zoom || 'off', (v) => { o.zoom = v; }, 'A slow push-in, or a punch-in that changes with each sentence.'),
       (state.looks || []).length ? selectField('Start from a saved look', [['', 'None (use the settings here)'], ...state.looks.map((n) => [n, n])], o.look || '', (v) => { o.look = v; }, 'Your captions, logo, progress bar and audio settings.') : null,
       selectField('Export quality', RESES, o.res, (v) => { o.res = v; }),
       selectField('Speech recognition', [['tiny', 'Fastest (less accurate)'], ['base', 'Fast (good for laptops)'], ['small', 'Balanced'], ['medium', 'Best accuracy (slow)']], o.whisper, (v) => { o.whisper = v; }),
@@ -425,6 +428,17 @@ function projectView(pid) {
   root.append(head, meta, statusSlot, toolSlot, grid);
 
   const chips = { caption: null };
+  const selected = new Set();                      // ids (uid) of the clips ticked for "Export selected"
+  let sortMode = 'found';
+  try { sortMode = localStorage.getItem('foc_sort') || 'found'; } catch (err) { /* storage may be blocked */ }
+  if (!SORTS.some(([k]) => k === sortMode)) sortMode = 'found';
+  const exportTargets = () => (selected.size ? p.clips.map((c, i) => (selected.has(c.uid) ? i : -1)).filter((i) => i >= 0) : null);
+  function applySort() {
+    const idxs = p.clips.map((_, i) => i);
+    const key = { found: (i) => i, score: (i) => -((p.clips[i].scorer === 'manual') ? -1 : p.clips[i].score), time: (i) => p.clips[i].start }[sortMode];
+    idxs.sort((a, b) => key(a) - key(b) || a - b);
+    idxs.forEach((ci, pos) => { if (cards[ci]) cards[ci].root.style.order = pos; });
+  }
   let customTag = null;
   let toolKey = '';
 
@@ -523,6 +537,7 @@ function projectView(pid) {
   }
 
   const refs = {};
+  let etaRef = { key: '', t0: 0, p0: 0 };
   function paintStatus() {
     const busyAnalyze = p.status === 'queued' || p.status === 'analyzing';
     const busyRender = p.status === 'rendering';
@@ -557,7 +572,15 @@ function projectView(pid) {
     if (refs.bar && (busyAnalyze || busyRender)) {
       const pct = Math.round((p.progress || 0) * 100);
       refs.bar.style.width = pct + '%';
-      refs.pct.textContent = pct + '%';
+      const stageKey = p.status + '|' + p.stage;
+      if (etaRef.key !== stageKey || (p.progress || 0) < etaRef.p0) etaRef = { key: stageKey, t0: Date.now(), p0: p.progress || 0 };
+      const elapsed = (Date.now() - etaRef.t0) / 1000, advanced = (p.progress || 0) - etaRef.p0;
+      let eta = '';
+      if (elapsed > 6 && advanced > 0.02 && (p.progress || 0) < 0.97) {
+        const left = elapsed * (1 - (p.progress || 0)) / advanced;
+        eta = left < 45 ? ' · under a minute left' : ` · about ${Math.round(left / 60)} min left`;
+      }
+      refs.pct.textContent = pct + '%' + eta;
       refs.msg.textContent = p.message || STAGES[p.stage] || '';
     }
   }
@@ -584,6 +607,7 @@ function projectView(pid) {
           picker('Framing', REFRAMES, e.reframe, 'reframe'),
           picker('Format', FORMATS, e.format || 'vertical', 'format'),
           picker('Tighten', TIGHTENS, e.tighten || 'off', 'tighten'),
+          picker('Zoom', ZOOMS, e.zoom || 'off', 'zoom'),
           picker('Quality', RESES, e.res, 'res'),
           toggle('Hook title', e.hook, (v) => post({ hook: v }))),
         h('div', { class: 'trow' }, (() => {
@@ -610,8 +634,20 @@ function projectView(pid) {
           h('button', { class: 'btn', id: 'post-all', title: 'Write a description and hashtags for every clip, ready to paste into TikTok, Reels or Shorts', onclick: postAllDialog }, icon('copy', 16), 'Post text'),
           h('a', { class: 'btn', id: 'zip-all', href: mediaUrl(`/media/${pid}/zip`), download: '', title: 'All exported clips in one zip, with a list of titles and hooks' }, icon('download', 16), 'Download all (.zip)'),
           h('button', { class: 'btn primary', id: 'export-all', onclick: async () => {
-            try { p = await api('POST', `/api/projects/${pid}/export`, {}); paint(); } catch (err) { toast(err.message, true); }
+            try { p = await api('POST', `/api/projects/${pid}/export`, selected.size ? { indexes: exportTargets() } : {}); paint(); } catch (err) { toast(err.message, true); }
           } }, icon('download', 17), 'Export all'))));
+      // sorting and selecting sit at the left of the action row
+      const sortSel = h('select', { 'aria-label': 'Sort clips' }, SORTS.map(([v, t]) => h('option', { value: v }, t)));
+      sortSel.value = sortMode;
+      sortSel.addEventListener('change', () => { sortMode = sortSel.value; try { localStorage.setItem('foc_sort', sortMode); } catch (err) { /* fine */ } applySort(); });
+      const allBox = h('input', { type: 'checkbox', id: 'select-all' });
+      allBox.addEventListener('change', () => {
+        selected.clear();
+        if (allBox.checked) p.clips.forEach((c) => selected.add(c.uid));
+        cards.forEach((c) => c.update()); syncExportBtn();
+      });
+      toolSlot.querySelector('.trow.end').prepend(h('div', { class: 'grp', style: { marginRight: 'auto' } }, h('span', { class: 'lab' }, 'Sort'), sortSel,
+        h('label', { class: 'pickall', title: 'Tick clips to export only some of them' }, allBox, 'Select all')));
     } else {
       chips.caption.set(e.caption_style);
     }
@@ -619,6 +655,7 @@ function projectView(pid) {
     if (customTag) customTag.style.display = Object.keys(e.design || {}).length ? '' : 'none';
     const btn = document.getElementById('export-all');
     if (btn) btn.disabled = running(p);
+    syncExportBtn();
     const zip = document.getElementById('zip-all');
     if (zip) zip.classList.toggle('disabled', !p.clips.some((c) => c.render === 'done'));
   }
@@ -888,11 +925,30 @@ function projectView(pid) {
       const c = clipCard(cards.length);
       cards.push(c); grid.append(c.root);
     }
+    for (const uid of [...selected]) if (!p.clips.some((c) => c.uid === uid)) selected.delete(uid);
     cards.forEach((c, i) => c.update());
+    applySort();
+    syncExportBtn();
+  }
+
+  function syncExportBtn() {
+    const btn = document.getElementById('export-all');
+    if (!btn) return;
+    const label = selected.size ? `Export selected (${selected.size})` : 'Export all';
+    if (btn.dataset.label !== label) { btn.dataset.label = label; btn.replaceChildren(icon('download', 17), label); }
+    const all = document.getElementById('select-all');
+    if (all) { all.checked = p.clips.length > 0 && selected.size === p.clips.length; all.indeterminate = selected.size > 0 && selected.size < p.clips.length; }
   }
 
   function clipCard(idx) {
     const get = () => p.clips[idx];
+    const pickBox = h('input', { type: 'checkbox', 'aria-label': 'Select this clip' });
+    pickBox.addEventListener('change', () => {
+      const c = get(); if (!c) return;
+      if (pickBox.checked) selected.add(c.uid); else selected.delete(c.uid);
+      syncExportBtn();
+    });
+    const pick = h('label', { class: 'pick', title: 'Select this clip (then use Export selected)' }, pickBox);
     const rank = h('div', { class: 'rank' }, '#' + (idx + 1));
     const dur = h('div', { class: 'dur' });
     const phone = h('div', { class: 'phone' });
@@ -989,6 +1045,7 @@ function projectView(pid) {
       const c = get();
       if (!c) return;
       rank.textContent = '#' + (idx + 1);
+      pickBox.checked = selected.has(c.uid);
       dur.textContent = fmtDur(c.end - c.start);
       const manual = c.scorer === 'manual';
       ring.style.setProperty('--v', manual ? 0 : Math.round(c.score));
@@ -1083,7 +1140,7 @@ function projectView(pid) {
       }
     }
 
-    const root = h('article', { class: 'clip' }, phone,
+    const root = h('article', { class: 'clip' }, pick, phone,
       h('div', { class: 'cbody' },
         h('div', { class: 'crow' },
           h('div', { class: 'ring-wrap' }, ring, ringLabel),

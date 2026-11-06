@@ -242,3 +242,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .looklist{display:grid;gap:8px;margin-top:8px}
 .hit .k{font-size:13.5px;line-height:1.4}.hit .k small{color:var(--muted);font-size:13px}
 .hit mark{background:rgba(124,92,255,.35);color:var(--text);border-radius:4px;padding:0 3px}
+.clip{position:relative}
+.pick{position:absolute;top:12px;right:14px;z-index:2;display:flex;align-items:center;padding:5px;border-radius:8px;cursor:pointer;background:rgba(10,10,20,.55)}
+.pick input,.pickall input{width:17px;height:17px;accent-color:#8f7bff;cursor:pointer;margin:0}
+.pickall{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--muted);cursor:pointer;user-select:none}

@@ -6,6 +6,7 @@ CAPTION_STYLES = ("pop", "green", "minimal", "none")
 REFRAMES = ("auto", "face", "center", "fit")
 RESOLUTIONS = {"1080": (1080, 1920), "720": (720, 1280)}
 from .tighten import TIGHTEN  # noqa: E402,F401  ("off", "natural", "tight")
+from .zoom import ZOOMS  # noqa: E402,F401  ("off", "subtle", "dynamic")
 
 FORMATS = {"vertical": (9, 16), "square": (1, 1), "portrait": (4, 5), "wide": (16, 9)}
 

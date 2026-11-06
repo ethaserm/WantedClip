@@ -372,7 +372,8 @@ class Manager:
                     log=log, progress=progress, names=names, design=exp.get("design") or None,
                     tighten=exp.get("tighten", "off"), normalize=bool(exp.get("normalize")),
                     music=music_path, music_volume=int(exp.get("music_volume", 20)),
-                    brand=exp.get("brand") or None, logo=logo_path)[0]
+                    brand=exp.get("brand") or None, logo=logo_path,
+                    zoom=exp.get("zoom", "off"))[0]
             except Cancelled:
                 raise
             except (Exception, SystemExit) as e:  # noqa: BLE001 - one bad clip shouldn't stop the rest

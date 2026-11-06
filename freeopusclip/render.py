@@ -14,6 +14,7 @@ from .highlights import Clip
 from .media import VideoInfo
 from .reframe import FaceDetector, plan_reframe
 from .tighten import caption_timeline
+from .zoom import zoom_curve
 
 
 @dataclass
@@ -31,6 +32,7 @@ class RenderOptions:
     music_volume: int = 20         # percent
     brand: dict | None = None      # logo and progress bar settings (see brand.py)
     logo: str | None = None        # path of the logo image
+    zoom: str = "off"              # off | subtle | dynamic: push in on the picture
 
 
 @dataclass
@@ -141,6 +143,7 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
         )
         vf = f"ass={ass_name}"  # relative name + cwd=work avoids Windows drive-letter escaping
 
+    zooms = zoom_curve(opts.zoom, n_frames, fps, caption_words)
     frame_bytes = info.width * info.height * 3
     enc_cmd = ["ffmpeg", "-y", "-v", "error",
                "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{out_w}x{out_h}", "-framerate", str(fps),
@@ -181,14 +184,24 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
                             break  # decoder produced nothing
                         frame = last  # on early EOF repeat the final frame
                         i = first + j  # position on the original clip timeline, which the crop path follows
+                        z = float(zooms[min(written, len(zooms) - 1)]) if len(zooms) else 1.0
                         if plan.mode == "fit":
                             out = _compose_fit(frame, out_w, out_h)
+                            if z > 1.001:        # zoom the finished picture (the blurred layout has no crop to shrink)
+                                zw, zh = int(out_w / z), int(out_h / z)
+                                zx, zy = (out_w - zw) // 2, (out_h - zh) // 2
+                                out = cv2.resize(out[zy:zy + zh, zx:zx + zw], (out_w, out_h), interpolation=cv2.INTER_LINEAR)
                         else:
                             x, y = int(plan.x0[min(i, len(plan.x0) - 1)]), int(plan.y0[min(i, len(plan.y0) - 1)])
                             x = max(0, min(info.width - plan.cw, x))
                             y = max(0, min(info.height - plan.ch, y))
-                            crop = frame[y:y + plan.ch, x:x + plan.cw]
-                            up = out_w > plan.cw
+                            cw_, ch_ = plan.cw, plan.ch
+                            if z > 1.001:        # a smaller window around the same centre = closer camera
+                                cw_, ch_ = max(8, int(round(plan.cw / z))), max(8, int(round(plan.ch / z)))
+                                x = max(0, min(info.width - cw_, int(round(x + plan.cw / 2 - cw_ / 2))))
+                                y = max(0, min(info.height - ch_, int(round(y + plan.ch / 2 - ch_ / 2))))
+                            crop = frame[y:y + ch_, x:x + cw_]
+                            up = out_w > cw_
                             out = cv2.resize(crop, (out_w, out_h),
                                              interpolation=cv2.INTER_CUBIC if up else cv2.INTER_AREA)
                         if logo is not None:

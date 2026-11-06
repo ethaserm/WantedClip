@@ -405,3 +405,23 @@ def test_audio_options_mark_clips_stale_and_music_needs_a_track(api, video, tmp_
 
     api.call("POST", "/api/music?name=newer.mp3", _music_bytes(tmp_path, secs=9))              # a different track: re-export needed
     assert api.call("GET", f"/api/projects/{pid}")[1]["clips"][0]["stale"] is True
+
+
+# ---------------------------------------------------------------- dynamic zoom setting
+
+def test_zoom_setting_is_validated_and_marks_clips_stale(api, video):
+    old_export = {"hook": True, "caption_style": "pop", "reframe": "auto", "res": "720"}
+    clip = {"start": 1.0, "end": 9.0, "hook": "hi"}
+    assert render_signature(clip, {**old_export, "zoom": "off"}) == render_signature(clip, old_export)
+    assert render_signature(clip, {**old_export, "zoom": "dynamic"}) != render_signature(clip, {**old_export, "zoom": "subtle"})
+
+    pid = create(api, video, reframe="center", res="720", n=1)
+    p = api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" for c in p["clips"]))
+    assert p["export"]["zoom"] == "off" and not p["clips"][0]["stale"]
+    _, p, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"zoom": "dynamic"})
+    assert p["export"]["zoom"] == "dynamic" and p["clips"][0]["stale"]
+    _, p, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"zoom": "wild"})
+    assert p["export"]["zoom"] == "dynamic"                                      # junk keeps the current value
+    api.call("POST", f"/api/projects/{pid}/export", {})
+    p = api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" and not c["stale"] for c in p["clips"]))
+    assert probe(str(api.app.store.dir(pid) / p["clips"][0]["file"])).duration > 5
