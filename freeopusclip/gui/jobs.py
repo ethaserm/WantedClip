@@ -11,6 +11,8 @@ from pathlib import Path
 
 from .. import pipeline
 from ..highlights import Clip
+from ..llm import LLMError
+from .. import moments
 from ..media import make_thumb, probe
 from ..transcript_edit import merge_override
 from ..pipeline import Cancelled
@@ -47,6 +49,12 @@ class Manager:
         self.store.update(pid, lambda p: p.update(
             status="queued", stage="queued", progress=0.0, message="Waiting to start...", error=""))
         self.q.put(("analyze", pid, None))
+
+    def submit_more(self, pid: str, find: str, n: int) -> None:
+        """Look for more clips in a project that already has some (the transcript is reused)."""
+        self.store.update(pid, lambda p: p.update(
+            status="queued", stage="highlights", progress=0.0, message="Waiting to start...", error=""))
+        self.q.put(("more", pid, {"find": find, "n": n}))
 
     def submit_render(self, pid: str, indexes: list[int]) -> None:
         def mark(p):
@@ -99,6 +107,8 @@ class Manager:
                     raise Cancelled()
                 if kind == "analyze":
                     self._analyze(pid, ev)
+                elif kind == "more":
+                    self._more(pid, arg, ev)
                 else:
                     self._render(pid, arg, ev)
             except Cancelled:
@@ -194,6 +204,61 @@ class Manager:
             path = files[0]
         return str(path), info.get("title") or ""
 
+    def _provider(self, s: dict) -> tuple[str, str | None]:
+        """Which AI picks clips, from a project's settings: (provider name, key)."""
+        provider, key = "ollama", None
+        if s.get("llm") == "none":
+            provider = "none"
+        elif s.get("llm") == "groq":
+            provider, key = "groq", self.store.settings().get("groq_key") or None
+            if not key:
+                raise SystemExit("Add your Groq key in Settings (top right) first, or pick another highlight finder.")
+        return provider, key
+
+    def _more(self, pid: str, arg: dict, ev: threading.Event) -> None:
+        def log(text: str) -> None:
+            self._log(pid, text)
+
+        p = self.store.get(pid)
+        s, out = p["settings"], self.store.dir(pid)
+        self._set(pid, True, status="analyzing", stage="highlights", progress=0.0,
+                  message="Looking for more clips...", error="")
+        words = json.loads((out / "transcript.json").read_text(encoding="utf-8"))["words"]
+        provider, key = self._provider(s)
+        llm = None
+        try:
+            llm = pipeline.make_llm(provider, None, None, key)
+            if llm is not None:
+                llm.ensure_ready()
+        except LLMError as e:
+            log(f"! AI unavailable: {e}. Using the built-in scorer.")
+            llm = None
+
+        def progress(frac: float) -> None:
+            if ev.is_set():
+                raise Cancelled()
+            self._set(pid, progress=0.05 + 0.9 * frac, message="Asking the AI about more moments")
+
+        found = moments.more_clips(words, [Clip.from_dict(c) for c in p["clips"]], p.get("duration") or 0,
+                                   arg["n"], s["min_s"], s["max_s"], llm, arg["find"], log, progress)
+        if ev.is_set():
+            raise Cancelled()
+        for c in found:
+            make_thumb(p["source"], c.start + 1.0, out / "thumbs" / f"{int(c.start * 10)}.jpg")
+
+        first_new = len(p["clips"])
+
+        def add(q):
+            uid = max((c.get("uid") or 0 for c in q["clips"]), default=0)
+            for c in found:
+                uid += 1
+                q["clips"].append({**c.to_dict(), "render": "none", "pct": 0, "file": None, "layout": None,
+                                   "error": "", "uid": uid})
+            q.update(status="ready", stage="done", progress=1.0, message="", error="")
+        self.store.update(pid, add)
+        if found and s.get("auto_render"):
+            self.submit_render(pid, list(range(first_new, first_new + len(found))))
+
     def _analyze(self, pid: str, ev: threading.Event) -> None:
         def log(text: str) -> None:
             self._log(pid, text)
@@ -227,13 +292,7 @@ class Manager:
             lo, hi = RANGES.get(stage, (0.0, 1.0))
             self._set(pid, stage=stage, progress=lo + (hi - lo) * frac, message=msg, force=frac in (0.0, 1.0))
 
-        provider, key = "ollama", None
-        if s.get("llm") == "none":
-            provider = "none"
-        elif s.get("llm") == "groq":
-            provider, key = "groq", self.store.settings().get("groq_key") or None
-            if not key:
-                raise SystemExit("Add your Groq key in Settings (top right) first, or pick another highlight finder.")
+        provider, key = self._provider(s)
 
         _, _, clips = pipeline.analyze(
             src, str(out), n=s["n"], min_s=s["min_s"], max_s=s["max_s"], find=s.get("find", ""),

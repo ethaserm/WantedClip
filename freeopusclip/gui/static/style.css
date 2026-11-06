@@ -240,3 +240,5 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .modal .dfoot{position:sticky;bottom:-24px;background:var(--surface);padding:16px 0 6px;margin-bottom:-6px;z-index:3}
 .logo-thumb{height:34px;max-width:90px;object-fit:contain;border-radius:6px;background:repeating-conic-gradient(#2a2a3c 0% 25%,#1c1c2a 0% 50%) 50%/12px 12px}
 .looklist{display:grid;gap:8px;margin-top:8px}
+.hit .k{font-size:13.5px;line-height:1.4}.hit .k small{color:var(--muted);font-size:13px}
+.hit mark{background:rgba(124,92,255,.35);color:var(--text);border-radius:4px;padding:0 3px}

@@ -38,6 +38,7 @@ from ..preview import render_preview
 from ..posttext import PLATFORMS, clean_description, clean_hashtags, rule_based_post, write_post_text
 from ..titles import clip_text, make_hook, make_title, polish_text
 from ..transcript_edit import in_range, merge_override, retime_words, words_text
+from ..moments import moment_around, search_words
 from ..media import ffmpeg_has_filter, grab_frame, make_thumb, probe, probe_audio
 from ..subtitles import build_cues, to_srt, to_vtt
 from ..tighten import caption_timeline
@@ -839,6 +840,35 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError, KeyError):
             raise ApiError(400, "This project's transcript is missing, so its words can't be edited.")
 
+    def h_search(self, qs, pid):
+        """Where is this said? Each hit comes with a clip-sized stretch you could make from it."""
+        p = self._project(pid)
+        q = str(self._body().get("q") or "").strip()[:100]
+        if len(q) < 2:
+            raise ApiError(400, "Type a word or phrase to look for.")
+        words = self._transcript_words(pid)
+        s = p["settings"]
+        lo, hi, total = float(s.get("min_s", 20)), float(s.get("max_s", 60)), float(p.get("duration") or 0)
+        results = search_words(words, q)
+        for hit in results:
+            a, b = moment_around(words, hit["start"], hit["end"], lo, hi, total)
+            hit["clip"] = [round(a, 2), round(b, 2)]
+        self._json({"results": results})
+
+    def h_find_more(self, qs, pid):
+        """Look for more clips (optionally about a topic) without redoing the transcript."""
+        p = self._project(pid)
+        if p["status"] in ("queued", "analyzing", "rendering"):
+            raise ApiError(409, "Wait for the current job to finish first.")
+        body = self._body()
+        room = MAX_CLIPS - len(p["clips"])
+        if room <= 0:
+            raise ApiError(400, f"That's a lot of clips already (the limit is {MAX_CLIPS}). Remove some first.")
+        n = body.get("n")
+        n = int(max(1, min(10, n))) if isinstance(n, (int, float)) and not isinstance(n, bool) else 3
+        self.app.manager.submit_more(pid, str(body.get("find") or "").strip()[:200], min(n, room))
+        self._json(self.app.serialize(self.app.store.get(pid)))
+
     def h_clip_text_get(self, qs, pid, idx):
         """The words that will appear as captions in this clip (the transcript, or your edited version)."""
         p = self._project(pid)
@@ -1175,6 +1205,8 @@ ROUTES = [
     ("POST", re.compile(rf"/api/projects/{PID}/preview"), Handler.h_preview),
     ("POST", re.compile(rf"/api/projects/{PID}/write-text"), Handler.h_write_text),
     ("POST", re.compile(rf"/api/projects/{PID}/post-text"), Handler.h_post_text),
+    ("POST", re.compile(rf"/api/projects/{PID}/search"), Handler.h_search),
+    ("POST", re.compile(rf"/api/projects/{PID}/find-more"), Handler.h_find_more),
     ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)/post"), Handler.h_clip_post),
     ("POST", re.compile(rf"/api/projects/{PID}/export"), Handler.h_export),
     ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)"), Handler.h_clip_patch),

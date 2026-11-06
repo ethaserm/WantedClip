@@ -21,6 +21,7 @@ const ICONS = {
   arrowLeft: '<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>',
   scissors: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/>',
   sparkle: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>',
+  search: '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
 };
 function icon(name, size = 18) {
@@ -602,6 +603,8 @@ function projectView(pid) {
             file, audio.name, audio.remove, volSel);
         })()),
         h('div', { class: 'trow end' },
+          h('button', { class: 'btn', id: 'find-moment', title: 'Search what was said and make a clip from it', onclick: findMomentDialog }, icon('search', 16), 'Find a moment'),
+          h('button', { class: 'btn', id: 'find-more', title: 'Look for more clips in this video', onclick: findMoreDialog }, icon('sparkle', 16), 'Find more clips'),
           h('button', { class: 'btn', title: 'Add a clip from any moment you choose', onclick: addClipDialog }, icon('scissors', 16), 'Add a clip'),
           h('button', { class: 'btn', id: 'write-text', title: 'Keep the same moments, but have the AI write catchier titles and hook lines', onclick: () => writeText(null) }, icon('sparkle', 16), 'Titles & hooks with AI'),
           h('button', { class: 'btn', id: 'post-all', title: 'Write a description and hashtags for every clip, ready to paste into TikTok, Reels or Shorts', onclick: postAllDialog }, icon('copy', 16), 'Post text'),
@@ -806,6 +809,57 @@ function projectView(pid) {
         h('button', { class: 'btn primary', onclick: save }, icon('check', 16), 'Save for all clips'))),
       { wide: true, onClose: () => { clearTimeout(timer); seq++; if (lastUrl) URL.revokeObjectURL(lastUrl); } });
     syncControls(); syncBrand(); syncLogo(); markPresets(); updateSlider(); refresh();
+  }
+
+  // search what was said, and make a clip from a hit
+  function findMomentDialog() {
+    const input = h('input', { type: 'text', maxlength: 100, placeholder: 'A word or phrase, e.g. "compound interest"', 'aria-label': 'What to look for', autofocus: true });
+    const results = h('div', { class: 'looklist' });
+    const hint = h('div', { class: 'hint' }, 'Searches everything that was said in this video.');
+    const clock = (t) => fmtDur(t);
+    async function search() {
+      const q = input.value.trim();
+      if (q.length < 2) return toast('Type a word or phrase first.', true);
+      fill(results, h('div', { class: 'hint' }, 'Searching...'));
+      try {
+        const r = (await api('POST', `/api/projects/${pid}/search`, { q })).results;
+        fill(results, r.length ? r.map((hit) => {
+          const add = h('button', { class: 'btn small primary', title: `Make a ${fmtDur(hit.clip[1] - hit.clip[0])} clip from ${clock(hit.clip[0])}`, onclick: async () => {
+            add.disabled = true;
+            try { p = await api('POST', `/api/projects/${pid}/clips`, { start: hit.clip[0], end: hit.clip[1] }); paint(); add.replaceChildren(icon('check', 14), 'Added'); }
+            catch (err) { toast(err.message, true); add.disabled = false; }
+          } }, icon('scissors', 14), 'Make a clip');
+          return h('div', { class: 'kv hit' }, h('span', { class: 'tag' }, clock(hit.start)),
+            h('div', { class: 'k' }, h('small', {}, hit.before + ' '), h('mark', {}, hit.match), h('small', {}, ' ' + hit.after)), add);
+        }) : h('div', { class: 'hint' }, 'Nothing like that was said. Try a single word, or fewer words.'));
+        hint.textContent = r.length ? `${r.length} place${r.length > 1 ? 's' : ''} found. A clip made from one starts at the beginning of that sentence.` : '';
+      } catch (err) { fill(results, h('div', { class: 'hint' }, err.message)); }
+    }
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') search(); });
+    const m = openModal(h('div', {},
+      h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'Find a moment'), h('div', { class: 'hint' }, 'Remember something they said? Search for it and turn it into a clip.')),
+        h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))),
+      h('div', { class: 'linkrow' }, input, h('button', { class: 'btn primary', id: 'search-go', onclick: search }, 'Search')),
+      hint, results), { wide: true });
+    input.focus();
+  }
+
+  // ask for more clips, optionally about a topic
+  let moreFrom = null;
+  function findMoreDialog() {
+    const topic = h('input', { type: 'text', maxlength: 200, placeholder: 'Optional, e.g. funny moments, advice, the story about...', 'aria-label': 'What to look for' });
+    const count = selectField('How many more?', [[2, '2'], [3, '3'], [5, '5'], [8, '8']], 3, () => {});
+    const m = openModal(h('div', {},
+      h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'Find more clips'), h('div', { class: 'hint' }, 'Look through the video again for moments that are not already clips. Your current clips stay as they are.')),
+        h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))),
+      h('div', { class: 'opts' }, h('div', { class: 'field wide' }, h('label', {}, 'What should we look for?'), topic), count),
+      h('div', { class: 'go' }, h('button', { class: 'btn primary', id: 'more-go', onclick: async () => {
+        try {
+          moreFrom = p.clips.length;
+          p = await api('POST', `/api/projects/${pid}/find-more`, { find: topic.value, n: Number(count.querySelector('select').value) });
+          m.close(); paint();
+        } catch (err) { moreFrom = null; toast(err.message, true); }
+      } }, icon('sparkle', 16), 'Find more'))));
   }
 
   function addClipDialog() {
@@ -1047,7 +1101,17 @@ function projectView(pid) {
     if (dead || busyFetch || !p) return;
     if (!running(p) && !p.clips.some((c) => c.render === 'queued' || c.render === 'rendering')) return;
     busyFetch = true;
-    try { const next = await api('GET', '/api/projects/' + pid); if (!dead) { p = next; paint(); } }
+    try {
+      const next = await api('GET', '/api/projects/' + pid);
+      if (!dead) {
+        p = next; paint();
+        if (moreFrom != null && p.status === 'ready') {
+          const added = p.clips.length - moreFrom; moreFrom = null;
+          if (p.error) toast(p.error, true);
+          else toast(added > 0 ? `Found ${added} more clip${added > 1 ? 's' : ''}.` : 'No new moments found. Try different words in the box.');
+        }
+      }
+    }
     catch (e) { /* server busy; try next tick */ }
     busyFetch = false;
   }
