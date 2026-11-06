@@ -274,6 +274,10 @@ class Manager:
         if exp.get("music") and brand.get("music"):
             candidate = self.store.brand_dir / brand["music"]["file"]
             music_path = str(candidate) if candidate.is_file() else None
+        logo_path = None
+        if (exp.get("brand") or {}).get("logo") and brand.get("logo"):
+            candidate = self.store.brand_dir / brand["logo"]["file"]
+            logo_path = str(candidate) if candidate.is_file() else None
         total = len(indexes)
         self._set(pid, True, status="rendering", stage="render", progress=0.0,
                   message=f"Exporting clip 1 of {total}")
@@ -308,7 +312,8 @@ class Manager:
                     caption_style=exp["caption_style"], hook=bool(exp["hook"]), detector=detector,
                     log=log, progress=progress, names=names, design=exp.get("design") or None,
                     tighten=exp.get("tighten", "off"), normalize=bool(exp.get("normalize")),
-                    music=music_path, music_volume=int(exp.get("music_volume", 20)))[0]
+                    music=music_path, music_volume=int(exp.get("music_volume", 20)),
+                    brand=exp.get("brand") or None, logo=logo_path)[0]
             except Cancelled:
                 raise
             except (Exception, SystemExit) as e:  # noqa: BLE001 - one bad clip shouldn't stop the rest

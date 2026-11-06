@@ -112,7 +112,7 @@ def group_lines(words: list[dict], max_words: int = 3, max_chars: int = 20,
 
 
 def build_ass(words: list[dict], duration: float, size: tuple[int, int], style: str = "pop",
-              font: str = "Arial", hook: str = "", hook_seconds: float = 3.0, design=None) -> str:
+              font: str = "Arial", hook: str = "", hook_seconds: float = 3.0, design=None, brand=None) -> str:
     """words: clip-relative word list. size: (width, height) of the output video.
 
     style is a preset name; design holds the user's overrides (font, colours, size, position...)."""
@@ -149,6 +149,12 @@ def build_ass(words: list[dict], duration: float, size: tuple[int, int], style: 
     if hook.strip():
         out.append(f"Dialogue: 1,{_ts(0)},{_ts(min(hook_seconds, duration))},Hook,,0,0,0,,"
                    f"{{\\fad(150,250)}}{_escape(hook.strip())}")
+
+    if brand:
+        from .brand import bar_event, resolve_brand
+        line = bar_event(duration, size, brand, _bgr(resolve_brand(brand)["bar_color"]), _ts)
+        if line:
+            out.append(line)
 
     hi = f"{{\\1c&H{_bgr(st.highlight)}&}}"
     # keep each caption on ONE line: bold caps are wide and big text is wider still, so allow fewer characters

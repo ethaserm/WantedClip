@@ -346,6 +346,7 @@ function homeView() {
       selectField('Framing', REFRAMES, o.reframe, (v) => { o.reframe = v; }),
       selectField('Format', FORMATS, o.format || 'vertical', (v) => { o.format = v; }),
       selectField('Tighten', TIGHTENS, o.tighten || 'off', (v) => { o.tighten = v; }, 'Cut "um"s and long pauses so clips move faster.'),
+      (state.looks || []).length ? selectField('Start from a saved look', [['', 'None (use the settings here)'], ...state.looks.map((n) => [n, n])], o.look || '', (v) => { o.look = v; }, 'Your captions, logo, progress bar and audio settings.') : null,
       selectField('Export quality', RESES, o.res, (v) => { o.res = v; }),
       selectField('Speech recognition', [['tiny', 'Fastest (less accurate)'], ['base', 'Fast (good for laptops)'], ['small', 'Balanced'], ['medium', 'Best accuracy (slow)']], o.whisper, (v) => { o.whisper = v; }),
       selectField('Spoken language', [['', 'Auto-detect'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['pt', 'Portuguese'], ['it', 'Italian'], ['nl', 'Dutch'], ['pl', 'Polish'], ['ru', 'Russian'], ['tr', 'Turkish'], ['ar', 'Arabic'], ['hi', 'Hindi'], ['ja', 'Japanese'], ['ko', 'Korean'], ['zh', 'Chinese']], o.language, (v) => { o.language = v; }),
@@ -401,7 +402,8 @@ function homeView() {
   return {
     root,
     async start() {
-      try { state.opts = { ...(await api('GET', '/api/settings')), find: '' }; } catch (e) { toast(e.message, true); return; }
+      try { state.opts = { ...(await api('GET', '/api/settings')), find: '', look: '' }; } catch (e) { toast(e.message, true); return; }
+      try { state.looks = (await api('GET', '/api/brand')).looks || []; } catch (e) { state.looks = []; }
       render(); refreshProjects();
       timer = setInterval(refreshProjects, 2000);
     },
@@ -576,6 +578,7 @@ function projectView(pid) {
         h('div', { class: 'trow' },
           h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Captions'), chips.caption.el,
             h('button', { class: 'btn small', title: 'Choose fonts, colours, size and position, with a live preview', onclick: openDesigner }, icon('sliders', 15), 'Design'),
+            h('button', { class: 'btn small', title: 'Save these settings as a named look, or apply one you saved', onclick: openLooks }, icon('sparkle', 15), 'Looks'),
             customTag),
           picker('Framing', REFRAMES, e.reframe, 'reframe'),
           picker('Format', FORMATS, e.format || 'vertical', 'format'),
@@ -617,11 +620,40 @@ function projectView(pid) {
     if (zip) zip.classList.toggle('disabled', !p.clips.some((c) => c.render === 'done'));
   }
 
+  async function openLooks() {
+    let info;
+    try { info = await api('GET', '/api/brand'); } catch (err) { return toast(err.message, true); }
+    const list = h('div', { class: 'looklist' });
+    const paintList = () => fill(list, info.looks.length
+      ? info.looks.map((name) => h('div', { class: 'kv' }, h('div', { class: 'k' }, h('b', {}, name)),
+        h('div', { style: { display: 'flex', gap: '8px' } },
+          h('button', { class: 'btn small primary', onclick: async () => {
+            try { p = await api('POST', `/api/projects/${pid}/apply-look`, { name }); toolKey = ''; paint(); m.close(); toast(`"${name}" applied. Export the clips again to use it.`); } catch (err) { toast(err.message, true); }
+          } }, icon('check', 14), 'Use'),
+          h('button', { class: 'btn small ghost danger', 'aria-label': `Delete ${name}`, onclick: async () => {
+            if (!confirm(`Delete the look "${name}"?`)) return;
+            try { info = await api('DELETE', '/api/looks?name=' + encodeURIComponent(name)); paintList(); } catch (err) { toast(err.message, true); }
+          } }, icon('trash', 14)))))
+      : h('div', { class: 'hint' }, 'You have not saved any looks yet.'));
+    const nameIn = h('input', { type: 'text', maxlength: 40, placeholder: 'Name this look, e.g. My channel', 'aria-label': 'Look name' });
+    const m = openModal(h('div', {},
+      h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'Your looks'), h('div', { class: 'hint' }, 'A look is your caption design, logo, progress bar, audio, format and other export settings under one name. Save it once, then reuse it on any video.')),
+        h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))),
+      list,
+      h('div', { class: 'label', style: { marginTop: '16px' } }, 'Save the current settings'),
+      h('div', { class: 'linkrow' }, nameIn, h('button', { class: 'btn primary', id: 'save-look', onclick: async () => {
+        if (!nameIn.value.trim()) return toast('Give the look a name first.', true);
+        try { info = await api('POST', '/api/looks', { name: nameIn.value, project: pid }); nameIn.value = ''; paintList(); toast('Look saved.'); } catch (err) { toast(err.message, true); }
+      } }, 'Save'))));
+    paintList();
+  }
+
+  let brandInfo = { logo: null, looks: [] };
   async function openDesigner() {
     let meta;
-    try { meta = await api('GET', '/api/caption-styles'); } catch (err) { return toast(err.message, true); }
+    try { meta = await api('GET', '/api/caption-styles'); brandInfo = await api('GET', '/api/brand'); } catch (err) { return toast(err.message, true); }
     const e = p.export;
-    const draft = { style: e.caption_style === 'none' ? 'pop' : e.caption_style, design: { ...(e.design || {}) }, clip: 0, t: 0.8,
+    const draft = { style: e.caption_style === 'none' ? 'pop' : e.caption_style, design: { ...(e.design || {}) }, brand: { ...(e.brand || {}) }, clip: 0, t: 0.8,
       hook: e.hook, format: e.format || 'vertical', reframe: e.reframe, captionsOn: e.caption_style !== 'none' };
     const ctrl = {};
     const eff = () => ({ ...meta.presets[draft.style], ...draft.design });
@@ -636,7 +668,7 @@ function projectView(pid) {
       try {
         const r = await fetch(`/api/projects/${pid}/preview`, { method: 'POST', headers: { 'X-Token': TOKEN, 'Content-Type': 'application/json' },
           body: JSON.stringify({ clip: draft.clip, t: draft.t, caption_style: draft.captionsOn ? draft.style : 'none', design: draft.design,
-            hook: draft.hook, format: draft.format, reframe: draft.reframe }) });
+            hook: draft.hook, format: draft.format, reframe: draft.reframe, brand: draft.brand }) });
         if (mine !== seq) return;
         if (!r.ok) { let d = {}; try { d = await r.json(); } catch (x) { /* not json */ } note.textContent = d.error || 'Could not draw the preview.'; return; }
         const url = URL.createObjectURL(await r.blob());
@@ -684,19 +716,59 @@ function projectView(pid) {
     const stamp = h('span', { class: 'hint' });
     const updateSlider = () => { const c = p.clips[draft.clip]; slider.max = Math.max(1, Math.min(c.end - c.start - 0.1, 12)).toFixed(1); draft.t = Math.min(draft.t, +slider.max); slider.value = draft.t; stamp.textContent = draft.t.toFixed(1) + 's into the clip'; };
     slider.addEventListener('input', () => { draft.t = +slider.value; stamp.textContent = draft.t.toFixed(1) + 's into the clip'; schedule(); });
+    // logo + progress bar (shared brand kit)
+    const BR = { logo: false, logo_pos: 'top-right', logo_size: 'medium', logo_opacity: 90, bar: false, bar_color: '#FF3D81', bar_pos: 'bottom', bar_size: 'medium' };
+    const bctrl = {};
+    const syncBrand = () => { const b = { ...BR, ...draft.brand }; Object.entries(bctrl).forEach(([k, c]) => c.set(b[k])); };
+    const setBrand = (k, v) => { draft.brand[k] = v; syncBrand(); schedule(); };
+    const bseg = (key, options) => {
+      const wrap = h('div', { class: 'seg' }), btns = {};
+      options.forEach(([v, l]) => { btns[v] = h('button', { type: 'button', class: 'seg-b', onclick: () => setBrand(key, v) }, l); wrap.append(btns[v]); });
+      bctrl[key] = { set: (v) => Object.entries(btns).forEach(([k, b]) => b.classList.toggle('on', String(k) === String(v))) };
+      return wrap;
+    };
+    const bflag = (key, label) => { const t = toggle(label, false, (v) => setBrand(key, v)); bctrl[key] = { set: (v) => { t.querySelector('input').checked = !!v; } }; return t; };
+    const bcolor = (key, label) => {
+      const input = h('input', { type: 'color', 'aria-label': label });
+      input.addEventListener('input', () => setBrand(key, input.value.toUpperCase()));
+      bctrl[key] = { set: (v) => { input.value = (v || '#ff3d81').toLowerCase(); } };
+      return h('label', { class: 'swatch' }, input, label);
+    };
+    const logoName = h('span', { class: 'hint', style: { margin: 0 } });
+    const logoThumb = h('img', { alt: '', class: 'logo-thumb', style: { display: 'none' } });
+    const logoFile = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp', style: { display: 'none' } });
+    const logoRemove = h('button', { class: 'btn icon ghost small', 'aria-label': 'Remove the logo', title: 'Remove the logo', style: { display: 'none' }, onclick: async () => {
+      try { brandInfo = await api('DELETE', '/api/logo'); draft.brand.logo = false; syncLogo(); syncBrand(); schedule(); } catch (err) { toast(err.message, true); }
+    } }, icon('x', 14));
+    const syncLogo = () => {
+      const lg = brandInfo && brandInfo.logo;
+      logoName.textContent = lg ? lg.name : 'No logo chosen';
+      logoThumb.style.display = lg ? '' : 'none'; logoRemove.style.display = lg ? '' : 'none';
+      if (lg) logoThumb.src = mediaUrl('/api/brand/logo', { v: Date.now() });
+    };
+    logoFile.addEventListener('change', async () => {
+      const f = logoFile.files[0]; logoFile.value = '';
+      if (!f) return;
+      try {
+        const r = await fetch('/api/logo?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'X-Token': TOKEN }, body: f });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || `Upload failed (${r.status})`);
+        brandInfo = d; draft.brand.logo = true; syncLogo(); syncBrand(); schedule();
+      } catch (err) { toast(err.message, true); }
+    });
     const hookOn = toggle('Show the hook box', draft.hook, (v) => { draft.hook = v; schedule(); });
     const capsOn = toggle('Show captions', draft.captionsOn, (v) => { draft.captionsOn = v; schedule(); });
 
     const save = async () => {
       try {
-        p = await api('POST', `/api/projects/${pid}/export-settings`, { caption_style: draft.captionsOn ? draft.style : 'none', design: draft.design, hook: draft.hook });
+        p = await api('POST', `/api/projects/${pid}/export-settings`, { caption_style: draft.captionsOn ? draft.style : 'none', design: draft.design, hook: draft.hook, brand: draft.brand });
         m.close(); paint();
         toast('Saved for all clips. Export again to apply it to the videos.');
       } catch (err) { toast(err.message, true); }
     };
     const field = (label, ...kids) => h('div', { class: 'dfield' }, h('div', { class: 'lab' }, label), kids);
     const m = openModal(h('div', {},
-      h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'Design your captions'), h('div', { class: 'hint' }, 'The picture on the right is how a real frame will look. Nothing changes until you save.')),
+      h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'Design your captions and brand'), h('div', { class: 'hint' }, 'The picture on the right is how a real frame will look. Nothing changes until you save.')),
         h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))),
       h('div', { class: 'designer' },
         h('div', { class: 'dcontrols' },
@@ -711,16 +783,29 @@ function projectView(pid) {
           h('div', { class: 'dsep' }),
           hookOn,
           h('div', { class: 'dfield colors' }, color('hook_bg', 'Hook box'), color('hook_color', 'Hook text')),
-          field('Hook position', seg('hook_position', [['top', 'Top'], ['middle', 'Middle']]))),
+          field('Hook position', seg('hook_position', [['top', 'Top'], ['middle', 'Middle']])),
+          h('div', { class: 'dsep' }),
+          h('div', { class: 'lab' }, 'Logo'),
+          h('div', { class: 'dfield colors' }, logoThumb, logoName, h('button', { class: 'btn small', onclick: () => logoFile.click() }, icon('upload', 14), 'Choose logo'), logoFile, logoRemove),
+          bflag('logo', 'Show my logo'),
+          field('Corner', bseg('logo_pos', [['top-left', 'Top left'], ['top-right', 'Top right'], ['bottom-left', 'Bottom left'], ['bottom-right', 'Bottom right']])),
+          field('Size', bseg('logo_size', [['small', 'S'], ['medium', 'M'], ['large', 'L']])),
+          field('Strength', bseg('logo_opacity', [[100, '100%'], [75, '75%'], [50, '50%']])),
+          h('div', { class: 'dsep' }),
+          h('div', { class: 'lab' }, 'Progress bar'),
+          bflag('bar', 'Show a progress bar'),
+          h('div', { class: 'dfield colors' }, bcolor('bar_color', 'Bar colour')),
+          field('Edge', bseg('bar_pos', [['top', 'Top'], ['bottom', 'Bottom']])),
+          field('Thickness', bseg('bar_size', [['thin', 'Thin'], ['medium', 'Medium'], ['thick', 'Thick']]))),
         h('div', { class: 'dpreview' },
           field('Preview clip', clipSel), frame, note, field('Moment', slider, stamp))),
       h('div', { class: 'dfoot' },
-        h('button', { class: 'btn ghost', onclick: () => { draft.design = {}; syncControls(); schedule(); } }, icon('refresh', 15), 'Reset to the preset'),
+        h('button', { class: 'btn ghost', onclick: () => { draft.design = {}; draft.brand = {}; syncControls(); syncBrand(); schedule(); } }, icon('refresh', 15), 'Reset to the preset'),
         h('div', { class: 'spacer' }),
         h('button', { class: 'btn', onclick: () => m.close() }, 'Cancel'),
         h('button', { class: 'btn primary', onclick: save }, icon('check', 16), 'Save for all clips'))),
       { wide: true, onClose: () => { clearTimeout(timer); seq++; if (lastUrl) URL.revokeObjectURL(lastUrl); } });
-    syncControls(); markPresets(); updateSlider(); refresh();
+    syncControls(); syncBrand(); syncLogo(); markPresets(); updateSlider(); refresh();
   }
 
   function addClipDialog() {

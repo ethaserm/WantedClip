@@ -8,6 +8,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .brand import apply_logo, prepare_logo, resolve_brand
 from .captions import build_ass, clip_words
 from .media import ffmpeg_has_filter
 from .reframe import choose_targets, crop_size
@@ -62,17 +63,22 @@ def default_moment(words: list[dict], clip) -> float:
 
 def render_preview(src: str, clip, words: list[dict], *, t: float | None, size: tuple[int, int], mode: str,
                    caption_style: str, design: dict | None, hook_on: bool, font: str = "Arial",
-                   detector=None) -> bytes:
+                   detector=None, brand: dict | None = None, logo: str | None = None) -> bytes:
     """JPEG bytes of the clip at `t` seconds into it, with captions and hook exactly as they will export."""
     if not ffmpeg_has_filter("ass"):
         raise RuntimeError("This copy of ffmpeg can't draw captions, so there's nothing to preview.")
     dur = clip.end - clip.start
     t = default_moment(words, clip) if t is None else max(0.0, min(float(t), dur - 0.05))
     frame = frame_for_layout(_grab_frame(src, clip.start + t), size, mode, detector)
+    b = resolve_brand(brand) if brand else None
+    if b and b["logo"] and logo and Path(logo).is_file():
+        prepared = prepare_logo(logo, size, b)
+        if prepared is not None:
+            frame = apply_logo(frame, prepared)
     show_captions = caption_style != "none"
     ass = build_ass(clip_words(words, clip.start, clip.end) if show_captions else [], dur, size,
                     caption_style if show_captions else "pop", font, hook=clip.hook if hook_on else "",
-                    design=design)
+                    design=design, brand=b if (b and b["bar"]) else None)
     with tempfile.TemporaryDirectory(prefix="foc_preview_") as tmp:
         folder = Path(tmp)
         cv2.imwrite(str(folder / "frame.png"), frame)

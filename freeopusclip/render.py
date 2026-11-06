@@ -8,6 +8,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .brand import apply_logo, prepare_logo, resolve_brand
 from .captions import build_ass
 from .highlights import Clip
 from .media import VideoInfo
@@ -28,6 +29,8 @@ class RenderOptions:
     normalize: bool = False        # even out the volume (about -14 LUFS, what the big platforms aim for)
     music: str | None = None       # path of a background music track, played quietly under the speech
     music_volume: int = 20         # percent
+    brand: dict | None = None      # logo and progress bar settings (see brand.py)
+    logo: str | None = None        # path of the logo image
 
 
 @dataclass
@@ -122,13 +125,18 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
 
     use_captions = opts.captions_available and opts.caption_style != "none"
     use_hook = opts.captions_available and opts.hook and bool(clip.hook.strip())
+    brand = resolve_brand(opts.brand) if opts.brand else None
+    use_bar = opts.captions_available and bool(brand and brand["bar"])   # the bar is drawn with the subtitle engine
+    logo = (prepare_logo(opts.logo, opts.size, brand)
+            if brand and brand["logo"] and opts.logo and Path(opts.logo).is_file() else None)
     ass_name = f"{name}.ass"
     vf = None
-    if use_captions or use_hook:
+    if use_captions or use_hook or use_bar:
         cw = caption_words if use_captions else []
         (work / ass_name).write_text(
             build_ass(cw, dur, opts.size, opts.caption_style if use_captions else "pop", opts.font,
-                      hook=clip.hook if use_hook else "", design=opts.design),
+                      hook=clip.hook if use_hook else "", design=opts.design,
+                      brand=brand if use_bar else None),
             encoding="utf-8",
         )
         vf = f"ass={ass_name}"  # relative name + cwd=work avoids Windows drive-letter escaping
@@ -183,6 +191,8 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
                             up = out_w > plan.cw
                             out = cv2.resize(crop, (out_w, out_h),
                                              interpolation=cv2.INTER_CUBIC if up else cv2.INTER_AREA)
+                        if logo is not None:
+                            apply_logo(out, logo)
                         encoder.stdin.write(out.tobytes())
                         written += 1
                         if on_progress and written % 8 == 0:

@@ -238,3 +238,5 @@ select{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='ht
 input[type=range]{width:100%;accent-color:var(--accent)}
 @media (max-width:760px){.designer{grid-template-columns:1fr}.dpreview{position:static}}
 .modal .dfoot{position:sticky;bottom:-24px;background:var(--surface);padding:16px 0 6px;margin-bottom:-6px;z-index:3}
+.logo-thumb{height:34px;max-width:90px;object-fit:contain;border-radius:6px;background:repeating-conic-gradient(#2a2a3c 0% 25%,#1c1c2a 0% 50%) 50%/12px 12px}
+.looklist{display:grid;gap:8px;margin-top:8px}

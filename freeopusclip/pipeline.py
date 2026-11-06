@@ -128,7 +128,7 @@ def render_clips(video: str, info, words: list[dict], clips: list[Clip], out_dir
                  font: str = "Arial", hook: bool = True, detector=None, log=print,
                  progress=None, names: list[str] | None = None, design: dict | None = None,
                  tighten: str = "off", normalize: bool = False, music: str | None = None,
-                 music_volume: int = 20) -> list[dict]:
+                 music_volume: int = 20, brand: dict | None = None, logo: str | None = None) -> list[dict]:
     """Render the chosen clips (default: all). Returns [{"index", "file", "layout", "removed"}, ...].
 
     progress(stage, fraction, message) is called with stage 'render' (fraction over all chosen clips).
@@ -144,7 +144,8 @@ def render_clips(video: str, info, words: list[dict], clips: list[Clip], out_dir
         log("! This ffmpeg has no 'ass' filter (libass), so captions are skipped.")
     opts = RenderOptions(size=size, reframe=reframe, caption_style=caption_style, font=font,
                          hook=hook, captions_available=has_ass, design=design, tighten=tighten,
-                         normalize=normalize, music=music, music_volume=music_volume)
+                         normalize=normalize, music=music, music_volume=music_volume,
+                         brand=brand, logo=logo)
     if detector is None:
         detector = get_detector(reframe, log)
 

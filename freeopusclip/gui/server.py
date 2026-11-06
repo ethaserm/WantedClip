@@ -31,6 +31,7 @@ from pathlib import Path
 from .. import __version__, media
 from ..highlights import Clip, build_units, fmt_ts
 from ..llm import LLMError, OllamaLLM, make_llm
+from ..brand import clean_brand
 from ..captions import CAPTION_FONTS, SIZE_SCALE, STYLES, clean_design
 from ..presets import output_size
 from ..preview import render_preview
@@ -51,6 +52,10 @@ EXPORT_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "
 MAX_CLIPS = 60
 MUSIC_TYPES = (".mp3", ".m4a", ".aac", ".wav", ".ogg", ".oga", ".flac", ".opus")
 MAX_MUSIC = 60 * 1024 * 1024
+LOGO_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+MAX_LOGO = 8 * 1024 * 1024
+MAX_LOOKS = 30
+LOOK_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "normalize", "music", "music_volume")
 
 
 def _gpu_found() -> bool:
@@ -207,7 +212,28 @@ def export_from(s: dict) -> dict:
     return {"caption_style": s["caption_style"], "reframe": s["reframe"], "hook": bool(s["hook"]),
             "res": s["res"], "format": s.get("format", "vertical"), "tighten": s.get("tighten", "off"),
             "normalize": bool(s.get("normalize")), "music": bool(s.get("music")),
-            "music_volume": int(s.get("music_volume", 20)), "design": clean_design(s.get("design"))}
+            "music_volume": int(s.get("music_volume", 20)), "brand": clean_brand(s.get("brand")), "design": clean_design(s.get("design"))}
+
+
+def look_snapshot(export: dict) -> dict:
+    """The part of a project's export settings that makes up its look."""
+    snap = {k: export[k] for k in LOOK_KEYS if k in export}
+    snap["design"] = clean_design(export.get("design"))
+    snap["brand"] = clean_brand(export.get("brand"))
+    return snap
+
+
+def export_with_look(look: dict, base: dict, brand_store: dict) -> dict:
+    """Export settings with a saved look applied. Music / logo are only switched on if they exist."""
+    merged = clean_options({k: look[k] for k in LOOK_KEYS if k in look}, base)
+    merged["design"] = clean_design(look.get("design"))
+    merged["brand"] = clean_brand(look.get("brand"))
+    new = export_from(merged)
+    if not brand_store.get("music"):
+        new["music"] = False
+    if not brand_store.get("logo") and new["brand"].get("logo"):
+        new["brand"] = {**new["brand"], "logo": False}
+    return new
 
 
 def _clock(value) -> float:
@@ -490,8 +516,10 @@ class Handler(BaseHTTPRequestHandler):
     # -- api: brand kit (music track now; logo and saved looks are added to the same place)
     def _brand_info(self) -> dict:
         b = self.app.store.brand()
-        m = b.get("music")
-        return {"music": {"name": m["name"], "duration": m["duration"]} if m else None}
+        m, lg = b.get("music"), b.get("logo")
+        return {"music": {"name": m["name"], "duration": m["duration"]} if m else None,
+                "logo": {"name": lg["name"], "w": lg["w"], "h": lg["h"]} if lg else None,
+                "looks": sorted((b.get("looks") or {}), key=str.lower)}
 
     def h_brand_get(self, qs):
         self._json(self._brand_info())
@@ -541,6 +569,94 @@ class Handler(BaseHTTPRequestHandler):
             (store.brand_dir / old).unlink(missing_ok=True)
         self._json(self._brand_info())
 
+    def _logo_path(self) -> str | None:
+        lg = self.app.store.brand().get("logo")
+        f = self.app.store.brand_dir / lg["file"] if lg else None
+        return str(f) if f and f.is_file() else None
+
+    def h_logo_post(self, qs):
+        """Upload your logo (PNG with a transparent background looks best). One logo, shared by all projects."""
+        import cv2
+        import numpy as np
+        name = re.sub(r"[^\w.\- ]+", "_", (qs.get("name") or ["logo"])[0])[-120:] or "logo"
+        if Path(name).suffix.lower() not in LOGO_TYPES:
+            raise ApiError(400, "Use a picture file: png, jpg or webp (png with a transparent background is best).")
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            raise ApiError(400, "Empty upload.")
+        if length > MAX_LOGO:
+            self.close_connection = True
+            raise ApiError(413, f"That picture is too big (the limit is {MAX_LOGO // (1024 * 1024)} MB).")
+        data = self.rfile.read(length)
+        img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED) if len(data) == length else None
+        if img is None or img.ndim < 2 or min(img.shape[:2]) < 8:
+            raise ApiError(400, "That doesn't look like a picture the app can read.")
+        if max(img.shape[:2]) > 1000:                       # no need to keep a huge file around
+            f = 1000 / max(img.shape[:2])
+            img = cv2.resize(img, (max(8, int(img.shape[1] * f)), max(8, int(img.shape[0] * f))), interpolation=cv2.INTER_AREA)
+        ok, png = cv2.imencode(".png", img)
+        if not ok:
+            raise ApiError(400, "Couldn't use that picture.")
+        store = self.app.store
+        store.brand_dir.mkdir(parents=True, exist_ok=True)
+        rev = int(time.time() * 1000)
+        dest = store.brand_dir / f"logo_{rev}.png"
+        dest.write_bytes(png.tobytes())
+        old = (store.brand().get("logo") or {}).get("file")
+        store.update_brand(lambda b: b.update(logo={"file": dest.name, "name": name, "w": int(img.shape[1]),
+                                                    "h": int(img.shape[0]), "rev": rev}))
+        if old and old != dest.name:
+            (store.brand_dir / old).unlink(missing_ok=True)
+        self._json(self._brand_info(), 201)
+
+    def h_logo_get(self, qs):
+        path = self._logo_path()
+        if not path:
+            raise ApiError(404, "No logo yet.")
+        self._send_file(Path(path), "image/png", cache="no-store")
+
+    def h_logo_delete(self, qs):
+        store = self.app.store
+        old = (store.brand().get("logo") or {}).get("file")
+        store.update_brand(lambda b: b.pop("logo", None))
+        if old:
+            (store.brand_dir / old).unlink(missing_ok=True)
+        self._json(self._brand_info())
+
+    # -- api: saved looks (your caption design, logo, bar, audio and format settings under a name)
+    def h_look_save(self, qs):
+        body = self._body()
+        name = re.sub(r"\s+", " ", str(body.get("name") or "")).strip()[:40]
+        if not name:
+            raise ApiError(400, "Give the look a name.")
+        p = self._project(str(body.get("project") or ""))
+        store = self.app.store
+        if name not in (store.brand().get("looks") or {}) and len(store.brand().get("looks") or {}) >= MAX_LOOKS:
+            raise ApiError(400, f"That's a lot of looks (the limit is {MAX_LOOKS}). Delete some first.")
+        snap = look_snapshot(p["export"])
+        store.update_brand(lambda b: b.setdefault("looks", {}).__setitem__(name, snap))
+        self._json(self._brand_info(), 201)
+
+    def h_look_delete(self, qs):
+        name = (qs.get("name") or [""])[0]
+        store = self.app.store
+        if name not in (store.brand().get("looks") or {}):
+            raise ApiError(404, "No look with that name.")
+        store.update_brand(lambda b: b["looks"].pop(name, None))
+        self._json(self._brand_info())
+
+    def h_project_apply_look(self, qs, pid):
+        p = self._project(pid)
+        name = str(self._body().get("name") or "")
+        store = self.app.store
+        brand_store = store.brand()
+        look = (brand_store.get("looks") or {}).get(name)
+        if look is None:
+            raise ApiError(404, "No look with that name.")
+        new = export_with_look(look, {**DEFAULTS, **p["settings"], **p["export"]}, brand_store)
+        store.update(pid, lambda q: q.update(export=new))
+        self._json(self.app.serialize(store.get(pid)))
+
     # -- api: projects
     def h_projects_list(self, qs):
         self._json([self.app.summary(p) for p in self.app.store.all()])
@@ -565,7 +681,11 @@ class Handler(BaseHTTPRequestHandler):
         s = clean_options(options, store.settings())
         saved = {k: v for k, v in s.items() if k in DEFAULTS}
         store.save_settings(saved)  # remember these as the next defaults (the topic prompt isn't kept)
-        p = store.create(title=title[:120], source=source, url=url or None, settings=s, export=export_from(s))
+        export = export_from(s)
+        look = (store.brand().get("looks") or {}).get(str(options.get("look") or ""))
+        if look is not None:                                 # start from one of your saved looks
+            export = export_with_look(look, s, store.brand())
+        p = store.create(title=title[:120], source=source, url=url or None, settings=s, export=export)
         self.app.manager.submit_analyze(p["id"])
         self._json(self.app.serialize(store.get(p["id"])), 201)
 
@@ -614,6 +734,9 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "Add a music track first (use \"Choose music\"), then switch the music on.")
         new = export_from(merged)
         new["design"] = clean_design(body["design"]) if "design" in body else clean_design(p["export"].get("design"))
+        new["brand"] = clean_brand(body["brand"]) if "brand" in body else clean_brand(p["export"].get("brand"))
+        if new["brand"].get("logo") and not self.app.store.brand().get("logo"):
+            raise ApiError(400, "Add your logo first (use \"Choose logo\"), then switch it on.")
         self.app.store.update(pid, lambda q: q.update(export=new))
         self._json(self.app.serialize(self.app.store.get(pid)))
 
@@ -953,6 +1076,8 @@ class Handler(BaseHTTPRequestHandler):
         mode = body["reframe"] if body.get("reframe") in REFRAMES else exp["reframe"]
         design = clean_design(body["design"]) if "design" in body else clean_design(exp.get("design"))
         hook_on = body["hook"] if isinstance(body.get("hook"), bool) else bool(exp.get("hook"))
+        brand_cfg = clean_brand(body["brand"]) if "brand" in body else clean_brand(exp.get("brand"))
+        logo_path = self._logo_path()
         t = body.get("t")
         t = None if t is None else _clock(t)
         full_w, full_h = output_size("1080", fmt)
@@ -964,10 +1089,12 @@ class Handler(BaseHTTPRequestHandler):
             if detector is not None:
                 with manager.preview_lock:
                     jpg = render_preview(src, Clip.from_dict(p["clips"][i]), words, t=t, size=size, mode=mode,
-                                         caption_style=style, design=design, hook_on=hook_on, detector=detector)
+                                         caption_style=style, design=design, hook_on=hook_on, detector=detector,
+                                         brand=brand_cfg, logo=logo_path)
             else:
                 jpg = render_preview(src, Clip.from_dict(p["clips"][i]), words, t=t, size=size, mode=mode,
-                                     caption_style=style, design=design, hook_on=hook_on)
+                                     caption_style=style, design=design, hook_on=hook_on,
+                                     brand=brand_cfg, logo=logo_path)
         except RuntimeError as e:
             raise ApiError(501, str(e))
         self._send(200, jpg, "image/jpeg")
@@ -1029,6 +1156,12 @@ ROUTES = [
     ("GET", re.compile(r"/api/brand"), Handler.h_brand_get),
     ("POST", re.compile(r"/api/music"), Handler.h_music_post),
     ("DELETE", re.compile(r"/api/music"), Handler.h_music_delete),
+    ("GET", re.compile(r"/api/brand/logo"), Handler.h_logo_get),
+    ("POST", re.compile(r"/api/logo"), Handler.h_logo_post),
+    ("DELETE", re.compile(r"/api/logo"), Handler.h_logo_delete),
+    ("POST", re.compile(r"/api/looks"), Handler.h_look_save),
+    ("DELETE", re.compile(r"/api/looks"), Handler.h_look_delete),
+    ("POST", re.compile(rf"/api/projects/{PID}/apply-look"), Handler.h_project_apply_look),
     ("GET", re.compile(r"/api/projects"), Handler.h_projects_list),
     ("POST", re.compile(r"/api/projects"), Handler.h_projects_create),
     ("GET", re.compile(rf"/api/projects/{PID}"), Handler.h_project_get),

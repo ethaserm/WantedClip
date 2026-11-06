@@ -43,6 +43,12 @@ def render_signature(clip: dict, export: dict, brand: dict | None = None) -> dic
     if (export.get("tighten") or "off") != "off":
         sig["tighten"] = export["tighten"]
     brand = brand or {}
+    from ..brand import render_relevant
+    look = render_relevant(export.get("brand"))
+    if look:
+        sig["brand"] = look
+        if look.get("logo") and brand.get("logo"):          # a different logo image means a different video
+            sig["logo_rev"] = brand["logo"].get("rev")
     if export.get("normalize"):
         sig["normalize"] = True
     if export.get("music") and brand.get("music"):          # a different track or volume means a different video
