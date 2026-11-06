@@ -127,7 +127,8 @@ def render_clips(video: str, info, words: list[dict], clips: list[Clip], out_dir
                  size: tuple[int, int] = (1080, 1920), caption_style: str = "pop",
                  font: str = "Arial", hook: bool = True, detector=None, log=print,
                  progress=None, names: list[str] | None = None, design: dict | None = None,
-                 tighten: str = "off") -> list[dict]:
+                 tighten: str = "off", normalize: bool = False, music: str | None = None,
+                 music_volume: int = 20) -> list[dict]:
     """Render the chosen clips (default: all). Returns [{"index", "file", "layout", "removed"}, ...].
 
     progress(stage, fraction, message) is called with stage 'render' (fraction over all chosen clips).
@@ -142,7 +143,8 @@ def render_clips(video: str, info, words: list[dict], clips: list[Clip], out_dir
     if not has_ass:
         log("! This ffmpeg has no 'ass' filter (libass), so captions are skipped.")
     opts = RenderOptions(size=size, reframe=reframe, caption_style=caption_style, font=font,
-                         hook=hook, captions_available=has_ass, design=design, tighten=tighten)
+                         hook=hook, captions_available=has_ass, design=design, tighten=tighten,
+                         normalize=normalize, music=music, music_volume=music_volume)
     if detector is None:
         detector = get_detector(reframe, log)
 
@@ -174,7 +176,8 @@ def process(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
             llm_base_url: str | None = None, llm_api_key: str | None = None,
             reframe: str = "auto", size: tuple[int, int] = (1080, 1920), caption_style: str = "pop",
             font: str = "Arial", hook: bool = True, dry_run: bool = False, redo: bool = False,
-            tighten: str = "off", log=print) -> list[dict]:
+            tighten: str = "off", normalize: bool = False, music: str | None = None,
+            music_volume: int = 20, log=print) -> list[dict]:
     info, words, clips = analyze(
         video, out_dir, n=n, min_s=min_s, max_s=max_s, find=find, whisper_model=whisper_model,
         language=language, device=device, llm_provider=llm_provider, llm_model=llm_model,
@@ -185,7 +188,8 @@ def process(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
         return [c.to_dict() for c in clips]
 
     rendered = render_clips(video, info, words, clips, out_dir, reframe=reframe, size=size,
-                            caption_style=caption_style, font=font, hook=hook, tighten=tighten, log=log)
+                            caption_style=caption_style, font=font, hook=hook, tighten=tighten, normalize=normalize,
+                            music=music, music_volume=music_volume, log=log)
     results = [{**clips[r["index"]].to_dict(), "file": r["file"], "layout": r["layout"]} for r in rendered]
     (out / "clips.json").write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
     log(f"\nAll done. {len(results)} clips in {out.resolve()}")

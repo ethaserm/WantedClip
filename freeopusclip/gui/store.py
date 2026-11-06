@@ -19,7 +19,7 @@ LLMS = ("auto", "groq", "none")
 DEFAULTS = {
     "whisper": "base", "llm": "auto", "language": "", "length": "medium", "n": 5,
     "caption_style": "pop", "reframe": "auto", "hook": True, "auto_render": True, "res": "1080",
-    "format": "vertical", "tighten": "off",
+    "format": "vertical", "tighten": "off", "normalize": False, "music": False, "music_volume": 20,
     "groq_key": "",
 }
 
@@ -28,7 +28,7 @@ def default_home() -> Path:
     return Path(os.environ.get("FREEOPUSCLIP_HOME") or (Path.home() / "FreeOpusClip"))
 
 
-def render_signature(clip: dict, export: dict) -> dict:
+def render_signature(clip: dict, export: dict, brand: dict | None = None) -> dict:
     """What a rendered file was made from. If this changes, the clip needs re-exporting.
 
     Newer options only appear when they differ from the default, so clips exported by an older
@@ -42,6 +42,11 @@ def render_signature(clip: dict, export: dict) -> dict:
         sig["format"] = export["format"]
     if (export.get("tighten") or "off") != "off":
         sig["tighten"] = export["tighten"]
+    brand = brand or {}
+    if export.get("normalize"):
+        sig["normalize"] = True
+    if export.get("music") and brand.get("music"):          # a different track or volume means a different video
+        sig["music"] = [int(export.get("music_volume", 20)), brand["music"].get("rev")]
     if export.get("design"):
         sig["design"] = export["design"]
     if clip.get("words_override") is not None:
@@ -54,6 +59,7 @@ class Store:
     def __init__(self, root: Path | str | None = None):
         self.root = Path(root) if root else default_home()
         self.projects_dir = self.root / "projects"
+        self.brand_dir = self.root / "brand"
         self.uploads_dir = self.root / "uploads"
         for d in (self.projects_dir, self.uploads_dir):
             d.mkdir(parents=True, exist_ok=True)
@@ -72,6 +78,18 @@ class Store:
             tmp = path.with_suffix(path.suffix + ".tmp")
             tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, path)
+
+    # -- brand kit: the music track, logo and saved looks that are shared by all projects
+    def brand(self) -> dict:
+        return self._read(self.brand_dir / "brand.json") or {}
+
+    def update_brand(self, fn) -> dict:
+        with self.lock:
+            data = self.brand()
+            fn(data)
+            self.brand_dir.mkdir(parents=True, exist_ok=True)
+            self._write(self.brand_dir / "brand.json", data)
+            return data
 
     # -- settings
     def _saved(self) -> dict:

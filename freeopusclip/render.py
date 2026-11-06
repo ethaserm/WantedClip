@@ -25,6 +25,9 @@ class RenderOptions:
     captions_available: bool = True  # False if ffmpeg has no libass
     design: dict | None = None     # caption/hook style overrides (font, colours, size, position...)
     tighten: str = "off"           # off | natural | tight: cut ums and long pauses
+    normalize: bool = False        # even out the volume (about -14 LUFS, what the big platforms aim for)
+    music: str | None = None       # path of a background music track, played quietly under the speech
+    music_volume: int = 20         # percent
 
 
 @dataclass
@@ -56,18 +59,46 @@ def _compose_fit(frame: np.ndarray, out_w: int, out_h: int) -> np.ndarray:
     return canvas
 
 
-def _audio_graph(pieces: list[tuple[float, float]], clip_start: float) -> str:
-    """ffmpeg filter graph that keeps only `pieces` of input 1's audio and joins them without clicks."""
-    n = len(pieces)
-    fade = 0.012
-    parts = ["[1:a:0]asplit=%d%s" % (n, "".join(f"[s{k}]" for k in range(n)))] if n > 1 else []
-    for k, (a, b) in enumerate(pieces):
-        ra, rb = a - clip_start, b - clip_start
-        src = f"[s{k}]" if n > 1 else "[1:a:0]"
-        parts.append(f"{src}atrim=start={ra:.4f}:end={rb:.4f},asetpts=PTS-STARTPTS,"
-                     f"afade=t=in:d={fade},afade=t=out:st={max(0.0, rb - ra - fade):.4f}:d={fade}[a{k}]")
-    parts.append("".join(f"[a{k}]" for k in range(n)) + f"concat=n={n}:v=0:a=1[aout]")
-    return ";".join(parts)
+def _audio_graph(pieces: list[tuple[float, float]], clip_start: float, tightened: bool, has_audio: bool,
+                 normalize: bool, music_volume: int | None, dur: float) -> str | None:
+    """The ffmpeg filter graph for the sound (ending in [aout]), or None when it can be used as it is.
+
+    Input 1 is the source video (limited to this clip), input 2 the music track if there is one.
+    Pieces are joined with tiny fades so cuts don't click; music is ducked while someone speaks."""
+    parts: list[str] = []
+    speech = None
+    if has_audio and (tightened or normalize or music_volume is not None):
+        if tightened:
+            n = len(pieces)
+            if n > 1:
+                parts.append("[1:a:0]asplit=%d%s" % (n, "".join(f"[s{k}]" for k in range(n))))
+            fade = 0.012
+            for k, (a, b) in enumerate(pieces):
+                ra, rb = a - clip_start, b - clip_start
+                src = f"[s{k}]" if n > 1 else "[1:a:0]"
+                parts.append(f"{src}atrim=start={ra:.4f}:end={rb:.4f},asetpts=PTS-STARTPTS,"
+                             f"afade=t=in:d={fade},afade=t=out:st={max(0.0, rb - ra - fade):.4f}:d={fade}[a{k}]")
+            parts.append("".join(f"[a{k}]" for k in range(n)) + f"concat=n={n}:v=0:a=1[sp0]")
+        else:
+            parts.append("[1:a:0]anull[sp0]")
+        speech = "sp0"
+        if normalize:   # loudnorm works at 192 kHz internally, so bring it back to 48 kHz afterwards
+            parts.append("[sp0]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[sp1]")
+            speech = "sp1"
+    if music_volume is not None:
+        fade = max(0.05, min(1.5, dur / 4))
+        parts.append(f"[2:a:0]volume={music_volume / 100:.3f},atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
+                     f"afade=t=in:d={fade:.2f},afade=t=out:st={max(0.0, dur - fade):.3f}:d={fade:.2f}[mus]")
+        if speech:
+            parts.append(f"[{speech}]asplit=2[spa][spb]")
+            parts.append("[mus][spb]sidechaincompress=threshold=0.02:ratio=14:attack=10:release=300[duck]")
+            # amix halves what it mixes; volume=2 puts that back (this works on every ffmpeg version)
+            parts.append("[spa][duck]amix=inputs=2:duration=first:dropout_transition=0,volume=2,alimiter=limit=0.95[aout]")
+        else:
+            parts.append("[mus]anull[aout]")
+    elif speech:
+        parts.append(f"[{speech}]anull[aout]")
+    return ";".join(parts) if parts else None
 
 
 def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_path: Path,
@@ -106,9 +137,14 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
     enc_cmd = ["ffmpeg", "-y", "-v", "error",
                "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{out_w}x{out_h}", "-framerate", str(fps),
                "-i", "pipe:0", "-ss", f"{clip.start:.3f}", "-t", f"{full_dur:.3f}", "-i", src]
-    if tightened and info.has_audio:
-        enc_cmd += ["-filter_complex", _audio_graph(pieces, clip.start), "-map", "0:v:0", "-map", "[aout]"]
-    elif tightened:
+    music = opts.music if opts.music and Path(opts.music).is_file() else None
+    if music:
+        enc_cmd += ["-stream_loop", "-1", "-i", str(Path(music).resolve())]
+    graph = _audio_graph(pieces, clip.start, tightened, info.has_audio, opts.normalize,
+                         opts.music_volume if music else None, dur)
+    if graph:
+        enc_cmd += ["-filter_complex", graph, "-map", "0:v:0", "-map", "[aout]"]
+    elif tightened and not info.has_audio:
         enc_cmd += ["-map", "0:v:0"]
     else:
         enc_cmd += ["-map", "0:v:0", "-map", "1:a:0?"]

@@ -1,6 +1,7 @@
 """Formats, download-all zip, adding and removing clips, stable file names."""
 import io
 import json
+import subprocess
 import zipfile
 
 import pytest
@@ -350,3 +351,57 @@ def test_cover_image_needs_an_export_and_is_a_real_jpeg(api, video):
     _, data, _ = api.call("GET", f"/media/{pid}/zip?t={api.token}", raw=True)
     names = zipfile.ZipFile(io.BytesIO(data)).namelist()
     assert any(n.endswith(".srt") for n in names) and any(n.endswith("_cover.jpg") for n in names)
+
+
+# ---------------------------------------------------------------- audio: even out volume, background music
+
+def _music_bytes(tmp_path, secs=12, ext="mp3"):
+    f = tmp_path / f"song.{ext}"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency=800:duration={secs}", str(f)], check=True)
+    return f.read_bytes()
+
+
+def test_music_upload_is_validated_and_replaceable(api, tmp_path):
+    assert api.call("GET", "/api/brand")[1] == {"music": None}
+    assert api.call("POST", "/api/music?name=notes.txt", b"hello")[0] == 400                  # not a sound file type
+    assert api.call("POST", "/api/music?name=fake.mp3", b"this is not audio at all")[0] == 400  # right name, not audio
+    assert api.call("POST", "/api/music?name=short.mp3", _music_bytes(tmp_path, secs=2))[0] == 400   # too short to be a track
+    assert api.call("POST", "/api/music?name=song.mp3", b"")[0] == 400
+
+    code, body, _ = api.call("POST", "/api/music?name=My%20song.mp3", _music_bytes(tmp_path))
+    assert code == 201 and body["music"]["name"] == "My song.mp3" and 11 < body["music"]["duration"] < 13
+    first = list((api.app.store.brand_dir).glob("music_*"))
+    assert len(first) == 1
+
+    api.call("POST", "/api/music?name=other.wav", _music_bytes(tmp_path, secs=8, ext="wav"))
+    assert api.call("GET", "/api/brand")[1]["music"]["name"] == "other.wav"
+    assert len(list(api.app.store.brand_dir.glob("music_*"))) == 1                            # the old track was removed
+    assert api.call("DELETE", "/api/music")[1] == {"music": None}
+    assert not list(api.app.store.brand_dir.glob("music_*"))
+
+
+def test_audio_options_mark_clips_stale_and_music_needs_a_track(api, video, tmp_path):
+    pid = create(api, video, reframe="center", res="720", n=1)
+    p = api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" for c in p["clips"]))
+    assert p["export"]["normalize"] is False and p["export"]["music"] is False and not p["clips"][0]["stale"]
+
+    code, body, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"music": True})
+    assert code == 400 and "music track" in body["error"]                                     # nothing to play yet
+
+    _, p, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"normalize": True})
+    assert p["export"]["normalize"] is True and p["clips"][0]["stale"]
+    _, p, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"normalize": False})
+    assert not p["clips"][0]["stale"]                                                         # back to what was exported
+
+    api.call("POST", "/api/music?name=song.mp3", _music_bytes(tmp_path))
+    _, p, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"music": True, "music_volume": 999})
+    assert p["export"]["music"] is True and p["export"]["music_volume"] == 60 and p["clips"][0]["stale"]   # volume is clamped
+    _, p, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"music_volume": "loud"})
+    assert p["export"]["music_volume"] == 60                                                  # junk keeps the current value
+
+    api.call("POST", f"/api/projects/{pid}/export", {})
+    p = api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" and not c["stale"] for c in p["clips"]))
+    assert probe(str(api.app.store.dir(pid) / p["clips"][0]["file"])).has_audio
+
+    api.call("POST", "/api/music?name=newer.mp3", _music_bytes(tmp_path, secs=9))              # a different track: re-export needed
+    assert api.call("GET", f"/api/projects/{pid}")[1]["clips"][0]["stale"] is True

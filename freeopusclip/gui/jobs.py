@@ -269,6 +269,11 @@ class Manager:
         clips = [Clip.from_dict(c) for c in p["clips"]]
         names = [f"clip_{c['uid']:02d}" for c in p["clips"]]
         detector = self._get_detector(exp["reframe"], log)
+        brand = self.store.brand()
+        music_path = None
+        if exp.get("music") and brand.get("music"):
+            candidate = self.store.brand_dir / brand["music"]["file"]
+            music_path = str(candidate) if candidate.is_file() else None
         total = len(indexes)
         self._set(pid, True, status="rendering", stage="render", progress=0.0,
                   message=f"Exporting clip 1 of {total}")
@@ -302,7 +307,8 @@ class Manager:
                     size=output_size(exp.get("res", "1080"), exp.get("format", "vertical")),
                     caption_style=exp["caption_style"], hook=bool(exp["hook"]), detector=detector,
                     log=log, progress=progress, names=names, design=exp.get("design") or None,
-                    tighten=exp.get("tighten", "off"))[0]
+                    tighten=exp.get("tighten", "off"), normalize=bool(exp.get("normalize")),
+                    music=music_path, music_volume=int(exp.get("music_volume", 20)))[0]
             except Cancelled:
                 raise
             except (Exception, SystemExit) as e:  # noqa: BLE001 - one bad clip shouldn't stop the rest
@@ -317,7 +323,7 @@ class Manager:
                 old_file = c.get("file")
                 c.update(render="done", pct=1.0, file=res["file"], layout=res["layout"], error="",
                          tightened=res.get("removed", 0),
-                         rendered_with=render_signature(c, q["export"]))
+                         rendered_with=render_signature(c, q["export"], brand))
                 if old_file and old_file != res["file"]:
                     try:
                         (out / old_file).unlink()

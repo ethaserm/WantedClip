@@ -113,6 +113,22 @@ def _fraction(text: str) -> float:
         return 0.0
 
 
+def probe_audio(path) -> float | None:
+    """Length in seconds of a sound file, or None if ffmpeg can't find any audio in it."""
+    proc = subprocess.run(
+        ["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", "-show_format", str(path)],
+        capture_output=True, text=True)
+    if proc.returncode != 0:
+        return None
+    try:
+        data = json.loads(proc.stdout)
+        if not any(s.get("codec_type") == "audio" for s in data.get("streams", [])):
+            return None
+        return float(data["format"]["duration"])
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
 def probe(path: str) -> VideoInfo:
     proc = subprocess.run(
         ["ffprobe", "-v", "error", "-print_format", "json",

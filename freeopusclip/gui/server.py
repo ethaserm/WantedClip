@@ -37,7 +37,7 @@ from ..preview import render_preview
 from ..posttext import PLATFORMS, clean_description, clean_hashtags, rule_based_post, write_post_text
 from ..titles import clip_text, make_hook, make_title, polish_text
 from ..transcript_edit import in_range, merge_override, retime_words, words_text
-from ..media import ffmpeg_has_filter, grab_frame, make_thumb, probe
+from ..media import ffmpeg_has_filter, grab_frame, make_thumb, probe, probe_audio
 from ..subtitles import build_cues, to_srt, to_vtt
 from ..tighten import caption_timeline
 from . import jobs
@@ -47,8 +47,10 @@ from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, 
 STATIC = Path(__file__).parent / "static"
 PID = r"([0-9a-f]{10})"
 MAX_JSON = 1_000_000
-EXPORT_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten")
+EXPORT_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "normalize", "music", "music_volume")
 MAX_CLIPS = 60
+MUSIC_TYPES = (".mp3", ".m4a", ".aac", ".wav", ".ogg", ".oga", ".flac", ".opus")
+MAX_MUSIC = 60 * 1024 * 1024
 
 
 def _gpu_found() -> bool:
@@ -147,10 +149,11 @@ class App:
     def serialize(self, p: dict) -> dict:
         out = dict(p)
         exp = p.get("export", {})
+        brand = self.store.brand()
         clips = []
         for c in p.get("clips", []):
             c = dict(c)
-            c["stale"] = bool(c.get("render") == "done" and c.get("rendered_with") != render_signature(c, exp))
+            c["stale"] = bool(c.get("render") == "done" and c.get("rendered_with") != render_signature(c, exp, brand))
             c.pop("rendered_with", None)
             c["captions_edited"] = c.pop("words_override", None) is not None
             c.pop("override_range", None)
@@ -188,7 +191,9 @@ def clean_options(o: dict, base: dict) -> dict:
             s[key] = o[key]
     if isinstance(o.get("n"), (int, float)) and not isinstance(o.get("n"), bool):
         s["n"] = int(max(1, min(20, o["n"])))
-    for key in ("hook", "auto_render"):
+    if isinstance(o.get("music_volume"), (int, float)) and not isinstance(o.get("music_volume"), bool):
+        s["music_volume"] = int(max(5, min(60, o["music_volume"])))
+    for key in ("hook", "auto_render", "normalize", "music"):
         if isinstance(o.get(key), bool):
             s[key] = o[key]
     if isinstance(o.get("language"), str):
@@ -200,7 +205,9 @@ def clean_options(o: dict, base: dict) -> dict:
 
 def export_from(s: dict) -> dict:
     return {"caption_style": s["caption_style"], "reframe": s["reframe"], "hook": bool(s["hook"]),
-            "res": s["res"], "format": s.get("format", "vertical"), "tighten": s.get("tighten", "off"), "design": clean_design(s.get("design"))}
+            "res": s["res"], "format": s.get("format", "vertical"), "tighten": s.get("tighten", "off"),
+            "normalize": bool(s.get("normalize")), "music": bool(s.get("music")),
+            "music_volume": int(s.get("music_volume", 20)), "design": clean_design(s.get("design"))}
 
 
 def _clock(value) -> float:
@@ -480,6 +487,60 @@ class Handler(BaseHTTPRequestHandler):
         _open_folder(self.app.store.root)
         self._json({"ok": True})
 
+    # -- api: brand kit (music track now; logo and saved looks are added to the same place)
+    def _brand_info(self) -> dict:
+        b = self.app.store.brand()
+        m = b.get("music")
+        return {"music": {"name": m["name"], "duration": m["duration"]} if m else None}
+
+    def h_brand_get(self, qs):
+        self._json(self._brand_info())
+
+    def h_music_post(self, qs):
+        """Upload the background music track (one track, shared by every project)."""
+        name = re.sub(r"[^\w.\- ]+", "_", (qs.get("name") or ["music"])[0])[-120:] or "music"
+        ext = Path(name).suffix.lower()
+        if ext not in MUSIC_TYPES:
+            raise ApiError(400, "Use a sound file: mp3, m4a, wav, ogg, flac or aac.")
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            raise ApiError(400, "Empty upload.")
+        if length > MAX_MUSIC or (self.app.max_upload and length > self.app.max_upload):
+            self.close_connection = True
+            raise ApiError(413, f"That music file is too big (the limit is {MAX_MUSIC // (1024 * 1024)} MB).")
+        store = self.app.store
+        store.brand_dir.mkdir(parents=True, exist_ok=True)
+        rev = int(time.time() * 1000)
+        dest = store.brand_dir / f"music_{rev}{ext}"
+        left = length
+        with open(dest, "wb") as fh:
+            while left > 0:
+                chunk = self.rfile.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                fh.write(chunk)
+                left -= len(chunk)
+        if left > 0:
+            dest.unlink(missing_ok=True)
+            raise ApiError(400, "The upload was cut off. Try again.")
+        duration = probe_audio(dest)
+        if duration is None or duration < 5:
+            dest.unlink(missing_ok=True)
+            raise ApiError(400, "That doesn't look like a music file (or it is shorter than 5 seconds).")
+        old = (store.brand().get("music") or {}).get("file")
+        store.update_brand(lambda b: b.update(music={"file": dest.name, "name": name, "duration": round(duration, 1), "rev": rev}))
+        if old and old != dest.name:
+            (store.brand_dir / old).unlink(missing_ok=True)
+        self._json(self._brand_info(), 201)
+
+    def h_music_delete(self, qs):
+        store = self.app.store
+        old = (store.brand().get("music") or {}).get("file")
+        store.update_brand(lambda b: b.pop("music", None))
+        if old:
+            (store.brand_dir / old).unlink(missing_ok=True)
+        self._json(self._brand_info())
+
     # -- api: projects
     def h_projects_list(self, qs):
         self._json([self.app.summary(p) for p in self.app.store.all()])
@@ -549,6 +610,8 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body()
         merged = clean_options({k: body[k] for k in EXPORT_KEYS if k in body},
                                {**DEFAULTS, **p["settings"], **p["export"]})   # anything invalid keeps today's value
+        if merged.get("music") and not self.app.store.brand().get("music"):
+            raise ApiError(400, "Add a music track first (use \"Choose music\"), then switch the music on.")
         new = export_from(merged)
         new["design"] = clean_design(body["design"]) if "design" in body else clean_design(p["export"].get("design"))
         self.app.store.update(pid, lambda q: q.update(export=new))
@@ -963,6 +1026,9 @@ ROUTES = [
     ("POST", re.compile(r"/api/browse"), Handler.h_browse),
     ("POST", re.compile(r"/api/upload"), Handler.h_upload),
     ("POST", re.compile(r"/api/open-folder"), Handler.h_open_root),
+    ("GET", re.compile(r"/api/brand"), Handler.h_brand_get),
+    ("POST", re.compile(r"/api/music"), Handler.h_music_post),
+    ("DELETE", re.compile(r"/api/music"), Handler.h_music_delete),
     ("GET", re.compile(r"/api/projects"), Handler.h_projects_list),
     ("POST", re.compile(r"/api/projects"), Handler.h_projects_create),
     ("GET", re.compile(rf"/api/projects/{PID}"), Handler.h_project_get),

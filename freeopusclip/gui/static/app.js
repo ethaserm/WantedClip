@@ -211,6 +211,7 @@ function toggle(label, checked, onChange) {
 }
 const REFRAMES = [['auto', 'Auto (follow the face)'], ['face', 'Always follow the face'], ['center', 'Center crop'], ['fit', 'Blurred background']];
 const TIGHTENS = [['off', 'Off'], ['natural', 'Cut ums and long pauses'], ['tight', 'Tighter (cut more pauses)']];
+const MUSIC_VOLUMES = [[10, 'Very quiet'], [20, 'Quiet'], [30, 'Medium'], [45, 'Loud']];
 const POST_PLATFORMS = [['tiktok', 'TikTok'], ['instagram', 'Instagram Reels'], ['shorts', 'YouTube Shorts']];
 const RESES = [['1080', 'Full HD (sharper)'], ['720', 'Faster (HD 720)']];
 const FORMATS = [['vertical', 'Vertical 9:16 (TikTok, Reels, Shorts)'], ['square', 'Square 1:1'], ['portrait', 'Portrait 4:5 (Instagram feed)'], ['wide', 'Widescreen 16:9']];
@@ -350,7 +351,8 @@ function homeView() {
       selectField('Spoken language', [['', 'Auto-detect'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['pt', 'Portuguese'], ['it', 'Italian'], ['nl', 'Dutch'], ['pl', 'Polish'], ['ru', 'Russian'], ['tr', 'Turkish'], ['ar', 'Arabic'], ['hi', 'Hindi'], ['ja', 'Japanese'], ['ko', 'Korean'], ['zh', 'Chinese']], o.language, (v) => { o.language = v; }),
       h('div', { class: 'field wide', style: { display: 'flex', gap: '28px', flexWrap: 'wrap' } },
         toggle('Show a hook title at the start', o.hook, (v) => { o.hook = v; }),
-        toggle('Export clips automatically', o.auto_render, (v) => { o.auto_render = v; })));
+        toggle('Export clips automatically', o.auto_render, (v) => { o.auto_render = v; }),
+        toggle('Even out the volume', o.normalize, (v) => { o.normalize = v; })));
     optsGrid.style.display = state.showOpts ? '' : 'none';
     const optsToggle = h('button', { class: 'opts-toggle', type: 'button', onclick: () => {
       state.showOpts = !state.showOpts; optsGrid.style.display = state.showOpts ? '' : 'none';
@@ -422,6 +424,31 @@ function projectView(pid) {
   const chips = { caption: null };
   let customTag = null;
   let toolKey = '';
+
+  // audio: even out the volume, background music (one track shared by all projects)
+  let brand = { music: null };
+  const audio = {};
+  function syncAudio() {
+    if (!audio.norm) return;
+    const e = p.export;
+    audio.norm.checked = !!e.normalize;
+    audio.music.checked = !!e.music && !!brand.music;
+    audio.music.disabled = !brand.music;
+    audio.vol.value = String([10, 20, 30, 45].reduce((best, v) => (Math.abs(v - (e.music_volume || 20)) < Math.abs(best - (e.music_volume || 20)) ? v : best), 20));
+    audio.vol.disabled = !brand.music;
+    audio.name.textContent = brand.music ? `${brand.music.name} (${fmtDur(brand.music.duration)})` : 'No music chosen';
+    audio.remove.style.display = brand.music ? '' : 'none';
+  }
+  async function loadBrand() { try { brand = await api('GET', '/api/brand'); syncAudio(); } catch (err) { /* the toolbar still works without it */ } }
+  async function uploadMusic(file) {
+    toast('Uploading music...');
+    try {
+      const r = await fetch('/api/music?name=' + encodeURIComponent(file.name), { method: 'POST', headers: { 'X-Token': TOKEN }, body: file });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || `Upload failed (${r.status})`);
+      brand = d; syncAudio(); toast('Music added. Switch "Music" on, then export.');
+    } catch (err) { toast(err.message, true); }
+  }
 
   let writing = false;
   async function writeText(indexes) {
@@ -555,6 +582,22 @@ function projectView(pid) {
           picker('Tighten', TIGHTENS, e.tighten || 'off', 'tighten'),
           picker('Quality', RESES, e.res, 'res'),
           toggle('Hook title', e.hook, (v) => post({ hook: v }))),
+        h('div', { class: 'trow' }, (() => {
+          const file = h('input', { type: 'file', accept: 'audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac', style: { display: 'none' } });
+          file.addEventListener('change', () => { if (file.files[0]) uploadMusic(file.files[0]); file.value = ''; });
+          const volSel = h('select', { 'aria-label': 'Music volume' }, MUSIC_VOLUMES.map(([v, t]) => h('option', { value: v }, t)));
+          volSel.addEventListener('change', () => post({ music_volume: Number(volSel.value) }));
+          const normTog = toggle('Even out volume', e.normalize, (v) => post({ normalize: v }));
+          const musTog = toggle('Background music', e.music, (v) => post({ music: v }));
+          audio.norm = normTog.querySelector('input'); audio.music = musTog.querySelector('input'); audio.vol = volSel;
+          audio.name = h('span', { class: 'hint', style: { margin: 0 } });
+          audio.remove = h('button', { class: 'btn icon ghost small', title: 'Remove the music track', 'aria-label': 'Remove the music track', onclick: async () => {
+            try { brand = await api('DELETE', '/api/music'); syncAudio(); if (p.export.music) post({ music: false }); } catch (err) { toast(err.message, true); }
+          } }, icon('x', 14));
+          return h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Audio'), normTog, musTog,
+            h('button', { class: 'btn small', title: 'Pick a song or sound to play quietly under the speech', onclick: () => file.click() }, icon('upload', 14), 'Choose music'),
+            file, audio.name, audio.remove, volSel);
+        })()),
         h('div', { class: 'trow end' },
           h('button', { class: 'btn', title: 'Add a clip from any moment you choose', onclick: addClipDialog }, icon('scissors', 16), 'Add a clip'),
           h('button', { class: 'btn', id: 'write-text', title: 'Keep the same moments, but have the AI write catchier titles and hook lines', onclick: () => writeText(null) }, icon('sparkle', 16), 'Titles & hooks with AI'),
@@ -566,6 +609,7 @@ function projectView(pid) {
     } else {
       chips.caption.set(e.caption_style);
     }
+    syncAudio();
     if (customTag) customTag.style.display = Object.keys(e.design || {}).length ? '' : 'none';
     const btn = document.getElementById('export-all');
     if (btn) btn.disabled = running(p);
@@ -929,6 +973,7 @@ function projectView(pid) {
       try { p = await api('GET', '/api/projects/' + pid); }
       catch (e) { root.replaceChildren(h('div', { class: 'err' }, icon('alert', 22), h('div', {}, h('p', {}, e.message), h('a', { class: 'btn small', href: '#/' }, 'Back to projects')))); return; }
       paint();
+      loadBrand();
       timer = setInterval(tick, 1000);
     },
     destroy() { dead = true; clearInterval(timer); },
