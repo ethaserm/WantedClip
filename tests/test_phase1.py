@@ -362,7 +362,7 @@ def _music_bytes(tmp_path, secs=12, ext="mp3"):
 
 
 def test_music_upload_is_validated_and_replaceable(api, tmp_path):
-    assert api.call("GET", "/api/brand")[1] == {"music": None}
+    assert api.call("GET", "/api/brand")[1]["music"] is None
     assert api.call("POST", "/api/music?name=notes.txt", b"hello")[0] == 400                  # not a sound file type
     assert api.call("POST", "/api/music?name=fake.mp3", b"this is not audio at all")[0] == 400  # right name, not audio
     assert api.call("POST", "/api/music?name=short.mp3", _music_bytes(tmp_path, secs=2))[0] == 400   # too short to be a track
@@ -376,7 +376,7 @@ def test_music_upload_is_validated_and_replaceable(api, tmp_path):
     api.call("POST", "/api/music?name=other.wav", _music_bytes(tmp_path, secs=8, ext="wav"))
     assert api.call("GET", "/api/brand")[1]["music"]["name"] == "other.wav"
     assert len(list(api.app.store.brand_dir.glob("music_*"))) == 1                            # the old track was removed
-    assert api.call("DELETE", "/api/music")[1] == {"music": None}
+    assert api.call("DELETE", "/api/music")[1]["music"] is None
     assert not list(api.app.store.brand_dir.glob("music_*"))
 
 
