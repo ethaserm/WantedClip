@@ -310,3 +310,43 @@ def test_status_reports_whether_a_gpu_was_found(api, monkeypatch):
     api.app._status = None
     monkeypatch.setattr(srv, "_gpu_found", lambda: False)
     assert api.call("GET", "/api/status")[1]["gpu"] is False
+
+
+# ---------------------------------------------------------------- caption files and cover images
+
+def test_caption_files_follow_the_edited_text(api, video):
+    pid = create(api, video, auto_render=False, n=1, reframe="center")
+    api.wait(pid, lambda p: p["status"] == "ready")
+    code, data, hdr = api.call("GET", f"/media/{pid}/clip/0/captions?t={api.token}", raw=True)
+    srt = data.decode()
+    assert code == 200 and srt.startswith("1\n00:00:") and " --> " in srt and "," in srt.splitlines()[1]
+    assert hdr["Content-Disposition"].startswith("attachment") and hdr["Content-Disposition"].endswith('.srt"')
+
+    code, data, hdr = api.call("GET", f"/media/{pid}/clip/0/captions?t={api.token}&fmt=vtt", raw=True)
+    assert code == 200 and data.decode().startswith("WEBVTT") and hdr["Content-Disposition"].endswith('.vtt"')
+
+    original = read_text(api, pid)[1]["text"]
+    api.call("POST", f"/api/projects/{pid}/clips/0/text", {"text": original.replace(original.split()[2], "BANANAS", 1)})
+    assert "BANANAS" in api.call("GET", f"/media/{pid}/clip/0/captions?t={api.token}", raw=True)[1].decode()
+
+    api.call("POST", f"/api/projects/{pid}/clips/0/text", {"text": ""})                  # captions switched off: nothing to write
+    assert api.call("GET", f"/media/{pid}/clip/0/captions?t={api.token}")[0] == 404
+    assert api.call("GET", f"/media/{pid}/clip/99/captions?t={api.token}")[0] == 404
+
+
+def test_cover_image_needs_an_export_and_is_a_real_jpeg(api, video):
+    pid = create(api, video, reframe="center", res="720", n=1, auto_render=False)
+    api.wait(pid, lambda p: p["status"] == "ready")
+    assert api.call("GET", f"/media/{pid}/clip/0/cover?t={api.token}")[0] == 404         # not exported yet
+    api.call("POST", f"/api/projects/{pid}/export", {})
+    api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" for c in p["clips"]))
+    code, jpg, hdr = api.call("GET", f"/media/{pid}/clip/0/cover?t={api.token}&dl=1", raw=True)
+    assert code == 200 and jpg[:2] == b"\xff\xd8" and hdr["Content-Disposition"].endswith('_cover.jpg"')
+    import cv2
+    import numpy as np
+    img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+    assert img.shape[:2] == (1280, 720)                                                  # the real output size, not a thumbnail
+
+    _, data, _ = api.call("GET", f"/media/{pid}/zip?t={api.token}", raw=True)
+    names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+    assert any(n.endswith(".srt") for n in names) and any(n.endswith("_cover.jpg") for n in names)

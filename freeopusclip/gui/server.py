@@ -37,7 +37,9 @@ from ..preview import render_preview
 from ..posttext import PLATFORMS, clean_description, clean_hashtags, rule_based_post, write_post_text
 from ..titles import clip_text, make_hook, make_title, polish_text
 from ..transcript_edit import in_range, merge_override, retime_words, words_text
-from ..media import ffmpeg_has_filter, make_thumb
+from ..media import ffmpeg_has_filter, grab_frame, make_thumb, probe
+from ..subtitles import build_cues, to_srt, to_vtt
+from ..tighten import caption_timeline
 from . import jobs
 from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER,
                     Store, render_signature)
@@ -772,6 +774,58 @@ class Handler(BaseHTTPRequestHandler):
                 pass
         self._json(self.app.serialize(self.app.store.get(pid)))
 
+    def _spoken_words(self, pid: str, c: dict) -> list[dict]:
+        """The transcript words for a clip, with the user's caption edits applied."""
+        words = self._transcript_words(pid)
+        if c.get("words_override") is not None:
+            a, b = c.get("override_range") or (c["start"], c["end"])
+            words = merge_override(words, c["words_override"], a, b)
+        return words
+
+    def _file_stem(self, c: dict) -> str:
+        return Path(c["file"]).stem if c.get("file") else f"clip_{c.get('uid') or 0:02d}"
+
+    def _caption_cues(self, pid: str, p: dict, c: dict) -> list:
+        """Subtitle lines timed to the exported video (edited words and Tighten included)."""
+        fps = 30
+        src = p.get("source")
+        if src and Path(src).is_file():
+            try:
+                info = probe(src)
+                fps = 30 if info.fps >= 29 else max(1, int(round(info.fps)))
+            except (RuntimeError, OSError, ValueError):
+                pass
+        _, words, _ = caption_timeline(self._spoken_words(pid, c), c["start"], c["end"],
+                                       p["export"].get("tighten", "off"), fps)
+        return build_cues(words)
+
+    def h_media_captions(self, qs, pid, idx):
+        """A .srt or .vtt file with the clip's captions."""
+        p = self._project(pid)
+        c = p["clips"][self._clip_index(p, idx)]
+        kind = "vtt" if (qs.get("fmt") or ["srt"])[0] == "vtt" else "srt"
+        cues = self._caption_cues(pid, p, c)
+        if not cues:
+            raise ApiError(404, "This clip has no captions (no speech in it).")
+        text = to_vtt(cues) if kind == "vtt" else to_srt(cues)
+        self._send(200, text.encode("utf-8"), "text/vtt; charset=utf-8" if kind == "vtt" else "application/x-subrip; charset=utf-8",
+                   {"Content-Disposition": f'attachment; filename="{self._file_stem(c)}.{kind}"'})
+
+    def _cover_bytes(self, pid: str, c: dict) -> bytes:
+        f = self.app.store.dir(pid) / (c.get("file") or "-")
+        if c.get("render") != "done" or not c.get("file") or not f.is_file():
+            raise ApiError(404, "Export this clip first, then its cover image can be made.")
+        jpg = grab_frame(f, 0.8)                         # the hook title is on screen at this point
+        if not jpg:
+            raise ApiError(500, "Couldn't make a cover image from this clip.")
+        return jpg
+
+    def h_media_cover(self, qs, pid, idx):
+        p = self._project(pid)
+        c = p["clips"][self._clip_index(p, idx)]
+        extra = {"Content-Disposition": f'attachment; filename="{self._file_stem(c)}_cover.jpg"'} if (qs.get("dl") or [""])[0] == "1" else None
+        self._send(200, self._cover_bytes(pid, c), "image/jpeg", extra)
+
     def h_media_zip(self, qs, pid):
         """Every exported clip in one zip, plus clips.txt with each clip's title, hook and times."""
         p = self._project(pid)
@@ -785,6 +839,17 @@ class Handler(BaseHTTPRequestHandler):
         with zipfile.ZipFile(target, "w", zipfile.ZIP_STORED) as z:
             for i, c in ready:
                 z.write(folder / c["file"], c["file"])
+                stem = Path(c["file"]).stem
+                try:
+                    cues = self._caption_cues(pid, p, c)
+                    if cues:
+                        z.writestr(f"{stem}.srt", to_srt(cues))
+                except ApiError:
+                    pass                                   # no transcript to make captions from
+                try:
+                    z.writestr(f"{stem}_cover.jpg", self._cover_bytes(pid, c))
+                except ApiError:
+                    pass
                 entry = (f"{c['file']}\n  Title: {c.get('title', '')}\n  Hook: {c.get('hook', '')}\n"
                          f"  From {fmt_ts(c['start'])} to {fmt_ts(c['end'])}  (score {c.get('score', 0):.0f})\n")
                 post = c.get("post")
@@ -920,6 +985,8 @@ ROUTES = [
     ("POST", re.compile(rf"/api/projects/{PID}/clips"), Handler.h_clip_add),
     ("GET", re.compile(rf"/media/{PID}/zip"), Handler.h_media_zip),
     ("GET", re.compile(rf"/media/{PID}/source"), Handler.h_media_source),
+    ("GET", re.compile(rf"/media/{PID}/clip/(\d+)/captions"), Handler.h_media_captions),
+    ("GET", re.compile(rf"/media/{PID}/clip/(\d+)/cover"), Handler.h_media_cover),
     ("GET", re.compile(rf"/media/{PID}/clip/(\d+)"), Handler.h_media_clip),
     ("GET", re.compile(rf"/media/{PID}/thumb"), Handler.h_media_thumb),
 ]

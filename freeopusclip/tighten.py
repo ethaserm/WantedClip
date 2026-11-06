@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 
+from .captions import clip_words
+
 # Pure hesitation sounds only. Real words ("like", "you know", "ah!") are never touched.
 FILLERS = frozenset("um umm ummm uh uhh uhhh uhm uhhm er erm hmm hmmm hm mm mmm".split())
 
@@ -128,3 +130,14 @@ def words_on_cut_timeline(words: list[dict], pieces: list[tuple[float, float]]) 
         s, e = max(w["s"], a), min(w["e"], b)
         out.append({"w": w["w"], "s": offsets[best] + s - a, "e": offsets[best] + e - a})
     return out
+
+
+def caption_timeline(words: list[dict], start: float, end: float, level: str = "off",
+                     fps: float = 30) -> tuple[list[tuple[float, float]], list[dict], float]:
+    """(pieces kept, caption words counted from 0 on the exported video, exported length in seconds).
+
+    The renderer, the .srt/.vtt files and anything else that must match the exported video use this."""
+    pieces = plan_segments(words, start, end, level, fps)
+    if len(pieces) > 1 or pieces[0] != (start, end):
+        return pieces, words_on_cut_timeline(words, pieces), kept_seconds(pieces)
+    return pieces, clip_words(words, start, end), end - start

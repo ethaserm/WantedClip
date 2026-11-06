@@ -767,6 +767,10 @@ function projectView(pid) {
           toast(await copyText(text) ? 'Copied. Paste it into your post.' : 'Could not copy. Select the text and copy it by hand.', false);
         } }, icon('copy', 14), 'Copy'),
         h('button', { class: 'btn small ghost', onclick: savePost }, icon('check', 14), 'Save my edits')));
+    // caption files and the cover image
+    const extraLinks = h('div', { class: 'links' });
+    const extras = h('details', { class: 'why' }, h('summary', {}, 'Caption file and cover image'), extraLinks);
+    let extraKey = '';
     const tags = h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } });
     const actions = h('div', { class: 'actions' });
     const errEl = h('div', { class: 'hint', style: { color: 'var(--bad)', display: 'none', overflowWrap: 'anywhere' } });
@@ -862,6 +866,18 @@ function projectView(pid) {
       errEl.textContent = c.render === 'error' ? (c.error || 'Export failed.') : '';
       errEl.style.display = errEl.textContent ? '' : 'none';
 
+      // caption file and cover image
+      const ek = [c.render, c.file].join('|');
+      if (extraKey !== ek) {
+        extraKey = ek;
+        const link = (label, path, q, title) => h('a', { class: 'btn small', href: mediaUrl(`/media/${pid}/clip/${idx}/${path}`, q), download: '', title }, icon('download', 14), label);
+        fill(extraLinks,
+          link('Captions (.srt)', 'captions', { fmt: 'srt' }, 'For editing apps and most platforms'),
+          link('Captions (.vtt)', 'captions', { fmt: 'vtt' }, 'For web video players'),
+          c.render === 'done' ? link('Cover image (.jpg)', 'cover', { dl: 1 }, 'A frame from the clip, with the hook title on it')
+            : h('span', { class: 'hint' }, 'Export the clip to get a cover image.'));
+      }
+
       // post text
       const post = c.post || {};
       const pkey = JSON.stringify(post);
@@ -892,7 +908,7 @@ function projectView(pid) {
         h('div', { class: 'times' },
           h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'Start'), startIn),
           h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'End'), endIn)),
-        why, capEdit, postBox, tags, errEl, actions));
+        why, capEdit, postBox, extras, tags, errEl, actions));
     return { root, update };
   }
 

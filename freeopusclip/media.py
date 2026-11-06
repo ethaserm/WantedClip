@@ -80,6 +80,15 @@ def ffmpeg_has_filter(name: str) -> bool:
     return any(line.split()[1:2] == [name] for line in out.splitlines())
 
 
+def grab_frame(src, t: float, width: int | None = None) -> bytes | None:
+    """One frame of `src` at time `t` as JPEG bytes (full size unless width is given), or None."""
+    cmd = ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t):.2f}", "-i", str(src), "-frames:v", "1"]
+    if width:
+        cmd += ["-vf", f"scale={width}:-2"]
+    out = subprocess.run(cmd + ["-q:v", "2", "-f", "image2pipe", "-vcodec", "mjpeg", "-"], capture_output=True).stdout
+    return out or None
+
+
 def make_thumb(src: str, t: float, dest, width: int = 540) -> bool:
     """Save one frame of `src` at time `t` as a JPEG. Returns True on success."""
     from pathlib import Path

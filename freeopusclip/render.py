@@ -8,11 +8,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .captions import build_ass, clip_words
+from .captions import build_ass
 from .highlights import Clip
 from .media import VideoInfo
 from .reframe import FaceDetector, plan_reframe
-from .tighten import kept_seconds, plan_segments, words_on_cut_timeline
+from .tighten import caption_timeline
 
 
 @dataclass
@@ -80,9 +80,8 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
     fps = 30 if info.fps >= 29 else max(1, int(round(info.fps)))
 
     # which parts of the clip to keep (the whole clip unless tightening cuts something out)
-    pieces = plan_segments(words, clip.start, clip.end, opts.tighten, fps)
+    pieces, caption_words, dur = caption_timeline(words, clip.start, clip.end, opts.tighten, fps)
     tightened = len(pieces) > 1 or pieces[0] != (clip.start, clip.end)
-    dur = kept_seconds(pieces) if tightened else full_dur
     spans = [(max(0, int(round((a - clip.start) * fps))), max(1, int(round((b - a) * fps)))) for a, b in pieces]
     n_frames = max(1, sum(n for _, n in spans))
     if tightened:
@@ -95,12 +94,7 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
     ass_name = f"{name}.ass"
     vf = None
     if use_captions or use_hook:
-        if not use_captions:
-            cw = []
-        elif tightened:
-            cw = words_on_cut_timeline(words, pieces)
-        else:
-            cw = clip_words(words, clip.start, clip.end)
+        cw = caption_words if use_captions else []
         (work / ass_name).write_text(
             build_ass(cw, dur, opts.size, opts.caption_style if use_captions else "pop", opts.font,
                       hook=clip.hook if use_hook else "", design=opts.design),
