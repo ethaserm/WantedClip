@@ -46,7 +46,21 @@ What you can do in it:
   The label on each clip says how many seconds it saved.
 - **Post text:** a short description and hashtags for TikTok, Instagram Reels or YouTube Shorts, one click to copy.
   Uses the AI if you have one, and a simple built-in version if you don't.
-- **Download all (.zip):** every exported clip plus a `clips.txt` listing titles, hooks, times and post text.
+- **Zoom:** a slow push-in, or a punch-in that changes camera with each sentence (eased, never flutters).
+- **Audio:** **Even out volume** (about -14 LUFS, what the big platforms aim for) and **Background music**: choose one
+  track once, and it plays quietly under every clip, ducking while someone talks.
+- **Brand:** in the **Design** window, add your **logo** (corner, size, strength) and a **progress bar** (colour, edge,
+  thickness), both shown in the live preview. **Looks** save your whole setup (captions, brand, audio, format, tighten,
+  zoom) under a name: apply one to any project, or start a new project from it.
+- **Find a moment:** search what was said ("compound interest"), see every place it comes up, and make a clip from one
+  with a click (it starts at the beginning of that sentence). **Find more clips** looks through the video again
+  (optionally about a topic) and adds only moments that don't overlap your current clips.
+- **Sort and select:** sort clips by order found, best score, or order in the video; tick some and **Export selected**.
+  The progress bar shows roughly how much time is left.
+- **Files for other apps:** each clip has a **.srt / .vtt** caption file (matching the exported video, including your
+  caption edits and Tighten) and a **cover image**.
+- **Download all (.zip):** every exported clip plus its caption file and cover image, and a `clips.txt` listing titles,
+  hooks, times and post text.
 - Preview the cut before exporting, then download, or open the folder where everything is saved
   (`FreeOpusClip` in your user folder).
 
@@ -112,10 +126,14 @@ private API is used.
 | Aspect ratios | Vertical, square, 4:5 and widescreen. |
 | Remove filler words / pauses | **Tighten** cuts "um"s and long pauses. (Whisper leaves some "um"s out of its transcript, and the app can only cut what the transcript contains. Long pauses are always found.) |
 | Post descriptions | Description and hashtags per platform, copy with one click. |
+| Brand template | Logo watermark, progress bar, caption fonts and colours, saved as named **Looks**. |
+| Background music | One track under every clip, with ducking while someone speaks. |
+| Subtitle files | Download .srt / .vtt per clip. |
+| Moment search / more clips | Search the transcript and clip from a hit; find more clips on request. |
 | Works with no AI at all | "Basic" mode uses a built-in scorer. Weaker, but zero setup. |
 
-**Not built yet:** active-speaker detection and split-screen for 2+ people, B-roll, emoji, dubbing,
-publishing/scheduling.
+**Not built yet:** active-speaker detection and split-screen for 2+ people, B-roll, emoji in captions, dubbing and
+translated captions, publishing/scheduling.
 
 ## Who picks the highlights
 
@@ -136,6 +154,7 @@ python -m freeopusclip "C:\videos\podcast.mp4" --dry-run        # just show whic
 python -m freeopusclip "C:\videos\podcast.mp4"                  # render them
 python -m freeopusclip video.mp4 -n 8 --min 25 --max 50 --find "surprising facts" --caption-style green
 python -m freeopusclip video.mp4 --tighten natural            # also cut ums and long pauses
+python -m freeopusclip video.mp4 --normalize --music beat.mp3 --zoom dynamic
 python -m freeopusclip "https://youtu.be/..." --llm none        # basic mode
 ```
 
@@ -156,7 +175,7 @@ pip install pytest && python -m pytest
 
 ## Status
 
-What has been verified (about 220 automated tests, plus manual checks):
+What has been verified (about 290 automated tests, plus manual checks):
 
 - Highlight selection, JSON parsing, caption timing, camera-path smoothing, and the whole pipeline
   through real ffmpeg (clip size, audio, duration), caching and hand-edited highlights.
@@ -169,6 +188,13 @@ What has been verified (about 220 automated tests, plus manual checks):
 - **Tighten:** the clip really gets shorter by what the plan says, picture and sound stay the same length,
   every output frame comes from the moment the plan says (checked by brightness-coded test video), and the
   captions land inside the shortened video.
+- **Audio:** measured with ffmpeg: quiet and loud sources both land near -14 LUFS when evened out; background music is
+  really in the file, and drops by well over 8 dB while a (test) voice is talking, then comes back.
+- **Brand:** the logo lands in the chosen corner (checked pixel by pixel, including transparency), and the progress bar
+  fills in proportion to how far through the clip a frame is; the live preview and the export agree.
+- **Zoom:** the subject really gets bigger by the planned amount, in both the face-following and the blurred layouts.
+- **Search / find more:** phrase, nearby-words and word-start matching; new clips never overlap existing ones, and the
+  existing clips and their videos are left alone.
 - Face-following on a video where a portrait photo slides across a wide frame and cuts back.
 
 **Not yet run for real** (the test machine had no GPU and couldn't reach these), so expect to report bugs:
@@ -182,6 +208,10 @@ What has been verified (about 220 automated tests, plus manual checks):
 - Windows specifics: fonts (Impact etc. in the caption designer), paths, and the **Enable GPU.bat** step
   (the logic is unit-tested with a pretend install, but no real NVIDIA card was available).
 - The Colab links (Cloudflare tunnel / Colab proxy) and a live Hugging Face Space deployment.
+- Background music with a real song and real speech (the test uses tones): the duck depth is tuned by measurement, not by
+  ear, so listen to one clip and use the volume choice if it is too loud or too quiet.
+- Logo and progress bar on the platforms' own screens: TikTok, Reels and Shorts draw buttons and text over the edges, so
+  keep the logo off the bottom-right and check where the bar sits.
 - Tighten cuts on real speech: the timings come from Whisper and can be a little off, so listen to a tightened
   clip once before posting. The "natural" level keeps extra air around each cut for this reason.
 
