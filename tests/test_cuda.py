@@ -147,3 +147,12 @@ def test_the_update_batch_file_is_windows_ready_and_leaves_projects_alone():
     assert b"\r\n" in bat and b"\n" not in bat.replace(b"\r\n", b"")
     assert "archive/refs/heads/main.zip" in text and "robocopy" in text and "FreeOpusClip-main" in text
     assert "/MIR" not in text.upper() and "/PURGE" not in text.upper()           # never deletes anything of theirs
+
+
+def test_the_start_file_explains_what_to_do_when_run_from_inside_the_zip():
+    from pathlib import Path
+    bat = (Path(__file__).resolve().parent.parent / "Start FreeOpusClip.bat").read_bytes()
+    text = bat.decode()
+    assert b"\r\n" in bat and b"\n" not in bat.replace(b"\r\n", b"")
+    assert text.index('if not exist "requirements.txt"') < text.index("where python") < text.index("pip install")
+    assert "Extract All" in text

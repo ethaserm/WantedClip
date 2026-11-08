@@ -2,6 +2,20 @@
 title FreeOpusClip
 cd /d "%~dp0"
 
+if not exist "requirements.txt" (
+  echo.
+  echo  The app's files are not next to this file.
+  echo  This usually means you opened it from INSIDE the zip file.
+  echo.
+  echo    1. Close this window.
+  echo    2. Right-click the zip file and choose "Extract All..." then Extract.
+  echo    3. Open the new folder. If it holds another folder, open that too.
+  echo    4. Double-click "Start FreeOpusClip.bat" there.
+  echo.
+  pause
+  exit /b 1
+)
+
 where python >nul 2>nul
 if errorlevel 1 (
   echo.
