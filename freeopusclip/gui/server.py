@@ -1377,7 +1377,7 @@ class _Server(ThreadingHTTPServer):
         super().server_bind()
 
 
-def make_server(app: App, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
+def make_server(app: App, host: str = "127.0.0.1", port: int = 8795) -> ThreadingHTTPServer:
     handler = type("BoundHandler", (Handler,), {"app": app})
     app.extensions = addons.load(app, app.addon_routes)
     server = _Server((host, port), handler)
@@ -1398,7 +1398,7 @@ LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="freeopusclip.gui", description="Open the FreeOpusClip app.")
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--port", type=int, default=8795)
     ap.add_argument("--host", default="127.0.0.1",
                     help="address to listen on. Anything other than this computer makes it a public website "
                          "and requires the APP_PASSWORD environment variable")
