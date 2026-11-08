@@ -129,7 +129,7 @@ const STAGES = {
   queued: 'Waiting in line', download: 'Downloading the video', transcribe: 'Transcribing speech',
   highlights: 'Finding the best moments', render: 'Exporting clips', done: 'Done',
 };
-const scoreColor = (s) => (s >= 80 ? 'var(--good)' : s >= 60 ? '#8f7bff' : 'var(--warn)');
+const scoreColor = (s) => (s >= 80 ? 'var(--good)' : s >= 60 ? '#ffa14a' : 'var(--warn)');
 
 function setVal(el, v) { if (document.activeElement !== el && el.value !== String(v)) el.value = v; }
 
