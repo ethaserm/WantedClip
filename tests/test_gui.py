@@ -268,3 +268,17 @@ def test_new_hooks_mark_exported_clips_as_needing_a_re_export(api, video, monkey
     code, p, _ = api.call("POST", f"/api/projects/{pid}/write-text", {})
     assert code == 200, p
     assert all(c["stale"] for c in p["clips"])                           # the hook text is baked into the video
+
+
+def test_a_busy_port_is_refused_instead_of_shared(tmp_path):
+    """If another program already listens on the port, the app must not claim it too (it moves to the next one)."""
+    import socket
+    other = socket.socket()
+    other.bind(("127.0.0.1", 0))
+    other.listen()
+    busy = other.getsockname()[1]
+    try:
+        with pytest.raises(OSError):
+            srv.make_server(srv.App(Store(tmp_path / "home")), port=busy)
+    finally:
+        other.close()

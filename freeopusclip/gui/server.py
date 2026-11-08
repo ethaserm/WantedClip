@@ -13,6 +13,7 @@ import mimetypes
 import os
 import re
 import secrets
+import socket
 import shutil
 import subprocess
 import sys
@@ -1362,10 +1363,23 @@ def _open_folder(path: Path) -> None:
 
 # ---------------------------------------------------------------------------- startup
 
+class _Server(ThreadingHTTPServer):
+    """On Windows a normal listening socket may SHARE a port that another program already uses, so the app
+    could think it owned the port while something else answered the browser. Make the port exclusive there:
+    if it is taken, binding fails and the app moves on to the next port."""
+    if sys.platform.startswith("win"):
+        allow_reuse_address = False
+
+    def server_bind(self):
+        if sys.platform.startswith("win") and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def make_server(app: App, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
     handler = type("BoundHandler", (Handler,), {"app": app})
     app.extensions = addons.load(app, app.addon_routes)
-    server = ThreadingHTTPServer((host, port), handler)
+    server = _Server((host, port), handler)
     server.daemon_threads = True
     return server
 
@@ -1417,6 +1431,8 @@ def main(argv: list[str] | None = None) -> None:
     if server is None:
         sys.exit(f"Couldn't start: port {args.port} is not available.")
     url = f"http://{'127.0.0.1' if local else args.host}:{port}/"
+    if local and port != args.port:
+        print(f"\n  (Port {args.port} is used by another program, so FreeOpusClip is using {port} instead.)")
     print(f"\n  FreeOpusClip is running at {url}" + ("" if local else "  (password protected)"))
     print(f"  Your projects are saved in: {app.store.root}")
     if media.LOCAL_FFMPEG:
