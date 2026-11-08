@@ -51,6 +51,7 @@ PID = r"([0-9a-f]{10})"
 MAX_JSON = 1_000_000
 EXPORT_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "normalize", "music", "music_volume")
 MAX_CLIPS = 60
+COOKIE_BROWSERS = ("", "chrome", "edge", "firefox", "brave", "opera", "vivaldi")
 MUSIC_TYPES = (".mp3", ".m4a", ".aac", ".wav", ".ogg", ".oga", ".flac", ".opus")
 MAX_MUSIC = 60 * 1024 * 1024
 LOGO_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
@@ -134,6 +135,7 @@ class App:
             "version": __version__, "ffmpeg": shutil.which("ffmpeg") is not None,
             "captions": shutil.which("ffmpeg") is not None and ffmpeg_has_filter("ass"),
             "ollama": ollama, "groq_key": bool(self.store.settings().get("groq_key")), "gpu": _gpu_found(),
+            "cookies_browser": self.store.settings().get("cookies_browser", ""),
             "home": "" if self.public else str(self.store.root), "public": self.public,
         }
         self._status = (time.time(), data)
@@ -460,6 +462,8 @@ class Handler(BaseHTTPRequestHandler):
         patch = {}
         if isinstance(body.get("groq_key"), str):
             patch["groq_key"] = body["groq_key"].strip()[:200]
+        if body.get("cookies_browser") in COOKIE_BROWSERS:
+            patch["cookies_browser"] = body["cookies_browser"]
         self.app.store.save_settings(patch)
         self.app._status = None
         self.h_settings_get(qs)

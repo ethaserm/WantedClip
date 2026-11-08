@@ -10,7 +10,7 @@ import re
 import time
 from pathlib import Path
 
-from .highlights import Clip, fmt_ts, find_highlights
+from .highlights import Clip, build_units, fmt_ts, find_highlights
 from .llm import LLMError, make_llm
 from .media import ffmpeg_has_filter, probe, require_ffmpeg
 from .render import RenderOptions, render_clip
@@ -99,8 +99,18 @@ def analyze(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
             log=log, on_progress=lambda f: _emit(progress, "highlights", f, "Asking the AI for the best moments"))
         h_path.write_text(json.dumps({"params": params, "clips": [c.to_dict() for c in clips]},
                                      indent=2, ensure_ascii=False), encoding="utf-8")
-    if not clips:
-        raise SystemExit("Couldn't find any clip-worthy moments. Try a shorter minimum length or another AI option.")
+    if not clips:    # a short video (or one with little speech): offer the whole thing as one clip
+        total = info.duration or transcript.get("duration", 0)
+        start = max(0.0, words[0]["s"] - 0.3)
+        end = min(total, words[-1]["e"] + 0.5) if total else words[-1]["e"] + 0.5
+        if 3 <= end - start <= 300:
+            from .titles import make_hook, make_title
+            texts = [u["text"] for u in build_units(words)]
+            clips = [Clip(start, end, 50.0, title=make_title(texts), hook=make_hook(texts), scorer="whole video",
+                          reason="Short video, so the whole thing is offered as one clip.")]
+            log("No standout moments found; offering the whole video as one clip.")
+        else:
+            raise SystemExit("Couldn't find any clip-worthy moments. Try a shorter minimum length or another AI option.")
 
     log("\nTop clips:")
     for i, c in enumerate(clips, 1):

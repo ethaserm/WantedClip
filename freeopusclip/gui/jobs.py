@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import threading
 import time
 import traceback
@@ -21,6 +22,25 @@ from .store import Store, render_signature
 
 # where each engine stage sits on the project's 0-1 progress bar
 RANGES = {"download": (0.0, 0.08), "transcribe": (0.08, 0.72), "highlights": (0.72, 0.99)}
+
+
+def download_message(raw: str, browser: str = "") -> str:
+    """A plain-words reason for a failed download (yt-dlp's own text is full of codes and colours)."""
+    text = re.sub(r"\x1b\[[0-9;]*m|\[[0-9;]*m", "", raw).replace("ERROR:", "").strip()
+    low = text.lower()
+    if "confirm your age" in low or "age-restricted" in low or "sign in to confirm" in low:
+        if browser:
+            return (f"This video is age-restricted. The app tried your {browser} login but it didn't work. Close "
+                    f"{browser} completely and try again, or pick another browser in Settings, or download the video "
+                    "yourself and drag the file into the app.")
+        return ("This video is age-restricted, so YouTube wants you signed in. Open Settings and choose the browser "
+                "where you are signed in to YouTube (\"YouTube login\"), then press Try again. Or download the video "
+                "yourself and drag the file into the app.")
+    if "private video" in low or "members-only" in low or "join this channel" in low:
+        return "This video is private or members-only, so it can't be downloaded."
+    if "not available" in low or "unavailable" in low:
+        return "YouTube says this video isn't available (removed, or blocked in your country)."
+    return "The download failed: " + text[:300]
 
 
 def friendly(e: BaseException) -> str:
@@ -194,9 +214,15 @@ class Manager:
         opts = {"format": "bv*[height<=1080]+ba/b[height<=1080]/b", "merge_output_format": "mp4",
                 "outtmpl": str(dest / "%(title).80s [%(id)s].%(ext)s"), "noplaylist": True,
                 "restrictfilenames": True, "progress_hooks": [hook], "quiet": True, "noprogress": True}
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=True)
-            path = Path(ydl.prepare_filename(info)).with_suffix(".mp4")
+        browser = self.store.settings().get("cookies_browser") or ""
+        if browser:      # use the YouTube login of a browser (needed for age-restricted videos)
+            opts["cookiesfrombrowser"] = (browser,)
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+                path = Path(ydl.prepare_filename(info)).with_suffix(".mp4")
+        except yt_dlp.utils.DownloadError as e:
+            raise SystemExit(download_message(str(e), browser)) from e
         if not path.exists():
             files = sorted(dest.glob("*"), key=lambda f: f.stat().st_size, reverse=True)
             if not files:

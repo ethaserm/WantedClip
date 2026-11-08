@@ -1,0 +1,61 @@
+"""Friendly download errors, the YouTube-login setting, and short videos with nothing standing out."""
+import subprocess
+
+from conftest import make_words
+from test_gui import api, create  # noqa: F401
+
+from freeopusclip import pipeline
+from freeopusclip.gui.jobs import download_message
+
+AGE = "\x1b[0;31mERROR:\x1b[0m [youtube] tJbzMqJGH4k: Sign in to confirm your age. This video may be inappropriate"
+
+
+def test_age_restricted_downloads_get_a_plain_explanation():
+    msg = download_message(AGE)
+    assert "age-restricted" in msg and "Settings" in msg and "\x1b" not in msg and "[0;31m" not in msg
+    with_browser = download_message(AGE, "chrome")
+    assert "chrome" in with_browser and "Close" in with_browser
+
+
+def test_other_download_problems_are_explained_too():
+    assert "private" in download_message("ERROR: [youtube] x: Private video. Sign in if you've been granted access")
+    assert "isn't available" in download_message("ERROR: Video unavailable")
+    other = download_message("\x1b[0;31mERROR:\x1b[0m something odd " + "x" * 600)
+    assert other.startswith("The download failed: something odd") and len(other) < 360
+
+
+def test_the_youtube_login_setting_only_accepts_known_browsers(api):
+    assert api.call("GET", "/api/status")[1]["cookies_browser"] == ""
+    api.call("POST", "/api/settings", {"cookies_browser": "firefox"})
+    api.app._status = None
+    assert api.call("GET", "/api/status")[1]["cookies_browser"] == "firefox"
+    api.call("POST", "/api/settings", {"cookies_browser": "../../etc/passwd"})
+    api.app._status = None
+    assert api.call("GET", "/api/status")[1]["cookies_browser"] == "firefox"          # junk is ignored
+    api.call("POST", "/api/settings", {"cookies_browser": ""})
+    api.app._status = None
+    assert api.call("GET", "/api/status")[1]["cookies_browser"] == ""
+
+
+def test_a_short_video_with_nothing_standing_out_becomes_one_clip(api, tmp_path, monkeypatch):
+    f = tmp_path / "short.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=15:duration=25",
+                    "-f", "lavfi", "-i", "sine=frequency=300:duration=25", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", str(f)], check=True)
+    words = [{"w": w, "s": 2.0 + i * 0.5, "e": 2.4 + i * 0.5} for i, w in enumerate("this is a very short trailer".split())]
+    monkeypatch.setattr(pipeline, "transcribe", lambda *a, **k: {"language": "en", "duration": 25.0, "model": "base", "words": words})
+    pid = create(api, f, auto_render=False, n=3, length="long", llm="none")          # 45-90 s clips asked for in a 25 s video
+    p = api.wait(pid, lambda p: p["status"] in ("ready", "error"))
+    assert p["status"] == "ready" and len(p["clips"]) == 1
+    c = p["clips"][0]
+    assert c["start"] < 2.0 and 4.0 < c["end"] < 6.5 and c["title"]
+
+
+def test_a_video_with_no_speech_at_all_still_says_so(api, tmp_path, monkeypatch):
+    f = tmp_path / "quiet.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=15:duration=8",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(f)], check=True)
+    monkeypatch.setattr(pipeline, "transcribe", lambda *a, **k: {"language": "en", "duration": 8.0, "model": "base", "words": []})
+    pid = create(api, f, auto_render=False, n=1)
+    p = api.wait(pid, lambda p: p["status"] in ("ready", "error"))
+    assert p["status"] == "error" and "No speech" in p["error"]

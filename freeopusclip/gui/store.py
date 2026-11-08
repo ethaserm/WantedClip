@@ -19,7 +19,7 @@ LLMS = ("auto", "groq", "none")
 DEFAULTS = {
     "whisper": "base", "llm": "auto", "language": "", "length": "medium", "n": 5,
     "caption_style": "pop", "reframe": "auto", "hook": True, "auto_render": True, "res": "1080",
-    "format": "vertical", "tighten": "off", "zoom": "off", "normalize": False, "music": False, "music_volume": 20,
+    "format": "vertical", "tighten": "off", "zoom": "off", "normalize": False, "music": False, "music_volume": 20, "cookies_browser": "",
     "groq_key": "",
 }
 
