@@ -175,7 +175,7 @@ pip install pytest && python -m pytest
 
 ## Status
 
-What has been verified (about 290 automated tests, plus manual checks):
+What has been verified (about 280 automated tests, plus manual checks):
 
 - Highlight selection, JSON parsing, caption timing, camera-path smoothing, and the whole pipeline
   through real ffmpeg (clip size, audio, duration), caching and hand-edited highlights.

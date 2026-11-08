@@ -12,6 +12,7 @@ from .brand import apply_logo, prepare_logo, resolve_brand
 from .captions import build_ass, clip_words
 from .media import ffmpeg_has_filter
 from .reframe import choose_targets, crop_size
+from .winpath import write_image
 from .render import _compose_fit
 
 
@@ -81,7 +82,8 @@ def render_preview(src: str, clip, words: list[dict], *, t: float | None, size: 
                     design=design, brand=b if (b and b["bar"]) else None)
     with tempfile.TemporaryDirectory(prefix="foc_preview_") as tmp:
         folder = Path(tmp)
-        cv2.imwrite(str(folder / "frame.png"), frame)
+        if not write_image(folder / "frame.png", frame):
+            raise RuntimeError("Couldn't prepare the preview picture.")
         (folder / "preview.ass").write_text(ass, encoding="utf-8")
         proc = subprocess.run(
             ["ffmpeg", "-v", "error", "-y", "-loop", "1", "-framerate", "30", "-t", "1", "-i", "frame.png",

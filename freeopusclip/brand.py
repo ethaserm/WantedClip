@@ -7,6 +7,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from .winpath import read_image
+
 LOGO_POSITIONS = ("top-left", "top-right", "bottom-left", "bottom-right")
 LOGO_SIZES = {"small": 0.12, "medium": 0.18, "large": 0.26}      # share of the video's width
 BAR_POSITIONS = ("top", "bottom")
@@ -54,7 +56,7 @@ class PreparedLogo:
 
 def prepare_logo(path, out_size: tuple[int, int], brand: dict) -> PreparedLogo | None:
     """Load the logo, scale it for this output size and work out where it goes. None if it can't be read."""
-    img = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    img = read_image(path, cv2.IMREAD_UNCHANGED)
     if img is None or img.size == 0:
         return None
     if img.ndim == 2:

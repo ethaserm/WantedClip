@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from .media import VideoInfo
+from .winpath import ascii_path
 
 YUNET_URL = ("https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/"
              "face_detection_yunet_2023mar.onnx")
@@ -51,13 +52,13 @@ class FaceDetector:
         self.kind = ""
         if backend in ("auto", "yunet"):
             try:
-                self._yunet = cv2.FaceDetectorYN.create(str(_ensure_yunet()), "", (320, 320), 0.7, 0.3, 5000)
+                self._yunet = cv2.FaceDetectorYN.create(ascii_path(_ensure_yunet()), "", (320, 320), 0.7, 0.3, 5000)
                 self.kind = "yunet"
             except Exception as e:  # noqa: BLE001
                 log(f"  (YuNet face model unavailable: {e}; using the built-in Haar detector instead)")
         if not self.kind:
-            haar = cv2.CascadeClassifier(
-                getattr(getattr(cv2, "data", None), "haarcascades", "") + "haarcascade_frontalface_default.xml")
+            haar = cv2.CascadeClassifier(ascii_path(
+                getattr(getattr(cv2, "data", None), "haarcascades", "") + "haarcascade_frontalface_default.xml"))
             if haar.empty():  # e.g. OpenCV 5 wheels don't ship the cascade files
                 raise RuntimeError("no face detector available (YuNet download failed and the Haar "
                                    "cascade files are missing)")

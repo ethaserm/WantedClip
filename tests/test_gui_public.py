@@ -42,7 +42,10 @@ def site(tmp_path, monkeypatch):
                 h["Content-Type"] = "application/json"
                 h["Content-Length"] = str(len(data))
             c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
-            c.request(method, path, body=data, headers=h)
+            try:
+                c.request(method, path, body=data, headers=h)
+            except (BrokenPipeError, ConnectionResetError):
+                pass          # the server answered (and hung up) before we finished sending a big body: read its answer
             r = c.getresponse()
             payload = r.read()
             try:
@@ -210,3 +213,32 @@ def test_default_export_size_can_be_set_by_the_environment(tmp_path, monkeypatch
     assert store.settings()["res"] == "1080"
     monkeypatch.setenv("FREEOPUSCLIP_DEFAULT_RES", "nonsense")
     assert Store(tmp_path / "other").settings()["res"] == "1080"
+
+
+# ---------------------------------------------------------------- the newer features are locked down too
+
+NEW_ROUTES = [
+    ("GET", "/api/brand"), ("GET", "/api/brand/logo"), ("POST", "/api/music?name=a.mp3"), ("DELETE", "/api/music"),
+    ("POST", "/api/logo?name=a.png"), ("DELETE", "/api/logo"), ("POST", "/api/looks"), ("DELETE", "/api/looks?name=x"),
+    ("POST", "/api/projects/0123456789/apply-look"), ("POST", "/api/projects/0123456789/search"),
+    ("POST", "/api/projects/0123456789/find-more"), ("POST", "/api/projects/0123456789/post-text"),
+    ("POST", "/api/projects/0123456789/clips/0/post"), ("GET", "/media/0123456789/clip/0/captions"),
+    ("GET", "/media/0123456789/clip/0/cover"), ("GET", "/media/0123456789/zip"),
+]
+
+
+def test_new_routes_need_the_login_and_the_token(site):
+    for method, path in NEW_ROUTES:
+        assert site.call(method, path, {}, cookie=False)[0] == 401, (method, path)
+    site.login()
+    for method, path in NEW_ROUTES:
+        assert site.call(method, path, {}, token=False)[0] == 403, (method, path)
+
+
+def test_music_and_logo_uploads_respect_the_site_size_limit(site, monkeypatch):
+    site.login()
+    monkeypatch.setattr(srv, "MAX_LOGO", 1000)                                  # a small limit keeps the test quick
+    big = b"x" * (2 * 1024 * 1024)                                              # the test site allows 1 MB
+    assert site.call("POST", "/api/music?name=a.mp3", raw_body=big)[0] == 413
+    assert site.call("POST", "/api/logo?name=a.png", raw_body=b"y" * 5000)[0] == 413           # logos have their own, smaller, limit
+    assert site.call("POST", "/api/logo?name=a.png", raw_body=b"not a picture")[0] == 400
