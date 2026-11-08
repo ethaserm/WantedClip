@@ -33,6 +33,7 @@ class RenderOptions:
     brand: dict | None = None      # logo and progress bar settings (see brand.py)
     logo: str | None = None        # path of the logo image
     zoom: str = "off"              # off | subtle | dynamic: push in on the picture
+    backdrop: str = "black"        # black | blur: behind the picture in the whole-screen (letterbox) layout
 
 
 @dataclass
@@ -106,8 +107,11 @@ def _audio_graph(pieces: list[tuple[float, float]], clip_start: float, tightened
     return ";".join(parts) if parts else None
 
 
-def _compose_letterbox(frame: np.ndarray, out_w: int, out_h: int) -> np.ndarray:
-    """The whole picture, uncropped, in the middle of a plain black canvas (room for a title above it)."""
+def _compose_letterbox(frame: np.ndarray, out_w: int, out_h: int, backdrop: str = "black") -> np.ndarray:
+    """The whole picture, uncropped, in the middle of a plain black canvas (room for a title above it).
+    With backdrop="blur" the space around it is a dimmed, blurred copy of the picture instead."""
+    if backdrop == "blur":
+        return _compose_fit(frame, out_w, out_h)
     h, w = frame.shape[:2]
     k = min(out_w / w, out_h / h)
     nw, nh = max(2, int(round(w * k))), max(2, int(round(h * k)))
@@ -207,7 +211,7 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
                         i = first + j  # position on the original clip timeline, which the crop path follows
                         z = float(zooms[min(written, len(zooms) - 1)]) if len(zooms) else 1.0
                         if plan.mode == "letterbox":
-                            out = _compose_letterbox(frame, out_w, out_h)
+                            out = _compose_letterbox(frame, out_w, out_h, opts.backdrop)
                             if z > 1.001:
                                 zw, zh = int(out_w / z), int(out_h / z)
                                 zx, zy = (out_w - zw) // 2, (out_h - zh) // 2

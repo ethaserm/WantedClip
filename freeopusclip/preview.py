@@ -29,13 +29,13 @@ def _grab_frame(src: str, ts: float, max_width: int = 1280) -> np.ndarray:
     return frame
 
 
-def frame_for_layout(frame: np.ndarray, size: tuple[int, int], mode: str, detector) -> np.ndarray:
+def frame_for_layout(frame: np.ndarray, size: tuple[int, int], mode: str, detector, backdrop: str = "black") -> np.ndarray:
     """Crop/arrange one frame like the exporter does (follow the face, centre, or blurred 'fit')."""
     out_w, out_h = size
     fh, fw = frame.shape[:2]
     cw, ch = crop_size(fw, fh, out_w, out_h)
     if mode == "letterbox":
-        return _compose_letterbox(frame, out_w, out_h)
+        return _compose_letterbox(frame, out_w, out_h, backdrop)
     if mode == "fit":
         return _compose_fit(frame, out_w, out_h)
     x0, y0 = (fw - cw) // 2, (fh - ch) // 2
@@ -66,13 +66,13 @@ def default_moment(words: list[dict], clip) -> float:
 
 def render_preview(src: str, clip, words: list[dict], *, t: float | None, size: tuple[int, int], mode: str,
                    caption_style: str, design: dict | None, hook_on: bool, font: str = "Arial",
-                   detector=None, brand: dict | None = None, logo: str | None = None) -> bytes:
+                   detector=None, brand: dict | None = None, logo: str | None = None, backdrop: str = "black") -> bytes:
     """JPEG bytes of the clip at `t` seconds into it, with captions and hook exactly as they will export."""
     if not ffmpeg_has_filter("ass"):
         raise RuntimeError("This copy of ffmpeg can't draw captions, so there's nothing to preview.")
     dur = clip.end - clip.start
     t = default_moment(words, clip) if t is None else max(0.0, min(float(t), dur - 0.05))
-    frame = frame_for_layout(_grab_frame(src, clip.start + t), size, mode, detector)
+    frame = frame_for_layout(_grab_frame(src, clip.start + t), size, mode, detector, backdrop)
     b = resolve_brand(brand) if brand else None
     if b and b["logo"] and logo and Path(logo).is_file():
         prepared = prepare_logo(logo, size, b)

@@ -164,3 +164,24 @@ def test_letterbox_layout_shows_the_whole_picture_on_black_with_a_title_on_top(t
     col = f[:, f.shape[1] // 2, 0]
     rows = (col > 150).nonzero()[0]
     assert abs((rows.max() - rows.min() + 1) - 360 * 9 / 16) < 6
+
+
+@needs_ass
+def test_whole_screen_layout_can_have_a_blurred_backdrop_instead_of_black(tmp_path):
+    video = _solid_video(tmp_path, colour="blue")
+    work = tmp_path / "w"
+    work.mkdir()
+    results = {}
+    for backdrop in ("black", "blur"):
+        out = tmp_path / f"{backdrop}.mp4"
+        render_clip(str(video), probe(str(video)), Clip(0.0, 10.0, 50, hook="TITLE ON TOP"), [], out, work,
+                    RenderOptions(size=(360, 640), reframe="letterbox", backdrop=backdrop, caption_style="none", hook=True), None, backdrop)
+        results[backdrop] = _frame(out, 2.0)
+    black, blur = results["black"], results["blur"]
+    h = black.shape[0]
+    band = slice(int(h * 0.22), int(h * 0.30))                      # between the title and the picture
+    assert black[band].mean() < 12                                  # black: nothing there
+    assert blur[band, :, 0].mean() > 40 and blur[band, :, 2].mean() < 40     # blurred: a dimmed copy of the (blue) picture
+    for f in (black, blur):                                         # the picture itself is the same in both, and the title is on top
+        assert (f[f.shape[0] // 2][:, 0] > 150).mean() > 0.95
+        assert (f[int(h * 0.04):int(h * 0.30)].min(axis=2) > 200).sum() > 100

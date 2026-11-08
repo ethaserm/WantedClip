@@ -45,13 +45,14 @@ from ..subtitles import build_cues, to_srt, to_vtt
 from ..tighten import caption_timeline
 from . import addons, jobs
 from .fetcher import Fetcher, QUALITIES
+from .store import BACKDROPS
 from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER, ZOOMS,
                     Store, render_signature)
 
 STATIC = Path(__file__).parent / "static"
 PID = r"([0-9a-f]{10})"
 MAX_JSON = 1_000_000
-EXPORT_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "normalize", "music", "music_volume")
+EXPORT_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "normalize", "music", "music_volume")
 MAX_CLIPS = 60
 PICKS = ("auto", "text", "action")
 COOKIE_BROWSERS = ("", "chrome", "edge", "firefox", "brave", "opera", "vivaldi")
@@ -60,7 +61,7 @@ MAX_MUSIC = 60 * 1024 * 1024
 LOGO_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 MAX_LOGO = 8 * 1024 * 1024
 MAX_LOOKS = 30
-LOOK_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "normalize", "music", "music_volume")
+LOOK_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "normalize", "music", "music_volume")
 
 
 def _gpu_found() -> bool:
@@ -201,7 +202,7 @@ def clean_options(o: dict, base: dict) -> dict:
     s = {k: v for k, v in base.items() if k != "groq_key"}
     for key, allowed in (("whisper", WHISPER), ("llm", LLMS), ("caption_style", CAPTION_STYLES),
                          ("reframe", REFRAMES), ("length", LENGTHS), ("res", RESOLUTIONS), ("format", FORMATS),
-                         ("tighten", TIGHTEN), ("zoom", ZOOMS), ("pick", PICKS)):
+                         ("tighten", TIGHTEN), ("zoom", ZOOMS), ("pick", PICKS), ("backdrop", BACKDROPS)):
         if o.get(key) in allowed:
             s[key] = o[key]
     if isinstance(o.get("n"), (int, float)) and not isinstance(o.get("n"), bool):
@@ -221,7 +222,7 @@ def clean_options(o: dict, base: dict) -> dict:
 def export_from(s: dict) -> dict:
     return {"caption_style": s["caption_style"], "reframe": s["reframe"], "hook": bool(s["hook"]),
             "res": s["res"], "format": s.get("format", "vertical"), "tighten": s.get("tighten", "off"),
-            "zoom": s.get("zoom", "off"), "normalize": bool(s.get("normalize")), "music": bool(s.get("music")),
+            "zoom": s.get("zoom", "off"), "backdrop": s.get("backdrop", "black"), "normalize": bool(s.get("normalize")), "music": bool(s.get("music")),
             "music_volume": int(s.get("music_volume", 20)), "brand": clean_brand(s.get("brand")), "design": clean_design(s.get("design"))}
 
 
@@ -1222,6 +1223,7 @@ class Handler(BaseHTTPRequestHandler):
         fmt = body["format"] if body.get("format") in FORMATS else exp.get("format", "vertical")
         mode = body["reframe"] if body.get("reframe") in REFRAMES else (p["clips"][i].get("reframe") or exp["reframe"])
         design = clean_design(body["design"]) if "design" in body else clean_design(exp.get("design"))
+        backdrop = body["backdrop"] if body.get("backdrop") in BACKDROPS else exp.get("backdrop", "black")
         hook_on = body["hook"] if isinstance(body.get("hook"), bool) else bool(exp.get("hook"))
         brand_cfg = clean_brand(body["brand"]) if "brand" in body else clean_brand(exp.get("brand"))
         logo_path = self._logo_path()
@@ -1237,11 +1239,11 @@ class Handler(BaseHTTPRequestHandler):
                 with manager.preview_lock:
                     jpg = render_preview(src, Clip.from_dict(p["clips"][i]), words, t=t, size=size, mode=mode,
                                          caption_style=style, design=design, hook_on=hook_on, detector=detector,
-                                         brand=brand_cfg, logo=logo_path)
+                                         brand=brand_cfg, logo=logo_path, backdrop=backdrop)
             else:
                 jpg = render_preview(src, Clip.from_dict(p["clips"][i]), words, t=t, size=size, mode=mode,
                                      caption_style=style, design=design, hook_on=hook_on,
-                                     brand=brand_cfg, logo=logo_path)
+                                     brand=brand_cfg, logo=logo_path, backdrop=backdrop)
         except RuntimeError as e:
             raise ApiError(501, str(e))
         self._send(200, jpg, "image/jpeg")

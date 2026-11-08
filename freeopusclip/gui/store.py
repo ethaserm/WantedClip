@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 
 from ..presets import CAPTION_STYLES, FORMATS, LENGTHS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER, ZOOMS  # noqa: F401
+from ..presets import BACKDROPS  # noqa: E402,F401
 
 PID_RE = re.compile(r"^[0-9a-f]{10}$")
 
@@ -19,7 +20,7 @@ LLMS = ("auto", "groq", "none")
 DEFAULTS = {
     "whisper": "base", "llm": "auto", "language": "", "length": "medium", "n": 5,
     "caption_style": "pop", "reframe": "auto", "hook": True, "auto_render": True, "res": "1080",
-    "format": "vertical", "tighten": "off", "zoom": "off", "normalize": False, "music": False, "music_volume": 20, "cookies_browser": "", "export_folder": "", "pick": "auto",
+    "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "normalize": False, "music": False, "music_volume": 20, "cookies_browser": "", "export_folder": "", "pick": "auto",
     "groq_key": "",
 }
 
@@ -42,6 +43,8 @@ def render_signature(clip: dict, export: dict, brand: dict | None = None) -> dic
         sig["format"] = export["format"]
     if (export.get("tighten") or "off") != "off":
         sig["tighten"] = export["tighten"]
+    if (export.get("backdrop") or "black") != "black":
+        sig["backdrop"] = export["backdrop"]
     if (export.get("zoom") or "off") != "off":
         sig["zoom"] = export["zoom"]
     brand = brand or {}

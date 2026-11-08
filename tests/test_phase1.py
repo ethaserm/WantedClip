@@ -524,3 +524,14 @@ def test_one_clip_can_have_its_own_layout(api, video):
     api.call("POST", f"/api/projects/{pid}/export", {"indexes": [0]})
     p = api.wait(pid, lambda p: p["status"] == "ready" and p["clips"][0]["render"] == "done" and not p["clips"][0]["stale"])
     assert p["clips"][0]["layout"] == "center"
+
+
+def test_the_whole_screen_background_setting(api, video):
+    pid = create(api, video, reframe="letterbox", res="720", n=1)
+    p = api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" for c in p["clips"]))
+    assert p["export"]["backdrop"] == "black" and p["clips"][0]["layout"] == "letterbox" and not p["clips"][0]["stale"]
+    _, p, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"backdrop": "blur"})
+    assert p["export"]["backdrop"] == "blur" and p["clips"][0]["stale"]
+    assert api.call("POST", f"/api/projects/{pid}/export-settings", {"backdrop": "rainbow"})[1]["export"]["backdrop"] == "blur"
+    _, p, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"backdrop": "black"})
+    assert not p["clips"][0]["stale"]                                  # back to what was exported

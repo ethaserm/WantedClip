@@ -227,6 +227,7 @@ function toggle(label, checked, onChange) {
   return h('label', { class: 'toggle' }, input, h('span', { class: 'sw' }), label);
 }
 const REFRAMES = [['auto', 'Auto (follow the face)'], ['face', 'Always follow the face'], ['center', 'Center crop'], ['fit', 'Blurred background'], ['letterbox', 'Whole screen on black, title on top']];
+const BACKDROPS = [['black', 'Black'], ['blur', 'Blurred picture']];
 const ZOOMS = [['off', 'Off'], ['subtle', 'Slow push-in'], ['dynamic', 'Punch in on sentences']];
 const SORTS = [['found', 'Order found'], ['score', 'Best score first'], ['time', 'Order in the video']];
 const TIGHTENS = [['off', 'Off'], ['natural', 'Cut ums and long pauses'], ['tight', 'Tighter (cut more pauses)']];
@@ -364,6 +365,7 @@ function homeView() {
       h('div', { class: 'field wide' }, h('label', {}, 'Caption style'), styles.el),
       selectField('Pick moments by', [['auto', 'Automatic (by action if there is little talking)'], ['text', 'What is said'], ['action', 'Action: fast cuts and loud sound']], o.pick || 'auto', (v) => { o.pick = v; }, 'Trailers and gameplay work best with action.'),
       selectField('Framing', REFRAMES, o.reframe, (v) => { o.reframe = v; }),
+      selectField('Whole-screen background', BACKDROPS, o.backdrop || 'black', (v) => { o.backdrop = v; }, 'Behind the picture when Framing is "Whole screen on black".'),
       selectField('Format', FORMATS, o.format || 'vertical', (v) => { o.format = v; }),
       selectField('Tighten', TIGHTENS, o.tighten || 'off', (v) => { o.tighten = v; }, 'Cut "um"s and long pauses so clips move faster.'),
       selectField('Zoom', ZOOMS, o.zoom || 'off', (v) => { o.zoom = v; }, 'A slow push-in, or a punch-in that changes with each sentence.'),
@@ -635,6 +637,7 @@ function projectView(pid) {
             h('button', { class: 'btn small', title: 'Save these settings as a named look, or apply one you saved', onclick: openLooks }, icon('sparkle', 15), 'Looks'),
             customTag),
           picker('Framing', REFRAMES, e.reframe, 'reframe'),
+          picker('Whole-screen background', BACKDROPS, e.backdrop || 'black', 'backdrop'),
           picker('Format', FORMATS, e.format || 'vertical', 'format'),
           picker('Tighten', TIGHTENS, e.tighten || 'off', 'tighten'),
           picker('Zoom', ZOOMS, e.zoom || 'off', 'zoom'),

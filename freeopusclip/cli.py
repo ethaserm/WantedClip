@@ -63,6 +63,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pick", default="auto", choices=["auto", "text", "action"],
                    help="how moments are chosen: text = by what is said, action = by fast cuts and loud sound, "
                         "auto = action when the video has little talking (trailers, gameplay)")
+    p.add_argument("--backdrop", default="black", choices=["black", "blur"],
+                   help="behind the picture in the whole-screen layout (--reframe letterbox, --both-layouts): black or blurred")
     p.add_argument("--both-layouts", action="store_true",
                    help="also make a whole-screen-on-black copy of every clip in a 'whole-screen' folder, to pick from")
     p.add_argument("--zoom", default="off", choices=["off", "subtle", "dynamic"],
@@ -96,5 +98,5 @@ def main(argv: list[str] | None = None) -> None:
         llm_api_key=args.llm_api_key, reframe=args.reframe, size=args.size,
         caption_style=args.caption_style, font=args.font, hook=not args.no_hook,
         dry_run=args.dry_run, redo=args.redo, tighten=args.tighten,
-        normalize=args.normalize, music=args.music, music_volume=args.music_volume, zoom=args.zoom, both_layouts=args.both_layouts, pick=args.pick,
+        normalize=args.normalize, music=args.music, music_volume=args.music_volume, zoom=args.zoom, both_layouts=args.both_layouts, pick=args.pick, backdrop=args.backdrop,
     )

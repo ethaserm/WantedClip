@@ -29,11 +29,17 @@ def extract_json(text: str):
     raise LLMError(f"Model did not return valid JSON. Start of reply: {t[:200]!r}")
 
 
+from . import __version__  # noqa: E402
+
+USER_AGENT = f"Mozilla/5.0 (compatible; FreeOpusClip/{__version__}; +https://github.com/ethaserm/FreeOpusClip)"
+
+
 def _request(url: str, body: dict | None, headers: dict | None, timeout: float):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(
         url, data=data, method="POST" if body is not None else "GET",
-        headers={"Content-Type": "application/json", **(headers or {})},
+        # Python's default User-Agent is blocked by Groq's firewall (HTTP 403, error code 1010), so say who we are
+        headers={"Content-Type": "application/json", "User-Agent": USER_AGENT, **(headers or {})},
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:

@@ -48,3 +48,33 @@ def test_complete_json_retries_on_bad_reply():
 
     assert Flaky().complete_json("s", "u") == {"ok": True}
     assert Flaky.calls == 2
+
+
+def test_requests_do_not_use_pythons_default_user_agent():
+    """Groq's firewall answers the default Python agent with HTTP 403 / error 1010, so the app must name itself."""
+    import http.server
+    import json
+    import threading
+
+    from freeopusclip.llm import USER_AGENT, _request
+    seen = {}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen["ua"] = self.headers.get("User-Agent")
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            body = json.dumps({"ok": True}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    server = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        assert _request(f"http://127.0.0.1:{server.server_address[1]}/x", {"a": 1}, {"Authorization": "Bearer k"}, timeout=5) == {"ok": True}
+    finally:
+        server.shutdown()
+    assert seen["ua"] == USER_AGENT and "Python-urllib" not in seen["ua"] and seen["ua"].startswith("Mozilla/5.0") and "FreeOpusClip/" in seen["ua"]
