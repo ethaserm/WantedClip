@@ -146,7 +146,7 @@ class OpenAICompatLLM(_Base):
 # provider -> (base_url, api-key env var, default model). Model names change over time:
 # override with --llm-model if a default stops working.
 PRESETS = {
-    "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY", "llama-3.3-70b-versatile"),
+    "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY", "openai/gpt-oss-120b"),
     "cerebras": ("https://api.cerebras.ai/v1", "CEREBRAS_API_KEY", "llama3.1-8b"),
     "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY",
                    "meta-llama/llama-3.3-70b-instruct:free"),
