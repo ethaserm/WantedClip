@@ -136,6 +136,7 @@ class App:
             "captions": shutil.which("ffmpeg") is not None and ffmpeg_has_filter("ass"),
             "ollama": ollama, "groq_key": bool(self.store.settings().get("groq_key")), "gpu": _gpu_found(),
             "cookies_browser": self.store.settings().get("cookies_browser", ""),
+            "export_folder": self.store.settings().get("export_folder", ""),
             "home": "" if self.public else str(self.store.root), "public": self.public,
         }
         self._status = (time.time(), data)
@@ -462,6 +463,22 @@ class Handler(BaseHTTPRequestHandler):
         patch = {}
         if isinstance(body.get("groq_key"), str):
             patch["groq_key"] = body["groq_key"].strip()[:200]
+        if isinstance(body.get("export_folder"), str):
+            folder = body["export_folder"].strip().strip('"')[:400]
+            if folder:
+                if self.app.public:
+                    raise ApiError(400, "Saving to a folder isn't available on the website version.")
+                f = Path(folder)
+                if not f.is_absolute():
+                    raise ApiError(400, "Paste the full folder path, e.g. C:\\Users\\you\\OneDrive\\Clips.")
+                try:
+                    f.mkdir(parents=True, exist_ok=True)
+                    probe_file = f / ".foc_write_test"
+                    probe_file.write_text("ok")
+                    probe_file.unlink()
+                except OSError as e:
+                    raise ApiError(400, f"The app can't write to that folder: {e}")
+            patch["export_folder"] = folder
         if body.get("cookies_browser") in COOKIE_BROWSERS:
             patch["cookies_browser"] = body["cookies_browser"]
         self.app.store.save_settings(patch)

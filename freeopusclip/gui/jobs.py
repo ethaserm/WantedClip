@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import shutil
 import re
 import threading
 import time
@@ -342,6 +343,28 @@ class Manager:
         if s.get("auto_render"):
             self.submit_render(pid, list(range(len(dicts))))
 
+    def _copy_to_folder(self, pid: str, idx: int, out: Path, log) -> None:
+        """Also save the finished clip into the folder chosen in Settings (e.g. a OneDrive folder)."""
+        folder = (self.store.settings().get("export_folder") or "").strip()
+        p = self.store.get(pid) or {}
+        if not folder or idx >= len(p.get("clips", [])):
+            return
+        c = p["clips"][idx]
+        title = re.sub(r"[^A-Za-z0-9]+", "_", p.get("title") or "video").strip("_")[:40] or "video"
+        name = f"{title}_{c['file']}"
+        try:
+            dest_dir = Path(folder)
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            old = c.get("saved_to")
+            if old and Path(old).name != name and Path(old).parent == dest_dir:
+                Path(old).unlink(missing_ok=True)          # the copy we made earlier under another name
+            shutil.copy2(out / c["file"], dest_dir / name)
+            saved, err = str(dest_dir / name), ""
+        except OSError as e:
+            log(f"! couldn't copy the clip to {folder}: {e}")
+            saved, err = "", f"Couldn't copy to {folder}: {e}"
+        self.store.update(pid, lambda q: q["clips"][idx].update(saved_to=saved, copy_error=err))
+
     def _render(self, pid: str, indexes: list[int], ev: threading.Event) -> None:
         def log(text: str) -> None:
             self._log(pid, text)
@@ -432,5 +455,6 @@ class Manager:
                     except OSError:
                         pass
             self.store.update(pid, done)
+            self._copy_to_folder(pid, idx, out, log)
 
         self._set(pid, True, status="ready", stage="done", progress=1.0, message="")

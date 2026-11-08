@@ -425,3 +425,41 @@ def test_zoom_setting_is_validated_and_marks_clips_stale(api, video):
     api.call("POST", f"/api/projects/{pid}/export", {})
     p = api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" and not c["stale"] for c in p["clips"]))
     assert probe(str(api.app.store.dir(pid) / p["clips"][0]["file"])).duration > 5
+
+
+# ---------------------------------------------------------------- also save finished clips in a folder of your choice
+
+def test_finished_clips_are_also_copied_to_the_chosen_folder(api, video, tmp_path):
+    target = tmp_path / "OneDrive" / "Channels" / "GTA6" / "Clips"
+    assert api.call("POST", "/api/settings", {"export_folder": "relative/folder"})[0] == 400          # needs a full path
+    blocker = tmp_path / "afile"
+    blocker.write_text("x")
+    assert api.call("POST", "/api/settings", {"export_folder": str(blocker / "sub")})[0] == 400       # can't be created
+    assert api.call("POST", "/api/settings", {"export_folder": str(target)})[0] == 200
+    api.app._status = None
+    assert api.call("GET", "/api/status")[1]["export_folder"] == str(target)                          # created if it was missing
+
+    pid = create(api, video, reframe="center", res="720", n=1)
+    p = api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" and c.get("saved_to") for c in p["clips"]))
+    copy = target / [f.name for f in target.iterdir()][0]
+    assert copy.is_file() and copy.stat().st_size == (api.app.store.dir(pid) / p["clips"][0]["file"]).stat().st_size
+    assert p["clips"][0]["saved_to"] == str(copy) and not p["clips"][0]["copy_error"]
+
+    # a new title means a new file name: the old copy is replaced, not left behind
+    api.call("POST", f"/api/projects/{pid}/clips/0", {"title": "A different name"})
+    api.call("POST", f"/api/projects/{pid}/export", {"indexes": [0]})
+    api.wait(pid, lambda p: p["status"] == "ready" and p["clips"][0]["render"] == "done" and not p["clips"][0]["stale"])
+    api.wait(pid, lambda p: p["clips"][0].get("saved_to") != str(copy))
+    assert len(list(target.iterdir())) == 1
+
+    # if the folder stops working the export still succeeds, with a clear note
+    api.call("POST", "/api/settings", {"export_folder": ""})
+    api.call("POST", "/api/settings", {"export_folder": str(target)})
+    import shutil
+    shutil.rmtree(target)
+    target.write_text("now a file, not a folder")
+    api.call("POST", f"/api/projects/{pid}/clips/0", {"title": "Third name"})
+    api.call("POST", f"/api/projects/{pid}/export", {"indexes": [0]})
+    p = api.wait(pid, lambda p: p["status"] == "ready" and p["clips"][0]["render"] == "done" and not p["clips"][0]["stale"])
+    p = api.wait(pid, lambda p: p["clips"][0].get("copy_error"))
+    assert p["clips"][0]["render"] == "done" and (api.app.store.dir(pid) / p["clips"][0]["file"]).is_file()

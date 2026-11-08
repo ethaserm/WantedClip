@@ -167,6 +167,16 @@ async function openSettings() {
     row('Video tools (ffmpeg)', 'Needed to cut and export clips.', tag(s.ffmpeg, 'Ready', 'Missing')),
     row('Captions', 'Burned-in animated captions.', tag(s.captions, 'Available', 'Not in this ffmpeg')),
     s.public ? null : (() => {
+      const input = h('input', { type: 'text', value: s.export_folder || '', placeholder: 'e.g. C:\\Users\\you\\OneDrive\\Clips', 'aria-label': 'Folder for finished clips' });
+      const save = h('button', { class: 'btn small', onclick: async () => {
+        try { await api('POST', '/api/settings', { export_folder: input.value }); toast(input.value.trim() ? 'Saved. Finished clips are now copied there too.' : 'Turned off.'); }
+        catch (e) { toast(e.message, true); }
+      } }, 'Save');
+      return h('div', { style: { marginTop: '14px' } }, h('div', { class: 'label' }, 'Also save finished clips in this folder'),
+        h('div', { class: 'linkrow' }, input, save),
+        h('div', { class: 'hint' }, 'In File Explorer, open the folder, click the address bar, copy the path and paste it here. Leave it empty to turn this off.'));
+    })(),
+    s.public ? null : (() => {
       const sel = h('select', { 'aria-label': 'YouTube login' }, [['', 'None'], ['chrome', 'Chrome'], ['edge', 'Edge'], ['firefox', 'Firefox'], ['brave', 'Brave']].map(([v, t]) => h('option', { value: v }, t)));
       sel.value = s.cookies_browser || '';
       sel.addEventListener('change', async () => { try { await api('POST', '/api/settings', { cookies_browser: sel.value }); toast('Saved.'); } catch (e) { toast(e.message, true); } });
@@ -1095,13 +1105,15 @@ function projectView(pid) {
       }
 
       // tags + actions
-      const akey = [c.render, c.stale, c.file, c.error, c.captions_edited, c.tightened].join('|');
+      const akey = [c.render, c.stale, c.file, c.error, c.captions_edited, c.tightened, c.saved_to, c.copy_error].join('|');
       if (actionKey !== akey) {
         actionKey = akey;
         const busy = c.render === 'queued' || c.render === 'rendering';
         fill(tags,
           c.stale ? h('span', { class: 'tag warn' }, 'Edited: export again to apply') : null,
           c.captions_edited ? h('span', { class: 'tag' }, 'Captions edited') : null,
+          c.saved_to ? h('span', { class: 'tag good', title: c.saved_to }, 'Copied to your folder') : null,
+          c.copy_error ? h('span', { class: 'tag bad', title: c.copy_error }, 'Copy to folder failed') : null,
           c.render === 'done' && c.tightened > 0 ? h('span', { class: 'tag', title: 'Ums and long pauses were cut out' }, `Tightened: ${c.tightened.toFixed(1)}s shorter`) : null,
           c.render === 'done' && !c.stale ? h('span', { class: 'tag good' }, icon('check', 13), 'Exported' + (c.layout ? ' · ' + ({ face: 'face-tracked', fit: 'blurred fit', center: 'centered' }[c.layout] || c.layout) : '')) : null,
           c.render === 'error' ? h('span', { class: 'tag bad', title: c.error }, 'Export failed') : null);
