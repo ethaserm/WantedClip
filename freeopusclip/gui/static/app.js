@@ -990,6 +990,8 @@ function projectView(pid) {
     });
     const startIn = h('input', { type: 'text', 'aria-label': 'Start time' });
     const endIn = h('input', { type: 'text', 'aria-label': 'End time' });
+    const layoutSel = h('select', { 'aria-label': 'Layout for this clip', title: 'Choose how this one clip is framed' }, [['', 'Same as the project'], ...REFRAMES].map(([v, t]) => h('option', { value: v }, t)));
+    layoutSel.addEventListener('change', () => patch({ reframe: layoutSel.value }));
     const why = h('details', { class: 'why' });
     // fix the words in this clip's captions (the timing is kept)
     const capArea = h('textarea', { class: 'multi', rows: 4, 'aria-label': 'Caption text', spellcheck: 'true' });
@@ -1083,7 +1085,7 @@ function projectView(pid) {
       ringLabel.textContent = manual ? 'Yours' : 'Score';
       setVal(titleIn, c.title || ''); setVal(hookIn, c.hook || '');
       requestAnimationFrame(() => { autosize(titleIn); autosize(hookIn); });
-      setVal(startIn, fmtClock(c.start)); setVal(endIn, fmtClock(c.end));
+      setVal(startIn, fmtClock(c.start)); setVal(endIn, fmtClock(c.end)); setVal(layoutSel, c.reframe || '');
       if (force) { startIn.value = fmtClock(c.start); endIn.value = fmtClock(c.end); }
 
       // media area
@@ -1178,7 +1180,8 @@ function projectView(pid) {
           h('div', { class: 'titles' }, titleIn, hookIn)),
         h('div', { class: 'times' },
           h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'Start'), startIn),
-          h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'End'), endIn)),
+          h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'End'), endIn),
+          h('div', { class: 'tf', style: { width: '240px' } }, h('div', { class: 'lab' }, 'Layout'), layoutSel)),
         why, capEdit, postBox, extras, tags, errEl, actions));
     return { root, update };
   }

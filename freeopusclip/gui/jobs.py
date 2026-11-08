@@ -399,10 +399,12 @@ class Manager:
         p = self.store.update(pid, give_ids) or p
         clips = [Clip.from_dict(c) for c in p["clips"]]
         names = [f"clip_{c['uid']:02d}" for c in p["clips"]]
-        if exp["reframe"] in ("auto", "face") and self._detector is None and self._detector_kind != "failed":
+        # each clip can have its own layout; the face finder is only needed if one of them follows faces
+        needs_faces = any((p["clips"][i].get("reframe") or exp["reframe"]) in ("auto", "face") for i in indexes)
+        if needs_faces and self._detector is None and self._detector_kind != "failed":
             self._set(pid, True, status="rendering", stage="render", progress=0.0,
                       message="Getting the face finder ready (first time only)...")
-        detector = self._get_detector(exp["reframe"], log)
+        detector = self._get_detector("auto" if needs_faces else "center", log)
         brand = self.store.brand()
         music_path = None
         if exp.get("music") and brand.get("music"):
@@ -441,7 +443,7 @@ class Manager:
                     a, b = mine.get("override_range") or (mine["start"], mine["end"])
                     spoken = merge_override(words, mine["words_override"], a, b)
                 res = pipeline.render_clips(
-                    src, info, spoken, clips, str(out), [idx], reframe=exp["reframe"],
+                    src, info, spoken, clips, str(out), [idx], reframe=(mine.get("reframe") or exp["reframe"]),
                     size=output_size(exp.get("res", "1080"), exp.get("format", "vertical")),
                     caption_style=exp["caption_style"], hook=bool(exp["hook"]), detector=detector,
                     log=log, progress=progress, names=names, design=exp.get("design") or None,

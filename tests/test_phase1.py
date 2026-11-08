@@ -500,3 +500,27 @@ def test_renaming_before_exporting_changes_nothing_on_disk(api, video):
     code, clip, _ = api.call("POST", f"/api/projects/{pid}/clips/0", {"title": "Not exported yet"})
     assert code == 200 and clip["file"] is None and clip["title"] == "Not exported yet"
     assert api.call("POST", f"/api/projects/{pid}/rename", {"title": "New name"})[1]["title"] == "New name"
+
+
+# ---------------------------------------------------------------- a layout for one clip only
+
+def test_one_clip_can_have_its_own_layout(api, video):
+    pid = create(api, video, reframe="center", res="720", n=1)
+    p = api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" for c in p["clips"]))
+    assert p["clips"][0].get("reframe") in (None, "") and p["clips"][0]["layout"] == "center" and not p["clips"][0]["stale"]
+    code, clip, _ = api.call("POST", f"/api/projects/{pid}/clips/0", {"reframe": "letterbox"})
+    assert code == 200 and clip["reframe"] == "letterbox" and clip["stale"]                    # needs a re-export to apply
+    assert api.call("POST", f"/api/projects/{pid}/clips/0", {"reframe": "sideways"})[0] == 400
+    assert api.call("GET", f"/api/projects/{pid}")[1]["export"]["reframe"] == "center"       # the project's own choice is untouched
+
+    api.call("POST", f"/api/projects/{pid}/export", {"indexes": [0]})
+    p = api.wait(pid, lambda p: p["status"] == "ready" and p["clips"][0]["render"] == "done" and not p["clips"][0]["stale"])
+    assert p["clips"][0]["layout"] == "letterbox"                                              # this clip really used its own layout
+    info = probe(str(api.app.store.dir(pid) / p["clips"][0]["file"]))
+    assert (info.width, info.height) == (720, 1280)
+
+    code, clip, _ = api.call("POST", f"/api/projects/{pid}/clips/0", {"reframe": ""})         # back to "same as the project"
+    assert "reframe" not in clip or not clip["reframe"]
+    api.call("POST", f"/api/projects/{pid}/export", {"indexes": [0]})
+    p = api.wait(pid, lambda p: p["status"] == "ready" and p["clips"][0]["render"] == "done" and not p["clips"][0]["stale"])
+    assert p["clips"][0]["layout"] == "center"

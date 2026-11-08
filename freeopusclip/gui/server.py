@@ -834,11 +834,23 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "A clip needs to be at least 3 seconds long.")
         if end - start > 300:
             raise ApiError(400, "Clips can be at most 5 minutes long.")
+        layout = c.get("reframe") or ""
+        if "reframe" in body:                            # a layout for this clip only ("" = same as the project)
+            if body["reframe"] in ("", None):
+                layout = ""
+            elif body["reframe"] in REFRAMES:
+                layout = body["reframe"]
+            else:
+                raise ApiError(400, "That isn't a layout this app has.")
         title = str(body["title"])[:120] if "title" in body else c.get("title", "")
         hook = str(body["hook"])[:120] if "hook" in body else c.get("hook", "")
 
         def apply(q):
             q["clips"][i].update(start=round(start, 2), end=round(end, 2), title=title, hook=hook)
+            if layout:
+                q["clips"][i]["reframe"] = layout
+            else:
+                q["clips"][i].pop("reframe", None)
         self.app.store.update(pid, apply)
         if title != c.get("title", ""):
             self.app.manager.sync_names(pid)            # the exported file takes the new name too
@@ -1195,7 +1207,7 @@ class Handler(BaseHTTPRequestHandler):
         exp = p["export"]
         style = body["caption_style"] if body.get("caption_style") in CAPTION_STYLES else exp["caption_style"]
         fmt = body["format"] if body.get("format") in FORMATS else exp.get("format", "vertical")
-        mode = body["reframe"] if body.get("reframe") in REFRAMES else exp["reframe"]
+        mode = body["reframe"] if body.get("reframe") in REFRAMES else (p["clips"][i].get("reframe") or exp["reframe"])
         design = clean_design(body["design"]) if "design" in body else clean_design(exp.get("design"))
         hook_on = body["hook"] if isinstance(body.get("hook"), bool) else bool(exp.get("hook"))
         brand_cfg = clean_brand(body["brand"]) if "brand" in body else clean_brand(exp.get("brand"))

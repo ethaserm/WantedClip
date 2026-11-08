@@ -36,7 +36,7 @@ def render_signature(clip: dict, export: dict, brand: dict | None = None) -> dic
     sig = {
         "start": round(float(clip["start"]), 2), "end": round(float(clip["end"]), 2),
         "hook": (clip.get("hook") or "") if export.get("hook") else "",
-        "style": export.get("caption_style"), "reframe": export.get("reframe"), "res": export.get("res"),
+        "style": export.get("caption_style"), "reframe": clip.get("reframe") or export.get("reframe"), "res": export.get("res"),
     }
     if (export.get("format") or "vertical") != "vertical":
         sig["format"] = export["format"]
