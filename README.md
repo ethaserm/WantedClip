@@ -60,6 +60,7 @@ What you can do in it:
   with a click (it starts at the beginning of that sentence). **Find more clips** looks through the video again
   (optionally about a topic) and adds only moments that don't overlap your current clips.
 - **Downloader** (the tab at the top): paste YouTube links, choose quality (or sound only), and the files are saved on your computer under `FreeOpusClip/downloads`. One click sends a finished download to clipping. **Live streams** are recorded as they happen (for a length you choose, or until you press Stop), and then you make clips from the recording; paste the link as usual and the app notices it is live. Same limits as everywhere: no private, members-only or age-restricted videos (see Settings → YouTube login for the last one).
+- **Private add-ons:** extra tabs and features can live in a folder on your own computer, `FreeOpusClip/extras/<name>/` (in your user folder, outside the app, so updates never touch it). An add-on can have `extension.py` (`setup(ctx)` adds routes under `/api/x/<name>/`), `extension.js` (adds a tab with `FOC.addTab`) and `extension.css`. Only loaded on your own computer, never on the website version, and a broken one is skipped.
 - **Sort and select:** sort clips by order found, best score, or order in the video; tick some and **Export selected**.
   The progress bar shows roughly how much time is left.
 - **Files for other apps:** each clip has a **.srt / .vtt** caption file (matching the exported video, including your

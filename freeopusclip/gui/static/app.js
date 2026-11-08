@@ -1293,16 +1293,46 @@ function downloadView() {
   };
 }
 
+/* ------------------------------------------------------------------ private add-ons */
+// Add-ons live in a folder on this computer (never in the app). They get a few helpers and can add a tab.
+const addonTabs = {};
+window.FOC = {
+  h, fill, api, icon, toast, selectField, toggle, mediaUrl, openModal, fmtDur, TOKEN,
+  addTab({ id, label, view }) {
+    addonTabs[id] = { label, view };
+    document.querySelector('.topnav').append(h('a', { href: '#/x/' + id, id: 'nav-x-' + id }, label));
+    syncAddonNav();
+  },
+};
+function syncAddonNav() {
+  document.querySelectorAll('.topnav a[id^="nav-x-"]').forEach((a) => a.classList.toggle('on', location.hash === '#/x/' + a.id.slice(6)));
+}
+const extensionsReady = (async () => {
+  try {
+    await refreshStatus();
+    if (isPublic()) return;
+    for (const ext of await api('GET', '/api/extensions')) {
+      for (const css of ext.css) document.head.append(h('link', { rel: 'stylesheet', href: mediaUrl(`/media/x/${ext.name}/${css}`) }));
+      for (const js of ext.js) {
+        await new Promise((done) => { const s = h('script', { src: mediaUrl(`/media/x/${ext.name}/${js}`) }); s.onload = s.onerror = done; document.body.append(s); });
+      }
+    }
+  } catch (e) { /* add-ons are optional: the app works without them */ }
+})();
+
 /* ------------------------------------------------------------------ router */
 let view = null;
 async function route() {
   if (view && view.destroy) view.destroy();
   if (!lastStatus) await refreshStatus();  // pages adapt to the website version, so know which one this is
   const m = location.hash.match(/^#\/p\/([0-9a-f]{10})/);
-  view = m ? projectView(m[1]) : location.hash.startsWith('#/download') && !isPublic() ? downloadView() : homeView();
+  await extensionsReady;
+  const x = location.hash.match(/^#\/x\/([a-z0-9_-]+)/);
+  view = m ? projectView(m[1]) : x && addonTabs[x[1]] ? addonTabs[x[1]].view() : location.hash.startsWith('#/download') && !isPublic() ? downloadView() : homeView();
+  syncAddonNav();
   document.getElementById('nav-download').style.display = isPublic() ? 'none' : '';
   document.getElementById('nav-download').classList.toggle('on', location.hash.startsWith('#/download'));
-  document.getElementById('nav-projects').classList.toggle('on', !location.hash.startsWith('#/download'));
+  document.getElementById('nav-projects').classList.toggle('on', !location.hash.startsWith('#/download') && !location.hash.startsWith('#/x/'));
   $app.replaceChildren(view.root);
   window.scrollTo(0, 0);
   view.start();

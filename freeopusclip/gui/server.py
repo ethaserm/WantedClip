@@ -42,7 +42,7 @@ from ..moments import moment_around, search_words
 from ..media import ffmpeg_has_filter, grab_frame, make_thumb, probe, probe_audio
 from ..subtitles import build_cues, to_srt, to_vtt
 from ..tighten import caption_timeline
-from . import jobs
+from . import addons, jobs
 from .fetcher import Fetcher, QUALITIES
 from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER, ZOOMS,
                     Store, render_signature)
@@ -86,6 +86,8 @@ class App:
         self.store = store or Store()
         self.manager = jobs.Manager(self.store)
         self.fetcher = Fetcher(self.store)
+        self.extensions: list[dict] = []          # filled in by make_server
+        self.addon_routes: list = []              # routes added by this app's own add-ons (never shared between apps)
         self.token = secrets.token_urlsafe(16)
         self.password = password or None
         self.public = bool(public)
@@ -376,7 +378,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorized(qs):
                 self.close_connection = True
                 raise ApiError(403, "This page is out of date. Reload it.")
-            for m, rx, fn in ROUTES:
+            for m, rx, fn in (*ROUTES, *self.app.addon_routes):
                 if (m == method or (m == "GET" and method == "HEAD")) and (hit := rx.fullmatch(path)):
                     return fn(self, qs, *hit.groups())
             raise ApiError(404, "Not found.")
@@ -685,6 +687,15 @@ class Handler(BaseHTTPRequestHandler):
     def _local_only(self) -> None:
         if self.app.public:
             raise ApiError(501, "The downloader is only available in the version on your own computer.")
+
+    def h_extensions(self, qs):
+        self._json(self.app.extensions)
+
+    def h_extension_file(self, qs, name, filename):
+        f = addons.file_for(self.app, name, filename)
+        if f is None:
+            raise ApiError(404, "Not found.")
+        self._send_file(f, "text/javascript; charset=utf-8" if f.suffix == ".js" else "text/css; charset=utf-8", cache="no-store")
 
     def h_downloads_list(self, qs):
         self._local_only()
@@ -1287,6 +1298,8 @@ ROUTES = [
     ("POST", re.compile(r"/api/browse"), Handler.h_browse),
     ("POST", re.compile(r"/api/upload"), Handler.h_upload),
     ("POST", re.compile(r"/api/open-folder"), Handler.h_open_root),
+    ("GET", re.compile(r"/api/extensions"), Handler.h_extensions),
+    ("GET", re.compile(r"/media/x/([a-z0-9_-]{1,40})/([A-Za-z0-9_.-]{1,80})"), Handler.h_extension_file),
     ("GET", re.compile(r"/api/downloads"), Handler.h_downloads_list),
     ("POST", re.compile(r"/api/downloads"), Handler.h_downloads_add),
     ("POST", re.compile(rf"/api/downloads/{PID}/cancel"), Handler.h_download_cancel),
@@ -1351,6 +1364,7 @@ def _open_folder(path: Path) -> None:
 
 def make_server(app: App, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
     handler = type("BoundHandler", (Handler,), {"app": app})
+    app.extensions = addons.load(app, app.addon_routes)
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
     return server
