@@ -60,6 +60,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--font", default="Arial", help="caption font (must be installed; try 'Impact')")
     p.add_argument("--tighten", default="off", choices=["off", "natural", "tight"],
                    help="cut ums and long pauses out of each clip (natural = gentle, tight = more)")
+    p.add_argument("--both-layouts", action="store_true",
+                   help="also make a whole-screen-on-black copy of every clip in a 'whole-screen' folder, to pick from")
     p.add_argument("--zoom", default="off", choices=["off", "subtle", "dynamic"],
                    help="subtle = slow push-in, dynamic = punch in on alternate sentences")
     p.add_argument("--normalize", action="store_true", help="even out each clip's volume (about -14 LUFS)")
@@ -91,5 +93,5 @@ def main(argv: list[str] | None = None) -> None:
         llm_api_key=args.llm_api_key, reframe=args.reframe, size=args.size,
         caption_style=args.caption_style, font=args.font, hook=not args.no_hook,
         dry_run=args.dry_run, redo=args.redo, tighten=args.tighten,
-        normalize=args.normalize, music=args.music, music_volume=args.music_volume, zoom=args.zoom,
+        normalize=args.normalize, music=args.music, music_volume=args.music_volume, zoom=args.zoom, both_layouts=args.both_layouts,
     )

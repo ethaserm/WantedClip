@@ -61,3 +61,25 @@ def test_hand_edited_highlights_are_respected(tmp_path):
     path.write_text(json.dumps(data))
     res = process(str(video), str(out), **kw)
     assert res[0]["title"] == "mine" and res[0]["start"] == 1.0
+
+
+def test_both_layouts_gives_a_second_whole_screen_copy_of_every_clip(tmp_path):
+    video, out = _setup(tmp_path)
+    res = process(str(video), str(out), n=2, min_s=5, max_s=7, llm_provider="none", reframe="center",
+                  size=(270, 480), both_layouts=True, log=lambda *_: None)
+    assert res
+    for r in res:
+        main, whole = out / r["file"], out / r["whole_screen_file"]
+        assert main.is_file() and whole.is_file() and main != whole and whole.parent.name == "whole-screen"
+        assert (probe(str(whole)).width, probe(str(whole)).height) == (270, 480) == (probe(str(main)).width, probe(str(main)).height)
+        assert whole.stat().st_size != main.stat().st_size                              # really a different picture
+    import json
+    saved = json.loads((out / "clips.json").read_text())
+    assert all("whole_screen_file" in c for c in saved)
+
+
+def test_without_the_flag_there_is_no_second_copy(tmp_path):
+    video, out = _setup(tmp_path)
+    res = process(str(video), str(out), n=1, min_s=5, max_s=7, llm_provider="none", reframe="center",
+                  size=(270, 480), log=lambda *_: None)
+    assert "whole_screen_file" not in res[0] and not (out / "whole-screen").exists()

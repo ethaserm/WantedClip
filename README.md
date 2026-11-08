@@ -159,6 +159,7 @@ python -m freeopusclip "C:\videos\podcast.mp4" --dry-run        # just show whic
 python -m freeopusclip "C:\videos\podcast.mp4"                  # render them
 python -m freeopusclip video.mp4 -n 8 --min 25 --max 50 --find "surprising facts" --caption-style green
 python -m freeopusclip video.mp4 --tighten natural            # also cut ums and long pauses
+python -m freeopusclip video.mp4 --both-layouts               # every clip twice: cropped, plus a whole-screen-on-black copy in whole-screen/
 python -m freeopusclip video.mp4 --normalize --music beat.mp3 --zoom dynamic
 python -m freeopusclip "https://youtu.be/..." --llm none        # basic mode
 ```
