@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import subprocess
+import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,8 +34,12 @@ def _ensure_yunet() -> Path:
         return path
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".part")
-    with urllib.request.urlopen(YUNET_URL, timeout=60) as resp, open(tmp, "wb") as fh:
-        fh.write(resp.read())
+    deadline = time.time() + 30                      # a stalled connection must not freeze the whole export
+    with urllib.request.urlopen(YUNET_URL, timeout=10) as resp, open(tmp, "wb") as fh:
+        while chunk := resp.read(16384):
+            fh.write(chunk)
+            if time.time() > deadline:
+                raise RuntimeError("the download took too long")
     if tmp.stat().st_size < 100_000:  # an error page or a git-lfs pointer, not the model
         tmp.unlink()
         raise RuntimeError("downloaded face model looks wrong")

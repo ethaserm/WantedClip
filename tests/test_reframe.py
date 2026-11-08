@@ -76,3 +76,21 @@ def test_face_mode_without_a_detector_falls_back_to_fit():
 def test_plan_fit_mode():
     info = VideoInfo("x.mp4", 1920, 1080, 30, 60, True)
     assert plan_reframe("x.mp4", info, 0, 2, 30, (1080, 1920), "fit", None).mode == "fit"
+
+
+def test_a_stalled_model_download_gives_up_instead_of_freezing(monkeypatch, tmp_path):
+    import io
+    import pytest
+    from freeopusclip import reframe
+
+    class Slow(io.BytesIO):
+        def read(self, n=-1):
+            return b"x" * 10                         # never ends
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    t = iter(range(0, 1000, 20))
+    monkeypatch.setattr(reframe, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(reframe.urllib.request, "urlopen", lambda *a, **k: Slow())
+    monkeypatch.setattr(reframe.time, "time", lambda: next(t))
+    with pytest.raises(RuntimeError, match="too long"):
+        reframe._ensure_yunet()

@@ -327,6 +327,9 @@ class Manager:
         p = self.store.update(pid, give_ids) or p
         clips = [Clip.from_dict(c) for c in p["clips"]]
         names = [f"clip_{c['uid']:02d}" for c in p["clips"]]
+        if exp["reframe"] in ("auto", "face") and self._detector is None and self._detector_kind != "failed":
+            self._set(pid, True, status="rendering", stage="render", progress=0.0,
+                      message="Getting the face finder ready (first time only)...")
         detector = self._get_detector(exp["reframe"], log)
         brand = self.store.brand()
         music_path = None
