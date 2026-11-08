@@ -699,7 +699,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body()
         urls = body.get("urls") if isinstance(body.get("urls"), list) else [body.get("url")]
         urls = [u for u in urls if isinstance(u, str)]
-        added = self.app.fetcher.add(urls, str(body.get("quality") or "best"))
+        added = self.app.fetcher.add(urls, str(body.get("quality") or "best"), body.get("minutes", 30))
         if not added:
             raise ApiError(400, "Paste a link that starts with https:// (one per line, up to 10).")
         self._json({"items": self.app.fetcher.items()}, 201)
@@ -714,6 +714,11 @@ class Handler(BaseHTTPRequestHandler):
     def h_download_cancel(self, qs, did):
         self._download_item(did)
         self.app.fetcher.cancel(did)
+        self._json({"ok": True})
+
+    def h_download_stop(self, qs, did):
+        self._download_item(did)
+        self.app.fetcher.finish(did)
         self._json({"ok": True})
 
     def h_download_delete(self, qs, did):
@@ -835,8 +840,20 @@ class Handler(BaseHTTPRequestHandler):
         def apply(q):
             q["clips"][i].update(start=round(start, 2), end=round(end, 2), title=title, hook=hook)
         self.app.store.update(pid, apply)
+        if title != c.get("title", ""):
+            self.app.manager.sync_names(pid)            # the exported file takes the new name too
         out = self.app.serialize(self.app.store.get(pid))
         self._json(out["clips"][i])
+
+    def h_project_rename(self, qs, pid):
+        """Rename the video (the project). Exported copies in your clips folder are renamed to match."""
+        self._project(pid)
+        title = re.sub(r"\s+", " ", str(self._body().get("title") or "")).strip()[:120]
+        if not title:
+            raise ApiError(400, "Give it a name.")
+        self.app.store.update(pid, lambda q: q.update(title=title))
+        self.app.manager.sync_names(pid)
+        self._json(self.app.serialize(self.app.store.get(pid)))
 
     def h_write_text(self, qs, pid):
         """Have the AI write a better title and hook for some or all clips (the moments stay the same)."""
@@ -1261,6 +1278,7 @@ ROUTES = [
     ("GET", re.compile(r"/api/downloads"), Handler.h_downloads_list),
     ("POST", re.compile(r"/api/downloads"), Handler.h_downloads_add),
     ("POST", re.compile(rf"/api/downloads/{PID}/cancel"), Handler.h_download_cancel),
+    ("POST", re.compile(rf"/api/downloads/{PID}/stop"), Handler.h_download_stop),
     ("POST", re.compile(rf"/api/downloads/{PID}/open-folder"), Handler.h_download_open),
     ("DELETE", re.compile(rf"/api/downloads/{PID}"), Handler.h_download_delete),
     ("GET", re.compile(rf"/media/downloads/{PID}/file"), Handler.h_media_download),
@@ -1279,6 +1297,7 @@ ROUTES = [
     ("DELETE", re.compile(rf"/api/projects/{PID}"), Handler.h_project_delete),
     ("POST", re.compile(rf"/api/projects/{PID}/retry"), Handler.h_project_retry),
     ("POST", re.compile(rf"/api/projects/{PID}/cancel"), Handler.h_project_cancel),
+    ("POST", re.compile(rf"/api/projects/{PID}/rename"), Handler.h_project_rename),
     ("POST", re.compile(rf"/api/projects/{PID}/open-folder"), Handler.h_project_open),
     ("GET", re.compile(rf"/api/projects/{PID}/log"), Handler.h_project_log),
     ("POST", re.compile(rf"/api/projects/{PID}/export-settings"), Handler.h_project_export_settings),

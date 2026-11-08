@@ -33,6 +33,9 @@ def fake_ytdlp(monkeypatch):
         def extract_info(self, url, download=True):
             if "age" in url:
                 raise FakeDownloadError("\x1b[0;31mERROR:\x1b[0m Sign in to confirm your age")
+            if not download:                                   # the app looks first, to see whether it is a live stream
+                return {"title": "Live Show: Night 1" if "live" in url else "Some Title", "is_live": "live" in url,
+                        "url": "unused", "http_headers": {"User-Agent": "test"}}
             for frac in (0.3, 0.6):
                 for h in self.opts["progress_hooks"]:
                     h({"status": "downloading", "downloaded_bytes": int(frac * 1000), "total_bytes": 1000})
@@ -151,3 +154,65 @@ def test_a_failed_download_does_not_stop_the_next_one(api, fake_ytdlp):
     api.call("POST", "/api/downloads", {"urls": ["https://youtu.be/fine"]})
     items = wait_for(api, lambda it: len(it) == 2 and it[0]["status"] == "done")      # the worker is still alive
     assert items[1]["status"] == "error"
+
+
+# ---------------------------------------------------------------- live streams
+
+import subprocess  # noqa: E402
+
+from freeopusclip.gui import fetcher as fetcher_mod  # noqa: E402
+from freeopusclip.media import probe  # noqa: E402
+
+
+@pytest.fixture
+def pretend_live(monkeypatch, tmp_path, fake_ytdlp):
+    """A 'live stream' that is really a local 8 second video read at real speed."""
+    f = tmp_path / "stream.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=15:duration=8",
+                    "-f", "lavfi", "-i", "sine=duration=8", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(f)], check=True)
+    monkeypatch.setattr(fetcher_mod.Fetcher, "_record_inputs", lambda self, info: ["-re", "-i", str(f)])
+    return f
+
+
+def test_a_live_stream_is_recorded_until_it_ends_or_the_length_is_reached(api, pretend_live):
+    api.call("POST", "/api/downloads", {"urls": ["https://youtu.be/live-now"], "minutes": 30})
+    item = wait_for(api, lambda it: it and it[0]["status"] == "done", timeout=40)[0]
+    assert item["live"] is True and item["title"].startswith("Live Show") and item["file"].endswith(".mp4")
+    info = probe(str(api.app.fetcher.file_path(item["id"])))
+    assert 5 < info.duration < 9 and info.has_audio                                    # the whole 8 seconds, as a real video
+    assert not list((api.app.fetcher.dir / item["id"]).glob("*.ts"))                  # the temporary file is gone
+
+
+def test_stop_keeps_what_was_recorded_so_far(api, pretend_live):
+    did = api.call("POST", "/api/downloads", {"urls": ["https://youtu.be/live-now"], "minutes": 0})[1]["items"][0]["id"]
+    items = wait_for(api, lambda it: it[0]["status"] == "downloading" and "Recording" in it[0]["message"])
+    assert "until" not in items[0]["message"] and "Stop" in items[0]["message"]        # "press Stop when you have enough"
+    time.sleep(3)
+    assert api.call("POST", f"/api/downloads/{did}/stop", {})[0] == 200
+    item = wait_for(api, lambda it: it[0]["status"] == "done", timeout=30)[0]
+    d = probe(str(api.app.fetcher.file_path(did))).duration
+    assert 1.5 < d < 7.5                                                               # stopped early, but the video is complete and playable
+
+
+def test_cancelling_a_recording_throws_it_away(api, pretend_live):
+    did = api.call("POST", "/api/downloads", {"urls": ["https://youtu.be/live-now"], "minutes": 0})[1]["items"][0]["id"]
+    wait_for(api, lambda it: it[0]["status"] == "downloading" and "Recording" in it[0]["message"])
+    api.call("POST", f"/api/downloads/{did}/cancel", {})
+    wait_for(api, lambda it: it[0]["status"] == "cancelled")
+    assert not (api.app.fetcher.dir / did).exists()
+
+
+def test_a_stream_that_cannot_be_opened_says_so_and_the_next_download_still_works(api, monkeypatch, fake_ytdlp):
+    monkeypatch.setattr(fetcher_mod.Fetcher, "_record_inputs", lambda self, info: ["-i", "/nonexistent/stream.m3u8"])
+    api.call("POST", "/api/downloads", {"urls": ["https://youtu.be/live-gone"], "minutes": 5})
+    item = wait_for(api, lambda it: it and it[0]["status"] == "error")[0]
+    assert "Couldn't record" in item["error"]
+    api.call("POST", "/api/downloads", {"urls": ["https://youtu.be/vod"]})
+    wait_for(api, lambda it: len(it) == 2 and it[0]["status"] == "done")
+
+
+def test_the_recording_length_is_limited(api, fake_ytdlp):
+    items = api.call("POST", "/api/downloads", {"urls": ["https://youtu.be/vod1"], "minutes": 99999})[1]["items"]
+    assert items[0]["minutes"] == 240
+    items = api.call("POST", "/api/downloads", {"urls": ["https://youtu.be/vod2"], "minutes": "lots"})[1]["items"]
+    assert items[0]["minutes"] == 30

@@ -57,7 +57,7 @@ What you can do in it:
 - **Find a moment:** search what was said ("compound interest"), see every place it comes up, and make a clip from one
   with a click (it starts at the beginning of that sentence). **Find more clips** looks through the video again
   (optionally about a topic) and adds only moments that don't overlap your current clips.
-- **Downloader** (the tab at the top): paste YouTube links, choose quality (or sound only), and the files are saved on your computer under `FreeOpusClip/downloads`. One click sends a finished download to clipping. Same limits as everywhere: no private, members-only or age-restricted videos (see Settings → YouTube login for the last one).
+- **Downloader** (the tab at the top): paste YouTube links, choose quality (or sound only), and the files are saved on your computer under `FreeOpusClip/downloads`. One click sends a finished download to clipping. **Live streams** are recorded as they happen (for a length you choose, or until you press Stop), and then you make clips from the recording; paste the link as usual and the app notices it is live. Same limits as everywhere: no private, members-only or age-restricted videos (see Settings → YouTube login for the last one).
 - **Sort and select:** sort clips by order found, best score, or order in the video; tick some and **Export selected**.
   The progress bar shows roughly how much time is left.
 - **Files for other apps:** each clip has a **.srt / .vtt** caption file (matching the exported video, including your

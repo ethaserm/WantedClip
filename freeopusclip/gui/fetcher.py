@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import queue
+import subprocess
 import re
 import shutil
 import threading
@@ -23,6 +24,7 @@ QUALITIES = {
     "audio": "bestaudio/best",
 }
 MAX_LINKS = 10
+MAX_RECORD_MINUTES = 240
 MAX_ITEMS = 100
 
 
@@ -38,6 +40,7 @@ class Fetcher:
         self.lock = threading.RLock()
         self.q: queue.Queue = queue.Queue()
         self._stop: dict[str, threading.Event] = {}
+        self._finish: dict[str, threading.Event] = {}      # 'stop recording but keep what you have'
         self._items: list[dict] = self._load()
         for it in self._items:                       # anything that was running when the app closed is not any more
             if it["status"] in ("queued", "downloading"):
@@ -75,8 +78,9 @@ class Fetcher:
             return [dict(it) for it in reversed(self._items)]       # newest first
 
     # ------------------------------------------------------------------ actions
-    def add(self, urls: list[str], quality: str) -> list[dict]:
+    def add(self, urls: list[str], quality: str, minutes: int = 30) -> list[dict]:
         quality = quality if quality in QUALITIES else "best"
+        minutes = int(max(0, min(MAX_RECORD_MINUTES, minutes))) if isinstance(minutes, (int, float)) and not isinstance(minutes, bool) else 30
         clean = []
         for u in urls[:MAX_LINKS]:
             u = str(u).strip()
@@ -86,7 +90,8 @@ class Fetcher:
         with self.lock:
             for u in clean:
                 it = {"id": uuid.uuid4().hex[:10], "url": u, "quality": quality, "status": "queued", "progress": 0.0,
-                      "message": "Waiting...", "error": "", "title": u, "file": "", "size": 0, "created": time.time()}
+                      "message": "Waiting...", "error": "", "title": u, "file": "", "size": 0, "created": time.time(),
+                      "minutes": minutes, "live": False}
                 self._items.append(it)
                 added.append(dict(it))
             if len(self._items) > MAX_ITEMS:                       # keep the list from growing for ever
@@ -96,11 +101,18 @@ class Fetcher:
             self._save()
         for it in added:
             self._stop[it["id"]] = threading.Event()
+            self._finish[it["id"]] = threading.Event()
             self.q.put(it["id"])
         return added
 
     def cancel(self, did: str) -> None:
         ev = self._stop.get(did)
+        if ev is not None:
+            ev.set()
+
+    def finish(self, did: str) -> None:
+        """Stop a live recording and keep everything recorded so far."""
+        ev = self._finish.get(did)
         if ev is not None:
             ev.set()
 
@@ -142,6 +154,7 @@ class Fetcher:
                 self._update(did, status="error", error=str(e.code) if isinstance(e, SystemExit) else f"{type(e).__name__}: {e}")
             finally:
                 self._stop.pop(did, None)
+                self._finish.pop(did, None)
 
     def _run(self, it: dict, ev: threading.Event) -> None:
         did = it["id"]
@@ -176,6 +189,12 @@ class Fetcher:
         extra, used = auth_options(self.store)
         opts.update(extra)
         try:
+            with yt_dlp.YoutubeDL({**opts, "format": "best[height<=1080]/best"}) as probe_ydl:
+                probe = probe_ydl.extract_info(it["url"], download=False) or {}
+            if probe.get("is_live") or probe.get("live_status") == "is_live":
+                self._update(did, live=True, title=probe.get("title") or it["url"])
+                self._record(it, ev, probe, folder)
+                return
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(it["url"], download=True)
         except yt_dlp.utils.DownloadError as e:
@@ -188,3 +207,58 @@ class Fetcher:
             raise SystemExit("The download finished but no file was found.")
         self._update(did, status="done", progress=1.0, message="Done", title=(info or {}).get("title") or it["url"],
                      file=files[0].name, size=files[0].stat().st_size, error="")
+
+    # ------------------------------------------------------------------ live streams
+    def _record_inputs(self, info: dict) -> list[str]:
+        """ffmpeg arguments that open the live stream (a hook so tests can use a local file)."""
+        args: list[str] = []
+        headers = info.get("http_headers") or {}
+        if headers:
+            args += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in headers.items())]
+        return args + ["-i", info["url"]]
+
+    def _record(self, it: dict, ev: threading.Event, info: dict, folder: Path) -> None:
+        """Record a live stream until the chosen length, or until Stop. What is recorded can then be clipped."""
+        did = it["id"]
+        finish = self._finish.setdefault(did, threading.Event())
+        total = int(it.get("minutes") or 0) * 60
+        ts = folder / "live.ts"                       # a format that survives being stopped half way
+        cmd = ["ffmpeg", "-y", "-v", "error", *self._record_inputs(info)]
+        if total:
+            cmd += ["-t", str(total)]
+        cmd += ["-c", "copy", "-f", "mpegts", str(ts)]
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        started, asked = time.time(), 0.0
+        try:
+            while proc.poll() is None:
+                if ev.is_set():
+                    raise _Stop()
+                if finish.is_set() and not asked:
+                    asked = time.time()
+                    try:
+                        proc.stdin.write(b"q")           # ffmpeg's way of saying "wrap up what you have"
+                        proc.stdin.flush()
+                    except OSError:
+                        pass
+                if asked and time.time() - asked > 20:
+                    proc.kill()
+                elapsed = time.time() - started
+                m, s = divmod(int(elapsed), 60)
+                self._update(did, progress=round(min(0.99, elapsed / total), 3) if total else 0.0,
+                             message=f"Recording the live stream... {m}:{s:02d}" + (f" of {total // 60}:00" if total else " (press Stop when you have enough)"))
+                time.sleep(0.5)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        err = (proc.stderr.read() or b"").decode("utf-8", "replace")[-300:] if proc.stderr else ""
+        if not ts.exists() or ts.stat().st_size < 1000:
+            raise SystemExit("Couldn't record that live stream. " + (err.strip() or "It may have ended, or be private."))
+        self._update(did, message="Saving the recording...")
+        title = re.sub(r"[^A-Za-z0-9]+", "_", info.get("title") or "live").strip("_")[:60] or "live"
+        out = folder / f"{title}_live_{time.strftime('%Y-%m-%d_%H%M')}.mp4"
+        r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(ts), "-c", "copy", "-movflags", "+faststart", str(out)],
+                           capture_output=True)
+        if r.returncode != 0 or not out.exists():
+            raise SystemExit("The recording was made but couldn't be saved as a video file.")
+        ts.unlink(missing_ok=True)
+        self._update(did, status="done", progress=1.0, message="Done", file=out.name, size=out.stat().st_size, error="")

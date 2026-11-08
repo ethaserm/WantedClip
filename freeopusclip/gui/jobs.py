@@ -317,6 +317,48 @@ class Manager:
         if s.get("auto_render"):
             self.submit_render(pid, list(range(len(dicts))))
 
+    @staticmethod
+    def _copy_name(project_title: str, file: str) -> str:
+        title = re.sub(r"[^A-Za-z0-9]+", "_", project_title or "video").strip("_")[:40] or "video"
+        return f"{title}_{file}"
+
+    def sync_names(self, pid: str) -> None:
+        """After a clip or the video is renamed: rename the exported files (and their copies in your folder)
+        to match. No re-export is needed. Clips that are still being exported are left for later."""
+        p = self.store.get(pid)
+        if not p:
+            return
+        out = self.store.dir(pid)
+        changes: dict[int, tuple[str, str]] = {}
+        for i, c in enumerate(p["clips"]):
+            if c.get("render") != "done" or not c.get("file"):
+                continue
+            file = c["file"]
+            want = f"clip_{c['uid']:02d}_{pipeline._slug(c.get('title') or '')}.mp4"
+            if want != file and (out / file).is_file() and not (out / want).exists():
+                try:
+                    (out / file).rename(out / want)
+                    file = want
+                except OSError:
+                    pass
+            saved = c.get("saved_to") or ""
+            if saved and Path(saved).is_file():
+                target = Path(saved).parent / self._copy_name(p.get("title", ""), file)
+                if str(target) != saved and not target.exists():
+                    try:
+                        Path(saved).rename(target)
+                        saved = str(target)
+                    except OSError:
+                        pass
+            if file != c["file"] or saved != (c.get("saved_to") or ""):
+                changes[i] = (file, saved)
+        if changes:
+            def apply(q):
+                for i, (file, saved) in changes.items():
+                    if i < len(q["clips"]) and q["clips"][i].get("file") == p["clips"][i]["file"]:
+                        q["clips"][i].update(file=file, saved_to=saved)
+            self.store.update(pid, apply)
+
     def _copy_to_folder(self, pid: str, idx: int, out: Path, log) -> None:
         """Also save the finished clip into the folder chosen in Settings (e.g. a OneDrive folder)."""
         folder = (self.store.settings().get("export_folder") or "").strip()
@@ -324,8 +366,7 @@ class Manager:
         if not folder or idx >= len(p.get("clips", [])):
             return
         c = p["clips"][idx]
-        title = re.sub(r"[^A-Za-z0-9]+", "_", p.get("title") or "video").strip("_")[:40] or "video"
-        name = f"{title}_{c['file']}"
+        name = self._copy_name(p.get("title", ""), c["file"])
         try:
             dest_dir = Path(folder)
             dest_dir.mkdir(parents=True, exist_ok=True)

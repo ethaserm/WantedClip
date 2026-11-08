@@ -3,6 +3,7 @@ import io
 import json
 import subprocess
 import zipfile
+from pathlib import Path
 
 import pytest
 from test_gui import api, create, video  # noqa: F401  (the fixtures live in test_gui.py)
@@ -463,3 +464,39 @@ def test_finished_clips_are_also_copied_to_the_chosen_folder(api, video, tmp_pat
     p = api.wait(pid, lambda p: p["status"] == "ready" and p["clips"][0]["render"] == "done" and not p["clips"][0]["stale"])
     p = api.wait(pid, lambda p: p["clips"][0].get("copy_error"))
     assert p["clips"][0]["render"] == "done" and (api.app.store.dir(pid) / p["clips"][0]["file"]).is_file()
+
+
+# ---------------------------------------------------------------- renaming clips and the video
+
+def test_renaming_a_clip_or_the_video_renames_the_exported_files_and_copies(api, video, tmp_path):
+    target = tmp_path / "Clips"
+    api.call("POST", "/api/settings", {"export_folder": str(target)})
+    pid = create(api, video, reframe="center", res="720", n=1)
+    p = api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" and c.get("saved_to") for c in p["clips"]))
+    folder = api.app.store.dir(pid)
+    old_file, old_copy = p["clips"][0]["file"], p["clips"][0]["saved_to"]
+
+    code, clip, _ = api.call("POST", f"/api/projects/{pid}/clips/0", {"title": "My Brand New Title!"})
+    assert code == 200 and clip["file"].endswith("_my-brand-new-title.mp4") and clip["file"] != old_file
+    assert (folder / clip["file"]).is_file() and not (folder / old_file).exists()            # renamed on disk, no re-export
+    assert clip["render"] == "done" and not clip["stale"]
+    assert api.call("GET", f"/media/{pid}/clip/0?t={api.token}", raw=True)[0] == 200          # and still playable
+    assert not Path(old_copy).exists() and Path(clip["saved_to"]).is_file() and clip["saved_to"].endswith(clip["file"])
+    assert len(list(target.iterdir())) == 1                                                  # the copy was renamed, not duplicated
+
+    code, p2, _ = api.call("POST", f"/api/projects/{pid}/rename", {"title": "  GTA   6   trailer  "})
+    assert code == 200 and p2["title"] == "GTA 6 trailer"
+    assert Path(p2["clips"][0]["saved_to"]).name.startswith("GTA_6_trailer_") and Path(p2["clips"][0]["saved_to"]).is_file()
+    assert len(list(target.iterdir())) == 1
+
+    assert api.call("POST", f"/api/projects/{pid}/rename", {"title": "   "})[0] == 400
+    assert api.call("POST", "/api/projects/0123456789/rename", {"title": "x"})[0] == 404
+    assert api.call("POST", f"/api/projects/{pid}/rename", {"title": "x" * 500})[1]["title"] == "x" * 120
+
+
+def test_renaming_before_exporting_changes_nothing_on_disk(api, video):
+    pid = create(api, video, auto_render=False, n=1)
+    api.wait(pid, lambda p: p["status"] == "ready")
+    code, clip, _ = api.call("POST", f"/api/projects/{pid}/clips/0", {"title": "Not exported yet"})
+    assert code == 200 and clip["file"] is None and clip["title"] == "Not exported yet"
+    assert api.call("POST", f"/api/projects/{pid}/rename", {"title": "New name"})[1]["title"] == "New name"

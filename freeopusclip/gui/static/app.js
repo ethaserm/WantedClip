@@ -536,15 +536,25 @@ function projectView(pid) {
     });
   }
 
+  const titleBox = h('input', { class: 'h1-edit', type: 'text', maxlength: 120, 'aria-label': 'Video name', title: 'Click to rename this video' });
+  titleBox.addEventListener('change', async () => {
+    const v = titleBox.value.trim();
+    if (!v || v === p.title) { titleBox.value = p.title; return; }
+    try { p = await api('POST', `/api/projects/${pid}/rename`, { title: v }); paint(); toast('Renamed. Exported files were renamed too.'); }
+    catch (err) { toast(err.message, true); titleBox.value = p.title; }
+  });
+  titleBox.addEventListener('keydown', (e) => { if (e.key === 'Enter') titleBox.blur(); });
+
   function paintHead() {
     fill(head,
       h('a', { class: 'btn ghost small', href: '#/' }, icon('arrowLeft', 16), 'Projects'),
-      h('h1', {}, p.title),
+      titleBox,
       isPublic() ? null : h('button', { class: 'btn small', onclick: () => api('POST', `/api/projects/${pid}/open-folder`, {}).catch((e) => toast(e.message, true)) }, icon('folder', 16), 'Open folder'),
       h('button', { class: 'btn small danger', onclick: async () => {
         if (!confirm('Delete this project and its clips?')) return;
         try { await api('DELETE', '/api/projects/' + pid); location.hash = '#/'; } catch (e) { toast(e.message, true); }
       } }, icon('trash', 16), 'Delete'));
+    if (document.activeElement !== titleBox) titleBox.value = p.title;
     meta.textContent = [p.source_name, p.duration ? fmtDur(p.duration) + ' long' : null, p.clips.length ? `${p.clips.length} clips found` : null].filter(Boolean).join(' · ');
   }
 
@@ -1227,12 +1237,13 @@ function downloadView() {
   const root = h('div', { class: 'page' });
   const links = h('textarea', { class: 'multi', rows: 3, placeholder: 'Paste one or more YouTube links, one per line', 'aria-label': 'Links to download' });
   const quality = selectField('Quality', DL_QUALITIES, 'best', () => {});
+  const length = selectField('If it is a live stream, record for', [[5, '5 minutes'], [10, '10 minutes'], [30, '30 minutes'], [60, '1 hour'], [120, '2 hours'], [0, 'Until I press Stop']], 30, () => {}, 'Live streams are recorded as they happen. You can then make clips from the recording.');
   const list = h('div');
   const go = h('button', { class: 'btn primary', id: 'dl-go', onclick: async () => {
     const urls = links.value.split(/\s+/).filter(Boolean);
     if (!urls.length) return toast('Paste a link first.', true);
     try {
-      const r = await api('POST', '/api/downloads', { urls, quality: quality.querySelector('select').value });
+      const r = await api('POST', '/api/downloads', { urls, quality: quality.querySelector('select').value, minutes: Number(length.querySelector('select').value) });
       items = r.items; links.value = ''; paint(); toast('Downloading...');
     } catch (e) { toast(e.message, true); }
   } }, icon('download', 17), 'Download');
@@ -1245,7 +1256,7 @@ function downloadView() {
       : it.status === 'error' ? h('span', { class: 'tag bad' }, 'Failed')
         : it.status === 'cancelled' ? h('span', { class: 'tag' }, 'Cancelled') : h('span', { class: 'tag' }, it.message || 'Waiting...');
     return h('div', { class: 'dl-item' },
-      h('div', { class: 't' }, it.title || it.url), h('div', { class: 'u' }, it.url + '  ·  ' + (DL_QUALITIES.find(([k]) => k === it.quality) || ['', it.quality])[1]),
+      h('div', { class: 't' }, it.live ? h('span', { class: 'tag bad', style: { marginRight: '8px' } }, 'LIVE') : null, it.title || it.url), h('div', { class: 'u' }, it.url + '  ·  ' + (DL_QUALITIES.find(([k]) => k === it.quality) || ['', it.quality])[1]),
       active ? bar : null, h('div', {}, status),
       it.status === 'error' ? h('div', { class: 'hint', style: { color: 'var(--bad)' } }, it.error) : null,
       h('div', { class: 'dl-actions' },
@@ -1254,7 +1265,8 @@ function downloadView() {
         } }, icon('scissors', 14), 'Make clips from this') : null,
         it.status === 'done' ? h('a', { class: 'btn small', href: mediaUrl(`/media/downloads/${it.id}/file`), download: '' }, icon('download', 14), 'Save a copy') : null,
         it.status === 'done' ? h('button', { class: 'btn small', onclick: () => api('POST', `/api/downloads/${it.id}/open-folder`, {}).catch((e) => toast(e.message, true)) }, icon('folder', 14), 'Show in folder') : null,
-        active ? h('button', { class: 'btn small', onclick: () => api('POST', `/api/downloads/${it.id}/cancel`, {}).catch((e) => toast(e.message, true)) }, 'Cancel') : null,
+        active && it.live ? h('button', { class: 'btn small primary', title: 'Stop recording and keep what has been recorded', onclick: () => api('POST', `/api/downloads/${it.id}/stop`, {}).catch((e) => toast(e.message, true)) }, 'Stop and keep') : null,
+        active ? h('button', { class: 'btn small', title: it.live ? 'Stop and throw the recording away' : '', onclick: () => api('POST', `/api/downloads/${it.id}/cancel`, {}).catch((e) => toast(e.message, true)) }, 'Cancel') : null,
         !active ? h('button', { class: 'btn small ghost danger', title: 'Remove from the list' + (it.status === 'done' ? ' and delete the file' : ''), onclick: async () => {
           if (it.status === 'done' && !confirm('Remove this from the list and delete the downloaded file?')) return;
           try { const r = await api('DELETE', `/api/downloads/${it.id}` + (it.status === 'done' ? '?file=1' : '')); items = r.items; paint(); } catch (e) { toast(e.message, true); }
@@ -1266,7 +1278,7 @@ function downloadView() {
   root.append(
     h('div', { class: 'section-title' }, h('h2', {}, 'Downloader')),
     h('p', { class: 'hint' }, 'Save a video (or just its sound) from a link to this computer. Nothing is clipped until you choose "Make clips". Private, members-only and age-restricted videos can\'t be downloaded.'),
-    h('div', { class: 'card', style: { padding: '16px', display: 'grid', gap: '12px' } }, links, quality, h('div', {}, go)),
+    h('div', { class: 'card', style: { padding: '16px', display: 'grid', gap: '12px' } }, links, quality, length, h('div', {}, go)),
     h('div', { class: 'section-title' }, h('h2', {}, 'Your downloads')), h('div', { class: 'card', style: { padding: '4px 16px' } }, list));
   return {
     root,
