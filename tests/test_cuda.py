@@ -138,3 +138,12 @@ def test_the_gpu_helper_batch_file_is_windows_ready():
     bat = (Path(__file__).resolve().parent.parent / "Enable GPU.bat").read_bytes()
     assert b"\r\n" in bat and b"\n" not in bat.replace(b"\r\n", b"")         # CRLF line endings throughout
     assert b"nvidia-cublas-cu12" in bat and b"nvidia-cudnn-cu12" in bat and b"nvidia-smi" in bat
+
+
+def test_the_update_batch_file_is_windows_ready_and_leaves_projects_alone():
+    from pathlib import Path
+    bat = (Path(__file__).resolve().parent.parent / "Update FreeOpusClip.bat").read_bytes()
+    text = bat.decode()
+    assert b"\r\n" in bat and b"\n" not in bat.replace(b"\r\n", b"")
+    assert "archive/refs/heads/main.zip" in text and "robocopy" in text and "FreeOpusClip-main" in text
+    assert "/MIR" not in text.upper() and "/PURGE" not in text.upper()           # never deletes anything of theirs

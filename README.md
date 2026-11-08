@@ -25,6 +25,8 @@ long video ──► Whisper ──► AI picks highlights ──► face-tracki
 3. Unzip this folder anywhere and **double-click `Start FreeOpusClip.bat`**.
    The first time it installs what it needs (a few minutes). Then the app opens in your browser.
 
+**Updating:** double-click **`Update FreeOpusClip.bat`**: it fetches the latest version over this folder (your projects are kept, they live in your own FreeOpusClip folder).
+
 **Mac / Linux:** install ffmpeg (`brew install ffmpeg` / `sudo apt install ffmpeg`), then run `./start.sh`.
 
 In the app: drop a video in (or paste a YouTube link), click **Get clips**, wait for the progress bar,
