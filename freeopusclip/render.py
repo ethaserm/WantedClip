@@ -52,8 +52,8 @@ def _compose_fit(frame: np.ndarray, out_w: int, out_h: int) -> np.ndarray:
     x0, y0 = (w - cw) // 2, (h - ch) // 2
     small = cv2.resize(frame[y0:y0 + ch, x0:x0 + cw], (max(2, out_w // 8), max(2, out_h // 8)),
                        interpolation=cv2.INTER_AREA)
-    small = cv2.GaussianBlur(small, (0, 0), 3)
-    canvas = (cv2.resize(small, (out_w, out_h), interpolation=cv2.INTER_LINEAR) * 0.55).astype(np.uint8)
+    small = cv2.convertScaleAbs(cv2.GaussianBlur(small, (0, 0), 3), alpha=0.55)   # dim the tiny picture, not the big one
+    canvas = cv2.resize(small, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
     fh = int(round(h * out_w / w))
     fg = cv2.resize(frame, (out_w, fh), interpolation=cv2.INTER_AREA if w > out_w else cv2.INTER_LINEAR)
     top = (out_h - fh) // 2
@@ -206,7 +206,7 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
                                              interpolation=cv2.INTER_CUBIC if up else cv2.INTER_AREA)
                         if logo is not None:
                             apply_logo(out, logo)
-                        encoder.stdin.write(out.tobytes())
+                        encoder.stdin.write(np.ascontiguousarray(out).data)
                         written += 1
                         if on_progress and written % 8 == 0:
                             on_progress(written / n_frames)  # may raise to cancel; the finally below cleans up
