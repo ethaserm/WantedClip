@@ -138,3 +138,29 @@ def test_rendered_logo_appears_on_every_frame_where_asked(tmp_path):
     render_clip(str(video), probe(str(video)), Clip(0.0, 10.0, 50), [], ghost, work,
                 RenderOptions(brand={"logo": True}, **{**kw, "logo": str(tmp_path / "gone.png")}), None, "ghost")
     assert probe(str(ghost)).has_audio
+
+
+# ---------------------------------------------------------------- whole screen on black, with a title above
+
+@needs_ass
+def test_letterbox_layout_shows_the_whole_picture_on_black_with_a_title_on_top(tmp_path):
+    video = _solid_video(tmp_path, colour="blue")                         # a 16:9 picture, all blue
+    work = tmp_path / "w"
+    work.mkdir()
+    out = tmp_path / "lb.mp4"
+    r = render_clip(str(video), probe(str(video)), Clip(0.0, 10.0, 50, hook="BIG TITLE UP HERE"), [], out, work,
+                    RenderOptions(size=(360, 640), reframe="letterbox", caption_style="none", hook=True), None, "lb")
+    assert r.mode == "letterbox"
+    for t in (1.0, 8.5):                                                  # the title stays for the whole clip, not just 3 s
+        f = _frame(out, t)
+        h, w = f.shape[:2]
+        middle = f[h // 2]
+        assert (middle[:, 0] > 150).mean() > 0.95 and (middle[:, 2] < 60).all()       # the full-width blue picture in the middle
+        assert f[int(h * 0.02)].max() < 30 and f[-5].max() < 30                       # black at the very top and bottom
+        top_area = f[int(h * 0.04):int(h * 0.30)]
+        assert (top_area.min(axis=2) > 200).sum() > 100                              # white title letters in the black space above
+    # the picture is not cropped: its height is exactly 16:9 of the full width
+    f = _frame(out, 1.0)
+    col = f[:, f.shape[1] // 2, 0]
+    rows = (col > 150).nonzero()[0]
+    assert abs((rows.max() - rows.min() + 1) - 360 * 9 / 16) < 6

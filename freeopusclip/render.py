@@ -106,6 +106,26 @@ def _audio_graph(pieces: list[tuple[float, float]], clip_start: float, tightened
     return ";".join(parts) if parts else None
 
 
+def _compose_letterbox(frame: np.ndarray, out_w: int, out_h: int) -> np.ndarray:
+    """The whole picture, uncropped, in the middle of a plain black canvas (room for a title above it)."""
+    h, w = frame.shape[:2]
+    k = min(out_w / w, out_h / h)
+    nw, nh = max(2, int(round(w * k))), max(2, int(round(h * k)))
+    canvas = np.zeros((out_h, out_w, 3), np.uint8)
+    x, y = (out_w - nw) // 2, (out_h - nh) // 2
+    canvas[y:y + nh, x:x + nw] = cv2.resize(frame, (nw, nh), interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_LINEAR)
+    return canvas
+
+
+def layout_look(mode: str, design: dict | None) -> tuple[dict | None, bool]:
+    """The whole-screen-on-black layout shows the hook as a white title in the black space above the picture,
+    for the whole clip. Anything the user set in the designer still wins. Returns (design, title_all_clip)."""
+    if mode != "letterbox":
+        return design, False
+    look = {"hook_bg": "#000000", "hook_color": "#FFFFFF", "hook_position": "top", **(design or {})}
+    return look, True
+
+
 def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_path: Path,
                 work: Path, opts: RenderOptions, detector: FaceDetector | None, name: str,
                 log=print, on_progress=None) -> Rendered:
@@ -135,9 +155,10 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
     vf = None
     if use_captions or use_hook or use_bar:
         cw = caption_words if use_captions else []
+        design, title_all_clip = layout_look(plan.mode, opts.design)
         (work / ass_name).write_text(
             build_ass(cw, dur, opts.size, opts.caption_style if use_captions else "pop", opts.font,
-                      hook=clip.hook if use_hook else "", design=opts.design,
+                      hook=clip.hook if use_hook else "", hook_seconds=dur if title_all_clip else 3.0, design=design,
                       brand=brand if use_bar else None),
             encoding="utf-8",
         )
@@ -185,7 +206,13 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
                         frame = last  # on early EOF repeat the final frame
                         i = first + j  # position on the original clip timeline, which the crop path follows
                         z = float(zooms[min(written, len(zooms) - 1)]) if len(zooms) else 1.0
-                        if plan.mode == "fit":
+                        if plan.mode == "letterbox":
+                            out = _compose_letterbox(frame, out_w, out_h)
+                            if z > 1.001:
+                                zw, zh = int(out_w / z), int(out_h / z)
+                                zx, zy = (out_w - zw) // 2, (out_h - zh) // 2
+                                out = cv2.resize(out[zy:zy + zh, zx:zx + zw], (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+                        elif plan.mode == "fit":
                             out = _compose_fit(frame, out_w, out_h)
                             if z > 1.001:        # zoom the finished picture (the blurred layout has no crop to shrink)
                                 zw, zh = int(out_w / z), int(out_h / z)

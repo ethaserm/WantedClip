@@ -48,6 +48,7 @@ What you can do in it:
   The label on each clip says how many seconds it saved.
 - **Post text:** a short description and hashtags for TikTok, Instagram Reels or YouTube Shorts, one click to copy.
   Uses the AI if you have one, and a simple built-in version if you don't.
+- **Whole screen on black, title on top** (Framing → that option, or `--reframe letterbox` on the command line): the whole picture, uncropped, in the middle of a black canvas, with the clip's hook text as a white title above it for the whole clip. Good for gameplay and trailers. Colours and position can still be changed in Design.
 - **Zoom:** a slow push-in, or a punch-in that changes camera with each sentence (eased, never flutters).
 - **Audio:** **Even out volume** (about -14 LUFS, what the big platforms aim for) and **Background music**: choose one
   track once, and it plays quietly under every clip, ducking while someone talks.

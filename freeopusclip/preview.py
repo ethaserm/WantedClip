@@ -13,7 +13,7 @@ from .captions import build_ass, clip_words
 from .media import ffmpeg_has_filter
 from .reframe import choose_targets, crop_size
 from .winpath import write_image
-from .render import _compose_fit
+from .render import _compose_fit, _compose_letterbox, layout_look
 
 
 def _grab_frame(src: str, ts: float, max_width: int = 1280) -> np.ndarray:
@@ -34,6 +34,8 @@ def frame_for_layout(frame: np.ndarray, size: tuple[int, int], mode: str, detect
     out_w, out_h = size
     fh, fw = frame.shape[:2]
     cw, ch = crop_size(fw, fh, out_w, out_h)
+    if mode == "letterbox":
+        return _compose_letterbox(frame, out_w, out_h)
     if mode == "fit":
         return _compose_fit(frame, out_w, out_h)
     x0, y0 = (fw - cw) // 2, (fh - ch) // 2
@@ -76,10 +78,11 @@ def render_preview(src: str, clip, words: list[dict], *, t: float | None, size: 
         prepared = prepare_logo(logo, size, b)
         if prepared is not None:
             frame = apply_logo(frame, prepared)
+    design, title_all_clip = layout_look(mode, design)
     show_captions = caption_style != "none"
     ass = build_ass(clip_words(words, clip.start, clip.end) if show_captions else [], dur, size,
                     caption_style if show_captions else "pop", font, hook=clip.hook if hook_on else "",
-                    design=design, brand=b if (b and b["bar"]) else None)
+                    hook_seconds=dur if title_all_clip else 3.0, design=design, brand=b if (b and b["bar"]) else None)
     with tempfile.TemporaryDirectory(prefix="foc_preview_") as tmp:
         folder = Path(tmp)
         if not write_image(folder / "frame.png", frame):

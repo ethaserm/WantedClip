@@ -3,7 +3,7 @@
 LENGTHS = {"short": (10, 30), "medium": (20, 60), "long": (45, 90), "extra": (75, 180)}
 WHISPER = ("tiny", "base", "small", "medium", "large-v3")
 CAPTION_STYLES = ("pop", "green", "minimal", "none")
-REFRAMES = ("auto", "face", "center", "fit")
+REFRAMES = ("auto", "face", "center", "fit", "letterbox")
 RESOLUTIONS = {"1080": (1080, 1920), "720": (720, 1280)}
 from .tighten import TIGHTEN  # noqa: E402,F401  ("off", "natural", "tight")
 from .zoom import ZOOMS  # noqa: E402,F401  ("off", "subtle", "dynamic")

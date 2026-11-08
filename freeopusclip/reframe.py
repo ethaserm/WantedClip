@@ -193,7 +193,7 @@ def smooth_path(targets, n_frames: int, fps: float, crop_len: float, lo: float, 
 
 @dataclass
 class CropPlan:
-    mode: str            # "face" | "center" | "fit"
+    mode: str            # "face" | "center" | "fit" | "letterbox"
     cw: int
     ch: int
     x0: np.ndarray       # per-frame top-left of the crop window (source pixels)
@@ -209,8 +209,8 @@ def plan_reframe(src: str, info: VideoInfo, start: float, dur: float, fps: int, 
     cx0, cy0 = (info.width - cw) // 2, (info.height - ch) // 2
     static = CropPlan("center", cw, ch, np.full(n, cx0), np.full(n, cy0))
 
-    if mode == "fit":
-        return CropPlan("fit", cw, ch, static.x0, static.y0)
+    if mode in ("fit", "letterbox"):
+        return CropPlan(mode, cw, ch, static.x0, static.y0)
     if mode == "center" or (info.width - cw < 4 and info.height - ch < 4):
         return static
     if detector is None:  # asked for face tracking but no detector could be loaded
