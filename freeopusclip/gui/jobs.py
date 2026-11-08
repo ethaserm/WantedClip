@@ -30,6 +30,12 @@ def download_message(raw: str, browser: str = "") -> str:
     text = re.sub(r"\x1b\[[0-9;]*m|\[[0-9;]*m", "", raw).replace("ERROR:", "").strip()
     low = text.lower()
     if "confirm your age" in low or "age-restricted" in low or "sign in to confirm" in low:
+        if browser == "cookies.txt":
+            return ("This video is age-restricted. The app used your cookies.txt, but YouTube still said no. The usual "
+                    "reasons: the file is out of date (YouTube retires exported logins within hours or days), or this "
+                    "YouTube account isn't age-verified, so even Chrome can't play the video. Check that the video plays "
+                    "in Chrome while signed in. Then export a new cookies.txt from a Private (Incognito) window where you "
+                    "just signed in to YouTube, replace the old file, and try again. Or drag in a video file instead.")
         if browser:
             return (f"This video is age-restricted. The app tried your {browser} login but it didn't work. Close "
                     f"{browser} completely and try again, or pick another browser in Settings, or download the video "
@@ -222,6 +228,8 @@ class Manager:
                 "restrictfilenames": True, "progress_hooks": [hook], "quiet": True, "noprogress": True}
         browser = self.store.settings().get("cookies_browser") or ""
         cookie_file = self.store.root / "cookies.txt"
+        used = "cookies.txt" if cookie_file.is_file() else browser
+        log(f"Download login: {used or 'none'} (looked for {cookie_file})")
         if cookie_file.is_file():       # an exported cookies.txt is the most reliable way to be "signed in"
             opts["cookiefile"] = str(cookie_file)
         elif browser:                   # otherwise borrow a browser's YouTube login
@@ -231,7 +239,7 @@ class Manager:
                 info = ydl.extract_info(url, download=True)
                 path = Path(ydl.prepare_filename(info)).with_suffix(".mp4")
         except yt_dlp.utils.DownloadError as e:
-            raise SystemExit(download_message(str(e), browser)) from e
+            raise SystemExit(download_message(str(e), used)) from e
         if not path.exists():
             files = sorted(dest.glob("*"), key=lambda f: f.stat().st_size, reverse=True)
             if not files:

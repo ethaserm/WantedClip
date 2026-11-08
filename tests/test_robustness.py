@@ -64,3 +64,8 @@ def test_a_video_with_no_speech_at_all_still_says_so(api, tmp_path, monkeypatch)
 def test_a_locked_browser_cookie_file_is_explained():
     msg = download_message("ERROR: Could not copy Chrome cookie database. See https://github.com/yt-dlp/yt-dlp/issues/7271", "chrome")
     assert "Firefox" in msg and "cookies.txt" in msg and "github" not in msg
+
+
+def test_the_message_says_when_the_cookies_file_was_the_login_that_failed():
+    msg = download_message(AGE, "cookies.txt")
+    assert "cookies.txt" in msg and "Incognito" in msg and "age-verified" in msg and "Close" not in msg
