@@ -403,6 +403,8 @@ function homeView() {
       cards.length ? h('div', { class: 'projects' }, cards) : h('div', { class: 'empty' }, 'Nothing here yet. Add your first video above.'));
   }
 
+  const onVisible = () => { if (!document.hidden) refreshProjects(); };
+
   return {
     root,
     async start() {
@@ -410,8 +412,9 @@ function homeView() {
       try { state.looks = (await api('GET', '/api/brand')).looks || []; } catch (e) { state.looks = []; }
       render(); refreshProjects();
       timer = setInterval(refreshProjects, 2000);
+      document.addEventListener('visibilitychange', onVisible);
     },
-    destroy() { dead = true; clearInterval(timer); },
+    destroy() { dead = true; clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); },
   };
 }
 
@@ -1154,6 +1157,9 @@ function projectView(pid) {
 
   function paint() { paintHead(); paintStatus(); paintToolbar(); paintCards(); }
 
+  // Chrome slows or freezes timers in background tabs: catch up the moment this tab is shown again
+  const onVisible = () => { if (!document.hidden) tick(); };
+
   async function tick() {
     if (dead || busyFetch || !p) return;
     if (!running(p) && !p.clips.some((c) => c.render === 'queued' || c.render === 'rendering')) return;
@@ -1181,8 +1187,9 @@ function projectView(pid) {
       paint();
       loadBrand();
       timer = setInterval(tick, 1000);
+      document.addEventListener('visibilitychange', onVisible);
     },
-    destroy() { dead = true; clearInterval(timer); },
+    destroy() { dead = true; clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); },
   };
 }
 
