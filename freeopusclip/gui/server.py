@@ -43,6 +43,7 @@ from ..media import ffmpeg_has_filter, grab_frame, make_thumb, probe, probe_audi
 from ..subtitles import build_cues, to_srt, to_vtt
 from ..tighten import caption_timeline
 from . import jobs
+from .fetcher import Fetcher, QUALITIES
 from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER, ZOOMS,
                     Store, render_signature)
 
@@ -84,6 +85,7 @@ class App:
                  max_upload_mb: int | None = None):
         self.store = store or Store()
         self.manager = jobs.Manager(self.store)
+        self.fetcher = Fetcher(self.store)
         self.token = secrets.token_urlsafe(16)
         self.password = password or None
         self.public = bool(public)
@@ -679,6 +681,58 @@ class Handler(BaseHTTPRequestHandler):
         store.update(pid, lambda q: q.update(export=new))
         self._json(self.app.serialize(store.get(pid)))
 
+    # -- api: the downloader (save a video or its sound from a link; nothing is clipped)
+    def _local_only(self) -> None:
+        if self.app.public:
+            raise ApiError(501, "The downloader is only available in the version on your own computer.")
+
+    def h_downloads_list(self, qs):
+        self._local_only()
+        items = self.app.fetcher.items()
+        for it in items:
+            it["path"] = str(self.app.fetcher.dir / it["id"] / it["file"]) if it["status"] == "done" and it["file"] else ""
+        self._json({"items": items, "folder": str(self.app.fetcher.dir),
+                    "qualities": list(QUALITIES)})
+
+    def h_downloads_add(self, qs):
+        self._local_only()
+        body = self._body()
+        urls = body.get("urls") if isinstance(body.get("urls"), list) else [body.get("url")]
+        urls = [u for u in urls if isinstance(u, str)]
+        added = self.app.fetcher.add(urls, str(body.get("quality") or "best"))
+        if not added:
+            raise ApiError(400, "Paste a link that starts with https:// (one per line, up to 10).")
+        self._json({"items": self.app.fetcher.items()}, 201)
+
+    def _download_item(self, did: str) -> dict:
+        self._local_only()
+        it = self.app.fetcher.get(did)
+        if it is None:
+            raise ApiError(404, "No such download.")
+        return it
+
+    def h_download_cancel(self, qs, did):
+        self._download_item(did)
+        self.app.fetcher.cancel(did)
+        self._json({"ok": True})
+
+    def h_download_delete(self, qs, did):
+        self._download_item(did)
+        self.app.fetcher.remove(did, delete_file=(qs.get("file") or [""])[0] == "1")
+        self._json({"items": self.app.fetcher.items()})
+
+    def h_download_open(self, qs, did):
+        self._download_item(did)
+        _open_folder(self.app.fetcher.dir / did)
+        self._json({"ok": True})
+
+    def h_media_download(self, qs, did):
+        self._download_item(did)
+        f = self.app.fetcher.file_path(did)
+        if f is None:
+            raise ApiError(404, "That download isn't finished or the file is gone.")
+        self._send_file(f, download=f.name, cache="no-store")
+
     # -- api: projects
     def h_projects_list(self, qs):
         self._json([self.app.summary(p) for p in self.app.store.all()])
@@ -1204,6 +1258,12 @@ ROUTES = [
     ("POST", re.compile(r"/api/browse"), Handler.h_browse),
     ("POST", re.compile(r"/api/upload"), Handler.h_upload),
     ("POST", re.compile(r"/api/open-folder"), Handler.h_open_root),
+    ("GET", re.compile(r"/api/downloads"), Handler.h_downloads_list),
+    ("POST", re.compile(r"/api/downloads"), Handler.h_downloads_add),
+    ("POST", re.compile(rf"/api/downloads/{PID}/cancel"), Handler.h_download_cancel),
+    ("POST", re.compile(rf"/api/downloads/{PID}/open-folder"), Handler.h_download_open),
+    ("DELETE", re.compile(rf"/api/downloads/{PID}"), Handler.h_download_delete),
+    ("GET", re.compile(rf"/media/downloads/{PID}/file"), Handler.h_media_download),
     ("GET", re.compile(r"/api/brand"), Handler.h_brand_get),
     ("POST", re.compile(r"/api/music"), Handler.h_music_post),
     ("DELETE", re.compile(r"/api/music"), Handler.h_music_delete),

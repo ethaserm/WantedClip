@@ -242,3 +242,12 @@ def test_music_and_logo_uploads_respect_the_site_size_limit(site, monkeypatch):
     assert site.call("POST", "/api/music?name=a.mp3", raw_body=big)[0] == 413
     assert site.call("POST", "/api/logo?name=a.png", raw_body=b"y" * 5000)[0] == 413           # logos have their own, smaller, limit
     assert site.call("POST", "/api/logo?name=a.png", raw_body=b"not a picture")[0] == 400
+
+
+def test_the_downloader_is_not_offered_on_the_website(site):
+    site.login()
+    assert site.call("GET", "/api/downloads")[0] == 501
+    assert site.call("POST", "/api/downloads", {"urls": ["https://youtu.be/a"]})[0] == 501
+    for method, path in (("GET", "/api/downloads"), ("POST", "/api/downloads"), ("DELETE", "/api/downloads/0123456789"),
+                         ("GET", "/media/downloads/0123456789/file")):
+        assert site.call(method, path, {}, cookie=False)[0] == 401, (method, path)

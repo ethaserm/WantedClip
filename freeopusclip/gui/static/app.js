@@ -1220,13 +1220,74 @@ function previewSource(pid, clip) {
   const m = openModal(h('div', {}, h('div', { class: 'mhead' }, h('h2', {}, 'Preview the cut'), h('button', { class: 'btn icon ghost', onclick: () => m.close() }, icon('x'))), v, note), { wide: true, onClose: () => { v.pause(); v.removeAttribute('src'); v.load(); } });
 }
 
+/* ------------------------------------------------------------------ downloader */
+const DL_QUALITIES = [['best', 'Best quality (up to 1080p video)'], ['720', 'Smaller (720p video)'], ['480', 'Smallest (480p video)'], ['audio', 'Sound only (mp3)']];
+function downloadView() {
+  let dead = false, timer = null, items = [], folder = '';
+  const root = h('div', { class: 'page' });
+  const links = h('textarea', { class: 'multi', rows: 3, placeholder: 'Paste one or more YouTube links, one per line', 'aria-label': 'Links to download' });
+  const quality = selectField('Quality', DL_QUALITIES, 'best', () => {});
+  const list = h('div');
+  const go = h('button', { class: 'btn primary', id: 'dl-go', onclick: async () => {
+    const urls = links.value.split(/\s+/).filter(Boolean);
+    if (!urls.length) return toast('Paste a link first.', true);
+    try {
+      const r = await api('POST', '/api/downloads', { urls, quality: quality.querySelector('select').value });
+      items = r.items; links.value = ''; paint(); toast('Downloading...');
+    } catch (e) { toast(e.message, true); }
+  } }, icon('download', 17), 'Download');
+  async function load() { try { const r = await api('GET', '/api/downloads'); items = r.items; folder = r.folder; paint(); } catch (e) { fill(list, h('div', { class: 'err' }, icon('alert', 22), h('div', {}, e.message))); } }
+  const fmtSize = (b) => (b > 1e9 ? (b / 1e9).toFixed(1) + ' GB' : (b / 1e6).toFixed(1) + ' MB');
+  function row(it) {
+    const active = it.status === 'queued' || it.status === 'downloading';
+    const bar = h('div', { class: 'bar' }, h('i', { style: { width: Math.round((it.progress || 0) * 100) + '%' } }));
+    const status = it.status === 'done' ? h('span', { class: 'tag good' }, icon('check', 13), `Done · ${fmtSize(it.size)}`)
+      : it.status === 'error' ? h('span', { class: 'tag bad' }, 'Failed')
+        : it.status === 'cancelled' ? h('span', { class: 'tag' }, 'Cancelled') : h('span', { class: 'tag' }, it.message || 'Waiting...');
+    return h('div', { class: 'dl-item' },
+      h('div', { class: 't' }, it.title || it.url), h('div', { class: 'u' }, it.url + '  ·  ' + (DL_QUALITIES.find(([k]) => k === it.quality) || ['', it.quality])[1]),
+      active ? bar : null, h('div', {}, status),
+      it.status === 'error' ? h('div', { class: 'hint', style: { color: 'var(--bad)' } }, it.error) : null,
+      h('div', { class: 'dl-actions' },
+        it.status === 'done' && it.quality !== 'audio' ? h('button', { class: 'btn small primary', onclick: async () => {
+          try { const p = await api('POST', '/api/projects', { path: it.path, title: it.title, options: {} }); location.hash = '#/p/' + p.id; } catch (e) { toast(e.message, true); }
+        } }, icon('scissors', 14), 'Make clips from this') : null,
+        it.status === 'done' ? h('a', { class: 'btn small', href: mediaUrl(`/media/downloads/${it.id}/file`), download: '' }, icon('download', 14), 'Save a copy') : null,
+        it.status === 'done' ? h('button', { class: 'btn small', onclick: () => api('POST', `/api/downloads/${it.id}/open-folder`, {}).catch((e) => toast(e.message, true)) }, icon('folder', 14), 'Show in folder') : null,
+        active ? h('button', { class: 'btn small', onclick: () => api('POST', `/api/downloads/${it.id}/cancel`, {}).catch((e) => toast(e.message, true)) }, 'Cancel') : null,
+        !active ? h('button', { class: 'btn small ghost danger', title: 'Remove from the list' + (it.status === 'done' ? ' and delete the file' : ''), onclick: async () => {
+          if (it.status === 'done' && !confirm('Remove this from the list and delete the downloaded file?')) return;
+          try { const r = await api('DELETE', `/api/downloads/${it.id}` + (it.status === 'done' ? '?file=1' : '')); items = r.items; paint(); } catch (e) { toast(e.message, true); }
+        } }, icon('trash', 14), 'Remove') : null));
+  }
+  function paint() {
+    fill(list, items.length ? items.map(row) : h('div', { class: 'empty' }, 'Nothing downloaded yet. Paste a link above.'));
+  }
+  root.append(
+    h('div', { class: 'section-title' }, h('h2', {}, 'Downloader')),
+    h('p', { class: 'hint' }, 'Save a video (or just its sound) from a link to this computer. Nothing is clipped until you choose "Make clips". Private, members-only and age-restricted videos can\'t be downloaded.'),
+    h('div', { class: 'card', style: { padding: '16px', display: 'grid', gap: '12px' } }, links, quality, h('div', {}, go)),
+    h('div', { class: 'section-title' }, h('h2', {}, 'Your downloads')), h('div', { class: 'card', style: { padding: '4px 16px' } }, list));
+  return {
+    root,
+    async start() {
+      await load();
+      timer = setInterval(() => { if (!dead && (document.hidden === false) && items.some((i) => i.status === 'queued' || i.status === 'downloading')) load(); }, 1000);
+    },
+    destroy() { dead = true; clearInterval(timer); },
+  };
+}
+
 /* ------------------------------------------------------------------ router */
 let view = null;
 async function route() {
   if (view && view.destroy) view.destroy();
   if (!lastStatus) await refreshStatus();  // pages adapt to the website version, so know which one this is
   const m = location.hash.match(/^#\/p\/([0-9a-f]{10})/);
-  view = m ? projectView(m[1]) : homeView();
+  view = m ? projectView(m[1]) : location.hash.startsWith('#/download') && !isPublic() ? downloadView() : homeView();
+  document.getElementById('nav-download').style.display = isPublic() ? 'none' : '';
+  document.getElementById('nav-download').classList.toggle('on', location.hash.startsWith('#/download'));
+  document.getElementById('nav-projects').classList.toggle('on', !location.hash.startsWith('#/download'));
   $app.replaceChildren(view.root);
   window.scrollTo(0, 0);
   view.start();

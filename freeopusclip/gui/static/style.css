@@ -246,3 +246,10 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .pick{position:absolute;top:12px;right:14px;z-index:2;display:flex;align-items:center;padding:5px;border-radius:8px;cursor:pointer;background:rgba(10,10,20,.55)}
 .pick input,.pickall input{width:17px;height:17px;accent-color:#8f7bff;cursor:pointer;margin:0}
 .pickall{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--muted);cursor:pointer;user-select:none}
+
+.topnav{display:flex;gap:6px;margin-left:22px}
+.topnav a{color:var(--muted);text-decoration:none;font-weight:600;font-size:14px;padding:7px 12px;border-radius:10px}
+.topnav a:hover{color:var(--text)}.topnav a.on{color:var(--text);background:rgba(124,92,255,.18)}
+.dl-item{display:grid;gap:8px;padding:14px 0;border-bottom:1px solid var(--border)}.dl-item:last-child{border:0}
+.dl-item .t{font-weight:700;overflow-wrap:anywhere}.dl-item .u{font-size:12.5px;color:var(--muted);overflow-wrap:anywhere}
+.dl-actions{display:flex;gap:8px;flex-wrap:wrap}
