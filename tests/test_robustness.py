@@ -44,21 +44,29 @@ def test_a_short_video_with_nothing_standing_out_becomes_one_clip(api, tmp_path,
                     "-c:a", "aac", str(f)], check=True)
     words = [{"w": w, "s": 2.0 + i * 0.5, "e": 2.4 + i * 0.5} for i, w in enumerate("this is a very short trailer".split())]
     monkeypatch.setattr(pipeline, "transcribe", lambda *a, **k: {"language": "en", "duration": 25.0, "model": "base", "words": words})
-    pid = create(api, f, auto_render=False, n=3, length="long", llm="none")          # 45-90 s clips asked for in a 25 s video
+    pid = create(api, f, auto_render=False, n=3, length="long", llm="none", pick="text")   # 45-90 s clips asked for in a 25 s video
     p = api.wait(pid, lambda p: p["status"] in ("ready", "error"))
     assert p["status"] == "ready" and len(p["clips"]) == 1
     c = p["clips"][0]
     assert c["start"] < 2.0 and 4.0 < c["end"] < 6.5 and c["title"]
+    # left on automatic, so few words means the video itself is looked at: the whole short video is offered as one clip
+    pid = create(api, f, auto_render=False, n=3, length="long", llm="none", pick="auto")
+    p = api.wait(pid, lambda p: p["status"] in ("ready", "error"))
+    assert p["status"] == "ready" and len(p["clips"]) == 1 and p["clips"][0]["scorer"] == "action", p.get("error")
+    assert p["clips"][0]["end"] - p["clips"][0]["start"] > 15
 
 
-def test_a_video_with_no_speech_at_all_still_says_so(api, tmp_path, monkeypatch):
+def test_a_video_with_no_speech_is_clipped_by_action_unless_words_are_demanded(api, tmp_path, monkeypatch):
     f = tmp_path / "quiet.mp4"
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=15:duration=8",
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", str(f)], check=True)
     monkeypatch.setattr(pipeline, "transcribe", lambda *a, **k: {"language": "en", "duration": 8.0, "model": "base", "words": []})
-    pid = create(api, f, auto_render=False, n=1)
+    pid = create(api, f, auto_render=False, n=1, pick="text")                       # choosing "what is said" needs speech
     p = api.wait(pid, lambda p: p["status"] in ("ready", "error"))
     assert p["status"] == "error" and "No speech" in p["error"]
+    pid = create(api, f, auto_render=False, n=1, pick="auto")                       # automatic: a silent video is judged by its picture and sound
+    p = api.wait(pid, lambda p: p["status"] in ("ready", "error"))
+    assert p["status"] == "ready" and len(p["clips"]) == 1 and p["clips"][0]["scorer"] == "action", p.get("error")
 
 
 def test_a_locked_browser_cookie_file_is_explained():

@@ -77,10 +77,10 @@ def moment_around(words: list[dict], start: float, end: float, min_s: float = 20
 
 
 def more_clips(words: list[dict], existing: list[Clip], duration: float, n: int, min_s: float, max_s: float,
-               llm=None, focus: str = "", log=print, on_progress=None) -> list[Clip]:
+               llm=None, focus: str = "", log=print, on_progress=None, finder=None) -> list[Clip]:
     """Up to n new clips that don't overlap the ones already chosen (best first)."""
     wanted = n + len(existing) + 4          # ask for extra: some will land on top of the existing clips
-    candidates = find_highlights(words, duration, wanted, min_s, max_s, llm, focus, log=log, on_progress=on_progress)
+    candidates = finder(wanted) if finder else find_highlights(words, duration, wanted, min_s, max_s, llm, focus, log=log, on_progress=on_progress)
     fresh: list[Clip] = []
     for c in candidates:
         if all(_overlap(c, x) <= 0.25 * min(c.duration, x.duration) for x in [*existing, *fresh]):

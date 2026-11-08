@@ -41,10 +41,11 @@ def analyze(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
             find: str = "", whisper_model: str = "small", language: str | None = None,
             device: str = "auto", llm_provider: str = "ollama", llm_model: str | None = None,
             llm_base_url: str | None = None, llm_api_key: str | None = None,
-            redo: bool = False, log=print, progress=None):
+            redo: bool = False, pick: str = "auto", log=print, progress=None):
     """Transcribe the video and pick the best clips. Returns (video_info, words, clips).
 
     progress(stage, fraction, message) is called with stage 'transcribe' or 'highlights'.
+    pick: 'text' (read the words), 'action' (fast cuts and loud sound), or 'auto' (action when the video has little talking).
     """
     require_ffmpeg()
     info = probe(video)
@@ -70,7 +71,7 @@ def analyze(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
         transcript.update(source=source_key, requested_language=language)
         t_path.write_text(json.dumps(transcript, ensure_ascii=False), encoding="utf-8")
     words = transcript["words"]
-    if not words:
+    if not words and pick == "text":
         raise SystemExit("No speech was found in this video, so there is nothing to clip.")
 
     # 2. highlights (cached so you can hand-edit highlights.json and re-run)
@@ -82,8 +83,11 @@ def analyze(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
     except LLMError as e:
         log(f"! LLM unavailable: {e}\n  Using the built-in heuristic scorer instead.")
         llm = None
+    use_action = resolve_pick(pick, words, info.duration or transcript.get("duration", 0))
+    if use_action:
+        log("Picking moments by fast cuts and loud sound (little of this video is talking).")
     params = {"n": n, "min_s": min_s, "max_s": max_s, "find": find,
-              "scorer": llm.name if llm else "heuristic", "whisper": whisper_model}
+              "scorer": "action" if use_action else (llm.name if llm else "heuristic"), "whisper": whisper_model}
     h_path = out / "highlights.json"
     saved = None if redo else _load_json(h_path)
     if saved and saved.get("params") == params:
@@ -92,11 +96,18 @@ def analyze(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
         _emit(progress, "highlights", 1.0, "Using the saved clip list")
     else:
         log(f"Finding highlights ({params['scorer']})...")
+        if use_action:
+            from .action import find_action_clips
+            clips = find_action_clips(video, info.duration or transcript.get("duration", 0), n, min_s, max_s, words, log=log,
+                                      on_progress=lambda f: _emit(progress, "highlights", f, "Looking for the most exciting moments"))
+        else:
+            clips = None
         _emit(progress, "highlights", 0.0,
               "Asking the AI for the best moments" if llm else "Scoring the best moments")
-        clips = find_highlights(
-            words, info.duration or transcript.get("duration", 0), n, min_s, max_s, llm, find,
-            log=log, on_progress=lambda f: _emit(progress, "highlights", f, "Asking the AI for the best moments"))
+        if clips is None:
+            clips = find_highlights(
+                words, info.duration or transcript.get("duration", 0), n, min_s, max_s, llm, find,
+                log=log, on_progress=lambda f: _emit(progress, "highlights", f, "Asking the AI for the best moments"))
         h_path.write_text(json.dumps({"params": params, "clips": [c.to_dict() for c in clips]},
                                      indent=2, ensure_ascii=False), encoding="utf-8")
     if not clips:    # a short video (or one with little speech): offer the whole thing as one clip
@@ -116,6 +127,14 @@ def analyze(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
     for i, c in enumerate(clips, 1):
         log(f"  {i}. [{fmt_ts(c.start)}-{fmt_ts(c.end)}] {c.duration:4.0f}s  score {c.score:>5.1f}  {c.title}")
     return info, words, clips
+
+
+def resolve_pick(pick: str, words: list[dict], duration: float) -> bool:
+    """True if moments should be picked by action (cuts and loudness) rather than by the words."""
+    from .action import mostly_silent_of_speech
+    if pick == "action":
+        return True
+    return pick == "auto" and mostly_silent_of_speech(words, duration)
 
 
 def get_detector(reframe: str, log=print):
@@ -189,11 +208,11 @@ def process(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
             reframe: str = "auto", size: tuple[int, int] = (1080, 1920), caption_style: str = "pop",
             font: str = "Arial", hook: bool = True, dry_run: bool = False, redo: bool = False,
             tighten: str = "off", normalize: bool = False, music: str | None = None,
-            music_volume: int = 20, zoom: str = "off", both_layouts: bool = False, log=print) -> list[dict]:
+            music_volume: int = 20, zoom: str = "off", both_layouts: bool = False, pick: str = "auto", log=print) -> list[dict]:
     info, words, clips = analyze(
         video, out_dir, n=n, min_s=min_s, max_s=max_s, find=find, whisper_model=whisper_model,
         language=language, device=device, llm_provider=llm_provider, llm_model=llm_model,
-        llm_base_url=llm_base_url, llm_api_key=llm_api_key, redo=redo, log=log)
+        llm_base_url=llm_base_url, llm_api_key=llm_api_key, redo=redo, pick=pick, log=log)
     out = Path(out_dir)
     if dry_run:
         log(f"\nDry run: wrote {out / 'highlights.json'}. Remove --dry-run to render.")

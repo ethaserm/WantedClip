@@ -362,6 +362,7 @@ function homeView() {
         (() => { const f = h('input', { type: 'text', maxlength: 200, placeholder: 'e.g. funny moments, money advice, the story about...', value: o.find || '' }); f.addEventListener('input', () => { o.find = f.value; }); return f; })(),
         h('div', { class: 'hint' }, 'Only used when a Smart option is on.')),
       h('div', { class: 'field wide' }, h('label', {}, 'Caption style'), styles.el),
+      selectField('Pick moments by', [['auto', 'Automatic (by action if there is little talking)'], ['text', 'What is said'], ['action', 'Action: fast cuts and loud sound']], o.pick || 'auto', (v) => { o.pick = v; }, 'Trailers and gameplay work best with action.'),
       selectField('Framing', REFRAMES, o.reframe, (v) => { o.reframe = v; }),
       selectField('Format', FORMATS, o.format || 'vertical', (v) => { o.format = v; }),
       selectField('Tighten', TIGHTENS, o.tighten || 'off', (v) => { o.tighten = v; }, 'Cut "um"s and long pauses so clips move faster.'),

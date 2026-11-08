@@ -53,6 +53,7 @@ PID = r"([0-9a-f]{10})"
 MAX_JSON = 1_000_000
 EXPORT_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "normalize", "music", "music_volume")
 MAX_CLIPS = 60
+PICKS = ("auto", "text", "action")
 COOKIE_BROWSERS = ("", "chrome", "edge", "firefox", "brave", "opera", "vivaldi")
 MUSIC_TYPES = (".mp3", ".m4a", ".aac", ".wav", ".ogg", ".oga", ".flac", ".opus")
 MAX_MUSIC = 60 * 1024 * 1024
@@ -200,7 +201,7 @@ def clean_options(o: dict, base: dict) -> dict:
     s = {k: v for k, v in base.items() if k != "groq_key"}
     for key, allowed in (("whisper", WHISPER), ("llm", LLMS), ("caption_style", CAPTION_STYLES),
                          ("reframe", REFRAMES), ("length", LENGTHS), ("res", RESOLUTIONS), ("format", FORMATS),
-                         ("tighten", TIGHTEN), ("zoom", ZOOMS)):
+                         ("tighten", TIGHTEN), ("zoom", ZOOMS), ("pick", PICKS)):
         if o.get(key) in allowed:
             s[key] = o[key]
     if isinstance(o.get("n"), (int, float)) and not isinstance(o.get("n"), bool):

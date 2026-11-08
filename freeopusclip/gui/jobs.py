@@ -248,8 +248,12 @@ class Manager:
                 raise Cancelled()
             self._set(pid, progress=0.05 + 0.9 * frac, message="Asking the AI about more moments")
 
+        finder = None
+        if p.get("source") and pipeline.resolve_pick(s.get("pick", "auto"), words, p.get("duration") or 0):
+            from ..action import find_action_clips      # a video with little talking: look for more exciting moments
+            finder = lambda want: find_action_clips(p["source"], p.get("duration") or 0, want, s["min_s"], s["max_s"], words, log=log)  # noqa: E731
         found = moments.more_clips(words, [Clip.from_dict(c) for c in p["clips"]], p.get("duration") or 0,
-                                   arg["n"], s["min_s"], s["max_s"], llm, arg["find"], log, progress)
+                                   arg["n"], s["min_s"], s["max_s"], llm, arg["find"], log, progress, finder=finder)
         if ev.is_set():
             raise Cancelled()
         for c in found:
@@ -307,7 +311,7 @@ class Manager:
             src, str(out), n=s["n"], min_s=s["min_s"], max_s=s["max_s"], find=s.get("find", ""),
             whisper_model=s["whisper"], language=s.get("language") or None,
             device=os.environ.get("FREEOPUSCLIP_DEVICE", "auto"), llm_provider=provider,
-            llm_api_key=key, log=log, progress=progress)
+            llm_api_key=key, pick=s.get("pick", "auto"), log=log, progress=progress)
 
         dicts = [{**c.to_dict(), "render": "none", "pct": 0, "file": None, "layout": None, "error": "",
                   "uid": i + 1} for i, c in enumerate(clips)]
