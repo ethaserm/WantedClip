@@ -59,3 +59,8 @@ def test_a_video_with_no_speech_at_all_still_says_so(api, tmp_path, monkeypatch)
     pid = create(api, f, auto_render=False, n=1)
     p = api.wait(pid, lambda p: p["status"] in ("ready", "error"))
     assert p["status"] == "error" and "No speech" in p["error"]
+
+
+def test_a_locked_browser_cookie_file_is_explained():
+    msg = download_message("ERROR: Could not copy Chrome cookie database. See https://github.com/yt-dlp/yt-dlp/issues/7271", "chrome")
+    assert "Firefox" in msg and "cookies.txt" in msg and "github" not in msg

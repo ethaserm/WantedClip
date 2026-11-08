@@ -36,6 +36,11 @@ def download_message(raw: str, browser: str = "") -> str:
         return ("This video is age-restricted, so YouTube wants you signed in. Open Settings and choose the browser "
                 "where you are signed in to YouTube (\"YouTube login\"), then press Try again. Or download the video "
                 "yourself and drag the file into the app.")
+    if "cookie database" in low or "cookies" in low and "copy" in low or "dpapi" in low or "decrypt" in low:
+        return ("The app couldn't read your browser's saved login (Chrome and Edge lock it while they are open, and "
+                "newer versions encrypt it). Easiest fix: sign in to YouTube in Firefox and choose Firefox in Settings. "
+                "Or export a cookies.txt file with a cookies-export browser extension and save it as cookies.txt in "
+                "your FreeOpusClip folder; the app uses it automatically.")
     if "private video" in low or "members-only" in low or "join this channel" in low:
         return "This video is private or members-only, so it can't be downloaded."
     if "not available" in low or "unavailable" in low:
@@ -215,7 +220,10 @@ class Manager:
                 "outtmpl": str(dest / "%(title).80s [%(id)s].%(ext)s"), "noplaylist": True,
                 "restrictfilenames": True, "progress_hooks": [hook], "quiet": True, "noprogress": True}
         browser = self.store.settings().get("cookies_browser") or ""
-        if browser:      # use the YouTube login of a browser (needed for age-restricted videos)
+        cookie_file = self.store.root / "cookies.txt"
+        if cookie_file.is_file():       # an exported cookies.txt is the most reliable way to be "signed in"
+            opts["cookiefile"] = str(cookie_file)
+        elif browser:                   # otherwise borrow a browser's YouTube login
             opts["cookiesfrombrowser"] = (browser,)
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
