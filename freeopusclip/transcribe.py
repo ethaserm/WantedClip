@@ -1,7 +1,9 @@
 """Speech to text with word-level timestamps (faster-whisper, runs locally)."""
 from __future__ import annotations
 
+import gc
 import re
+import sys
 
 
 def _cuda_available() -> bool:
@@ -10,6 +12,24 @@ def _cuda_available() -> bool:
         return ctranslate2.get_cuda_device_count() > 0
     except Exception:
         return False
+
+
+_gpu_failed = False      # once the graphics card has failed in this session, don't try it again
+
+
+def _cuda_usable() -> bool:
+    """A graphics card that is present AND whose NVIDIA libraries load (and hasn't already failed)."""
+    if _gpu_failed or not _cuda_available():
+        return False
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            from .cuda import preload_pip_cuda_libs
+            preload_pip_cuda_libs()
+            ctypes.WinDLL("cublas64_12.dll")
+        except (OSError, AttributeError):
+            return False
+    return True
 
 
 def decode_audio(path: str):
@@ -83,7 +103,7 @@ def transcribe(path: str, model_size: str = "small", language: str | None = None
         raise SystemExit("faster-whisper is not installed. Run:  pip install faster-whisper")
 
     attempts: list[tuple[str, str]] = []
-    if device in ("auto", "cuda") and _cuda_available():
+    if device in ("auto", "cuda") and _cuda_usable():
         attempts.append(("cuda", "float16"))
     elif device == "cuda":
         log("  (no CUDA GPU found, using CPU)")
@@ -95,6 +115,9 @@ def transcribe(path: str, model_size: str = "small", language: str | None = None
             return _run(path, model_size, language, dev, compute, log, on_progress)
         except Exception as e:  # noqa: BLE001
             if dev == "cuda":
+                global _gpu_failed
+                _gpu_failed = True
+                gc.collect()
                 log(f"  GPU transcription failed ({e}); falling back to CPU. Use --device cpu to skip this.")
                 continue
             text = f"{type(e).__name__}: {e}"

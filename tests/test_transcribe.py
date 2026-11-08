@@ -96,3 +96,35 @@ def test_error_message_only_blames_the_network_when_it_looks_like_the_network(mo
     with pytest.raises(SystemExit) as e:
         tr.transcribe("x.mp4", log=lambda *_: None)
     assert "huggingface" in str(e.value) and "antivirus" in str(e.value)
+
+
+def test_after_the_gpu_fails_once_it_is_not_tried_again(monkeypatch):
+    from freeopusclip import transcribe as tr
+    calls = []
+
+    def fake_run(path, model, lang, device, compute, log, on_progress=None):
+        calls.append(device)
+        if device == "cuda":
+            raise RuntimeError("Library cublas64_12.dll is not found")
+        return {"language": "en", "duration": 1.0, "model": model, "words": []}
+    monkeypatch.setattr(tr, "_gpu_failed", False)
+    monkeypatch.setattr(tr, "_cuda_available", lambda: True)
+    monkeypatch.setattr(tr, "_run", fake_run)
+    tr.transcribe("a.mp4", "base", log=lambda *_: None)
+    tr.transcribe("b.mp4", "base", log=lambda *_: None)
+    assert calls == ["cuda", "cpu", "cpu"]                               # the second video never touches the GPU
+
+
+def test_on_windows_missing_nvidia_libraries_mean_no_gpu_attempt(monkeypatch):
+    import ctypes
+    from freeopusclip import transcribe as tr
+    monkeypatch.setattr(tr, "_gpu_failed", False)
+    monkeypatch.setattr(tr, "_cuda_available", lambda: True)
+    monkeypatch.setattr(tr.sys, "platform", "win32")
+
+    def missing(name):
+        raise OSError("not found")
+    monkeypatch.setattr(ctypes, "WinDLL", missing, raising=False)
+    assert tr._cuda_usable() is False
+    monkeypatch.setattr(ctypes, "WinDLL", lambda name: object(), raising=False)
+    assert tr._cuda_usable() is True
