@@ -103,7 +103,7 @@ def code_cells(nb):
 
 
 def test_notebook_is_valid_and_every_cell_compiles(notebook):
-    assert notebook["nbformat"] == 4 and len(code_cells(notebook)) == 6
+    assert notebook["nbformat"] == 4 and len(code_cells(notebook)) == 7
     for i, src in enumerate(code_cells(notebook), 1):
         compile(src, f"cell{i}", "exec")                   # no syntax errors, no stray magics
         assert not any(line.lstrip().startswith(("!", "%")) for line in src.splitlines())

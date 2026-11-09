@@ -32,7 +32,7 @@ class Context:
 
 def load(app, routes: list, log=print) -> list[dict]:
     """Find and set up the add-ons. Returns [{"name", "js": [...], "css": [...]}] for the page."""
-    if app.public:
+    if app.public and not getattr(app, "tools", False):
         return []
     root = app.store.root / "extras"
     found: list[dict] = []
@@ -57,7 +57,7 @@ def load(app, routes: list, log=print) -> list[dict]:
 
 def file_for(app, name: str, filename: str) -> Path | None:
     """The .js/.css file of an add-on that may be sent to the browser, or None."""
-    if app.public or not NAME.fullmatch(name) or not FILES.fullmatch(filename) or not filename.endswith(SERVED):
+    if (app.public and not getattr(app, "tools", False)) or not NAME.fullmatch(name) or not FILES.fullmatch(filename) or not filename.endswith(SERVED):
         return None
     f = (app.store.root / "extras" / name / filename)
     return f if f.is_file() and f.resolve().parent == (app.store.root / "extras" / name).resolve() else None

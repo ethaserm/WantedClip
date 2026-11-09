@@ -235,9 +235,67 @@ def _show_link(url: str, password: str) -> None:
         print(text)
 
 
+ADDON_NAME = re.compile(r"[a-z0-9_-]{1,40}")
+ADDON_FILE = re.compile(r"[A-Za-z0-9_.-]{1,80}")
+ADDON_TYPES = (".py", ".js", ".css", ".txt", ".json", ".ps1", ".bat")
+
+
+def extract_addon_zip(data: bytes, extras_root: Path, max_bytes: int = 5_000_000) -> list[str]:
+    """Unpack the add-on folders in a zip (like the Today installer) into <home>/extras/<name>/.
+
+    Only plain files directly inside a folder with a simple name are kept: no sub-folders, no odd names or types,
+    nothing that could land outside the extras folder. Returns the add-on names that were installed."""
+    import io
+    import zipfile
+    names: set[str] = set()
+    total = 0
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for info in z.infolist():
+            parts = [p for p in info.filename.replace("\\", "/").split("/") if p]
+            if info.is_dir() or len(parts) < 2 or any(p in (".", "..") for p in parts):
+                continue
+            name, fname = parts[-2], parts[-1]
+            if not ADDON_NAME.fullmatch(name) or not ADDON_FILE.fullmatch(fname) or not fname.lower().endswith(ADDON_TYPES) \
+                    or fname.startswith("."):
+                continue
+            total += info.file_size
+            if total > max_bytes:
+                raise ValueError("That zip is too big to be an add-on.")
+            dest = Path(extras_root) / name / fname
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(z.read(info))
+            names.add(name)
+    return sorted(names)
+
+
+def install_addons(home: str = "/content/freeopusclip_data", log=print) -> list[str]:
+    """Upload an add-on zip (like the Today installer) and/or a cookies.txt from your computer into this session."""
+    from google.colab import files
+    home_dir = Path(home)
+    installed: list[str] = []
+    for name, data in files.upload().items():
+        if name.lower().endswith(".zip"):
+            try:
+                found = extract_addon_zip(data, home_dir / "extras")
+            except (ValueError, OSError, Exception) as e:  # noqa: BLE001
+                log(f"! {name}: {e}")
+                continue
+            installed += found
+            log(f"{name}: " + (f"installed {', '.join(found)}" if found else "no add-on folders were found inside"))
+        elif name.lower() == "cookies.txt":
+            home_dir.mkdir(parents=True, exist_ok=True)
+            (home_dir / "cookies.txt").write_bytes(data)
+            log("cookies.txt saved: the Downloader and Today will use that YouTube login.")
+        else:
+            log(f"! {name}: only .zip add-ons and cookies.txt are used here.")
+    if installed:
+        log("Now run step 3 (open the app). The new tab shows up in the app's top bar.")
+    return installed
+
+
 def serve_app(open_with: str = "Cloudflare link (recommended)", *, port: int = 8765, whisper: str = "small",
               groq_key: str = "", home: str | None = None, block: bool = True,
-              cloudflared: str | None = None, log=print):
+              cloudflared: str | None = None, tabs: bool = True, log=print):
     """Run the FreeOpusClip app in this notebook and give you a link and a password for it.
 
     The app does its work on this machine (so it uses Colab's graphics card) while you use it in a normal
@@ -254,7 +312,8 @@ def serve_app(open_with: str = "Cloudflare link (recommended)", *, port: int = 8
         log("Using your Groq key" + ("" if groq_key.strip() else " (saved in Colab Secrets)") + ".")
 
     password = "".join(secrets.choice(PASSWORD_CHARS) for _ in range(8))
-    app = server.App(store.Store(home or "/content/freeopusclip_data"), password=password, public=True)
+    # tabs: the Downloader and any add-on tabs you installed. Safe: the app is behind the password, on your own session.
+    app = server.App(store.Store(home or "/content/freeopusclip_data"), password=password, public=True, tools=tabs)
     httpd = None
     for candidate in range(port, port + 20):
         try:

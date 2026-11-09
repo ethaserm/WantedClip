@@ -85,7 +85,7 @@ LOGIN_TRIES, LOGIN_WINDOW = 10, 300  # at most 10 wrong passwords per 5 minutes 
 
 class App:
     def __init__(self, store: Store | None = None, password: str | None = None, public: bool = False,
-                 max_upload_mb: int | None = None):
+                 max_upload_mb: int | None = None, tools: bool = False):
         self.store = store or Store()
         self.manager = jobs.Manager(self.store)
         self.fetcher = Fetcher(self.store)
@@ -94,6 +94,9 @@ class App:
         self.token = secrets.token_urlsafe(16)
         self.password = password or None
         self.public = bool(public)
+        # tools: a password-protected app on your OWN machine that you reach through a link (Colab): keep the website's
+        # safety rules, but allow the Downloader and your private add-on tabs, which only you can reach
+        self.tools = bool(tools)
         # 0 = no limit (your own computer); the website version caps uploads so the disk can't fill up
         self.max_upload = (max_upload_mb if max_upload_mb is not None else (4096 if public else 0)) * 1024 * 1024
         self._cookie_key = (os.environ.get("APP_SECRET") or secrets.token_hex(32)).encode()
@@ -144,7 +147,7 @@ class App:
             "ollama": ollama, "groq_key": bool(self.store.settings().get("groq_key")), "gpu": _gpu_found(),
             "cookies_browser": self.store.settings().get("cookies_browser", ""),
             "export_folder": self.store.settings().get("export_folder", ""),
-            "home": "" if self.public else str(self.store.root), "public": self.public,
+            "home": "" if self.public else str(self.store.root), "public": self.public, "tools": self.tools,
         }
         self._status = (time.time(), data)
         return data
@@ -688,7 +691,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- api: the downloader (save a video or its sound from a link; nothing is clipped)
     def _local_only(self) -> None:
-        if self.app.public:
+        if self.app.public and not self.app.tools:
             raise ApiError(501, "The downloader is only available in the version on your own computer.")
 
     def h_extensions(self, qs):
@@ -742,6 +745,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def h_download_open(self, qs, did):
         self._download_item(did)
+        if self.app.public:
+            raise ApiError(501, "There's no folder to open here. Use the save button to get the file.")
         _open_folder(self.app.fetcher.dir / did)
         self._json({"ok": True})
 
@@ -764,7 +769,8 @@ class Handler(BaseHTTPRequestHandler):
             f = Path(path)
             if not f.is_file():
                 raise ApiError(400, "That video file wasn't found.")
-            if self.app.public and store.uploads_dir.resolve() not in f.resolve().parents:
+            allowed = [store.uploads_dir.resolve()] + ([self.app.fetcher.dir.resolve()] if self.app.tools else [])
+            if self.app.public and not any(d in f.resolve().parents for d in allowed):
                 # on the website, only files you uploaded may be used (never other files on the server)
                 raise ApiError(400, "Upload your video with the upload box first.")
             source, title = str(f.resolve()), (str(body.get("title") or "") or f.stem)

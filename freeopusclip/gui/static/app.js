@@ -78,6 +78,7 @@ async function api(method, url, body) {
   return data;
 }
 const isPublic = () => !!(lastStatus && lastStatus.public);  // true on the website version
+const hideTools = () => isPublic() && !(lastStatus && lastStatus.tools);  // the Downloader and add-on tabs (shown on your own Colab)
 const mediaUrl = (path, q = {}) => path + '?' + new URLSearchParams({ t: TOKEN, ...q }).toString();
 
 function toast(msg, bad = false) {
@@ -1279,7 +1280,7 @@ function downloadView() {
           try { const p = await api('POST', '/api/projects', { path: it.path, title: it.title, options: {} }); location.hash = '#/p/' + p.id; } catch (e) { toast(e.message, true); }
         } }, icon('scissors', 14), 'Make clips from this') : null,
         it.status === 'done' ? h('a', { class: 'btn small', href: mediaUrl(`/media/downloads/${it.id}/file`), download: '' }, icon('download', 14), 'Save a copy') : null,
-        it.status === 'done' ? h('button', { class: 'btn small', onclick: () => api('POST', `/api/downloads/${it.id}/open-folder`, {}).catch((e) => toast(e.message, true)) }, icon('folder', 14), 'Show in folder') : null,
+        it.status === 'done' && !isPublic() ? h('button', { class: 'btn small', onclick: () => api('POST', `/api/downloads/${it.id}/open-folder`, {}).catch((e) => toast(e.message, true)) }, icon('folder', 14), 'Show in folder') : null,
         active && it.live ? h('button', { class: 'btn small primary', title: 'Stop recording and keep what has been recorded', onclick: () => api('POST', `/api/downloads/${it.id}/stop`, {}).catch((e) => toast(e.message, true)) }, 'Stop and keep') : null,
         active ? h('button', { class: 'btn small', title: it.live ? 'Stop and throw the recording away' : '', onclick: () => api('POST', `/api/downloads/${it.id}/cancel`, {}).catch((e) => toast(e.message, true)) }, 'Cancel') : null,
         !active ? h('button', { class: 'btn small ghost danger', title: 'Remove from the list' + (it.status === 'done' ? ' and delete the file' : ''), onclick: async () => {
@@ -1322,7 +1323,7 @@ function syncAddonNav() {
 const extensionsReady = (async () => {
   try {
     await refreshStatus();
-    if (isPublic()) return;
+    if (hideTools()) return;
     for (const ext of await api('GET', '/api/extensions')) {
       for (const css of ext.css) document.head.append(h('link', { rel: 'stylesheet', href: mediaUrl(`/media/x/${ext.name}/${css}`) }));
       for (const js of ext.js) {
@@ -1340,9 +1341,9 @@ async function route() {
   const m = location.hash.match(/^#\/p\/([0-9a-f]{10})/);
   await extensionsReady;
   const x = location.hash.match(/^#\/x\/([a-z0-9_-]+)/);
-  view = m ? projectView(m[1]) : x && addonTabs[x[1]] ? addonTabs[x[1]].view() : location.hash.startsWith('#/download') && !isPublic() ? downloadView() : homeView();
+  view = m ? projectView(m[1]) : x && addonTabs[x[1]] ? addonTabs[x[1]].view() : location.hash.startsWith('#/download') && !hideTools() ? downloadView() : homeView();
   syncAddonNav();
-  document.getElementById('nav-download').style.display = isPublic() ? 'none' : '';
+  document.getElementById('nav-download').style.display = hideTools() ? 'none' : '';
   document.getElementById('nav-download').classList.toggle('on', location.hash.startsWith('#/download'));
   document.getElementById('nav-projects').classList.toggle('on', !location.hash.startsWith('#/download') && !location.hash.startsWith('#/x/'));
   $app.replaceChildren(view.root);

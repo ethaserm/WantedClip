@@ -59,7 +59,7 @@ Colab does the heavy work on a free Google graphics card; **you use the normal a
 **How to use it**
 1. **Runtime menu > Change runtime type > T4 GPU > Save.**
 2. Press the **play** button on **step 1** and wait until it says "Set up done." (about 3 minutes).
-3. Press the **play** button on **step 2**. After a few seconds it shows a **link** and a **password**.
+3. (Optional) Press play on **step 1b** to add the **Today** tab or a YouTube login. Then press the **play** button on **step 2**. After a few seconds it shows a **link** and a **password**.
 4. Click the link (it opens in a new tab), type the password, and use the app. Drop in a video or paste a link.
 
 **Good to know**
@@ -114,19 +114,32 @@ except Exception as e:  # noqa: BLE001
 print("\\nSet up done. Go on to step 2.")
 '''
 
+ADDONS = '''
+#@title 1b. (Optional) Add the Today tab or a YouTube login { display-mode: "form" }
+#@markdown Run this **before step 2**, only if you have an add-on zip (like `today-installer.zip`) or a `cookies.txt` file.
+#@markdown Press play, then click **Choose files** and pick them. You can pick both. Zips are unpacked into the app, and a
+#@markdown `cookies.txt` becomes the YouTube login for the Downloader. Everything here is deleted when the session ends,
+#@markdown so run this each time. YouTube often blocks Colab, so lookups may fail without a `cookies.txt`.
+
+from freeopusclip import colab
+colab.install_addons(str(BASE / "freeopusclip_data"))
+'''
+
 APP = '''
 #@title 2. Open the app (press play, then use the link it shows) { display-mode: "form" }
 open_with = "Cloudflare link (recommended)" #@param ["Cloudflare link (recommended)", "Colab's own link"]
 speech = "small" #@param ["base", "small", "medium", "large-v3"]
 groq_key = "" #@param {type:"string"}
+tabs = True #@param {type:"boolean"}
 #@markdown **open_with**: how the link is made. If one doesn't work, try the other.
 #@markdown **speech**: speech-recognition model. `small` is a good balance on the free graphics card.
+#@markdown **tabs**: show the **Downloader** tab (save videos from a link) and any add-on tabs you added in step 1b, like **Today**.
 #@markdown **groq_key**: optional free key from console.groq.com that turns on the AI clip picker. **Better: save it once in Colab Secrets** (the key icon on the left, name `GROQ_API_KEY`, switch on Notebook access) and leave this box empty. Then it works every time. Don't share this notebook with a key typed in.
 #@markdown
 #@markdown **This step keeps running while you use the app. That is normal.** Press the stop button on it to turn the app off.
 
 from freeopusclip import colab
-colab.serve_app(open_with, whisper=speech, groq_key=groq_key, home=str(BASE / "freeopusclip_data"))
+colab.serve_app(open_with, whisper=speech, groq_key=groq_key, home=str(BASE / "freeopusclip_data"), tabs=tabs)
 '''
 
 ALT = """
@@ -209,7 +222,7 @@ def build() -> dict:
     sha = version()
     return {
         "cells": [md(INTRO + f"\n<sub>FreeOpusClip build {sha}</sub>"),
-                  code(SETUP.replace("__CODE__", code_blob())), code(APP),
+                  code(SETUP.replace("__CODE__", code_blob())), code(ADDONS), code(APP),
                   md(ALT), code(PICK), code(RUN), code(TRIM), code(DOWNLOAD), md(HELP)],
         "metadata": {
             "colab": {"provenance": [], "name": "FreeOpusClip.ipynb"},
