@@ -38,6 +38,10 @@ def download_message(raw: str, browser: str = "") -> str:
                 "newer versions encrypt it). Easiest fix: sign in to YouTube in Firefox and choose Firefox in Settings. "
                 "Or export a cookies.txt file with a cookies-export browser extension and save it as cookies.txt in "
                 "your FreeOpusClip folder; the app uses it automatically.")
+    if "player response" in low or "latest version" in low or "yt-dlp -u" in low or "unable to extract" in low:
+        return ("The downloader inside the app is out of date (YouTube changes often). Double-click \"Update Downloader.bat\" "
+                "in your FreeOpusClip folder, then start the app again and try again. If it still fails after that, your "
+                "network may be blocking YouTube: then drag a video file into the app instead.")
     if "private video" in low or "members-only" in low or "join this channel" in low:
         return "This video is private or members-only, so it can't be downloaded."
     if "not available" in low or "unavailable" in low:

@@ -20,6 +20,8 @@ def test_age_restricted_downloads_get_a_plain_explanation():
 def test_other_download_problems_are_explained_too():
     assert "private" in download_message("ERROR: [youtube] x: Private video. Sign in if you've been granted access")
     assert "isn't available" in download_message("ERROR: Video unavailable")
+    old = download_message("[youtube] x: Failed to extract any player response; please report this issue. Confirm you are on the latest version using yt-dlp -U")
+    assert "Update Downloader.bat" in old and "yt-dlp" not in old
     other = download_message("\x1b[0;31mERROR:\x1b[0m something odd " + "x" * 600)
     assert other.startswith("The download failed: something odd") and len(other) < 360
 
