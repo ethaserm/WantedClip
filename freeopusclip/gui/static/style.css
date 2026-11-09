@@ -288,3 +288,45 @@ a:not(.btn):not(.brand):hover{color:var(--accent2)}
 input.h1-edit{background:transparent;border:1px solid transparent;padding:2px 8px;width:auto}
 input.h1-edit:hover{border-color:var(--border)}
 input.h1-edit:focus{background:var(--bg2);border-color:var(--accent)!important}
+
+/* ---- Disguise mode: a plain, light "study notes" look (see disguise.js). Only colours and names change. ---- */
+html[data-disguise]{
+  --bg:#f3f1ec; --bg2:#ebe8e1; --surface:#ffffff; --surface2:#f1eee8; --border:#d8d3c8;
+  --text:#25272b; --muted:#6a6f78; --accent:#2f6fb5; --accent2:#4a8fd6; --accent3:#2f6fb5; --accent4:#4a8fd6;
+  --good:#2e8b57; --warn:#b7791f; --bad:#c0392b;
+  --grad:linear-gradient(120deg,#2f6fb5,#4a8fd6); --ink:#ffffff; color-scheme:light;
+  font-family:"Segoe UI","Calibri",Arial,sans-serif;
+}
+html[data-disguise] body{background:var(--bg)}
+html[data-disguise] .top{background:rgba(255,255,255,.92);border-bottom:1px solid var(--border)}
+html[data-disguise] .brand-name b{background:none;-webkit-background-clip:initial;background-clip:initial;color:var(--accent);font-weight:700}
+html[data-disguise] .btn:hover{background:#e6e2d9;border-color:#c4bdaf}
+html[data-disguise] .btn.primary{color:#fff;box-shadow:none}
+html[data-disguise] .topnav a.on{background:rgba(47,111,181,.12);color:#1d4f86}
+html[data-disguise] .topnav a.on::after{background:var(--accent)}
+html[data-disguise] .toggle .sw{background:#c9c3b6}
+html[data-disguise] .toast{background:#25272b;color:#fff}
+html[data-disguise] .btn:disabled,html[data-disguise] .btn.primary:disabled,html[data-disguise] .btn.disabled,html[data-disguise] .btn.primary.disabled{background:#e4e0d6;color:#9a9588;border-color:var(--border)}
+html[data-disguise] .modal{box-shadow:0 20px 60px rgba(0,0,0,.18)}
+html[data-disguise] .rank,html[data-disguise] .dur{background:rgba(255,255,255,.9);color:#25272b}
+html[data-disguise] .logo-thumb{background:repeating-conic-gradient(#e4e0d6 0% 25%,#f3f1ec 0% 50%) 50%/12px 12px}
+html[data-disguise] .ring{background:conic-gradient(var(--c) calc(var(--v)*1%),#d8d3c8 0)}
+html[data-disguise] .phone img,html[data-disguise] .phone video{filter:grayscale(.85) opacity(.85)}   /* the small previews are plain, too */
+html[data-disguise] .toggle input:checked + .sw{background:var(--accent)}
+html[data-disguise] .drop{border-color:#c4bdaf;background:#faf8f4}
+html[data-disguise] .drop.over{border-color:var(--accent);background:rgba(47,111,181,.08)}
+html[data-disguise] .drop .big-ic{background:#e3ecf6;color:var(--accent)}
+html[data-disguise] .section-title h2::before{background:var(--accent)}
+html[data-disguise] .clip{border-top:2px solid rgba(47,111,181,.5)}
+html[data-disguise] .clip:hover{border-color:rgba(47,111,181,.45);box-shadow:0 0 0 1px rgba(47,111,181,.15),0 12px 30px rgba(0,0,0,.08)}
+html[data-disguise] .rank{background:var(--accent);color:#fff}
+html[data-disguise] .why summary{color:var(--accent)}
+html[data-disguise] .pick input,html[data-disguise] .pickall input{accent-color:var(--accent)}
+html[data-disguise] .style-chip.on,html[data-disguise] .seg-b.on{box-shadow:inset 0 0 0 1px rgba(47,111,181,.6);background:rgba(47,111,181,.12)}
+html[data-disguise] .step.active{background:rgba(47,111,181,.12)}
+html[data-disguise] .hit mark{background:rgba(47,111,181,.25)}
+html[data-disguise] input:focus,html[data-disguise] select:focus,html[data-disguise] textarea:focus{box-shadow:0 0 0 3px rgba(47,111,181,.2)}
+html[data-disguise] ::selection{background:rgba(47,111,181,.35)}
+html[data-disguise] .bar i{background:linear-gradient(90deg,#2f6fb5,#4a8fd6,#2f6fb5);background-size:300% 100%}
+html[data-disguise] .btn.primary{background:var(--accent)}
+html[data-disguise] .btn.primary:hover{background:#265f9e;box-shadow:none}

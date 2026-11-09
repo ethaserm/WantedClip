@@ -182,6 +182,8 @@ async function openSettings() {
       sel.addEventListener('change', async () => { try { await api('POST', '/api/settings', { cookies_browser: sel.value }); toast('Saved.'); } catch (e) { toast(e.message, true); } });
       return row('YouTube login (age-restricted videos)', 'Only needed for videos YouTube asks you to sign in for. Pick the browser you are signed in with, and close it before downloading.', sel);
     })(),
+    row('Disguise mode', 'Changes how the whole app looks and what everything is called, so it looks like a plain study notes page. Just a look. You can also press Alt+Shift+D anywhere.',
+      toggle('', window.FOCDisguise && window.FOCDisguise.on(), (v) => window.FOCDisguise && window.FOCDisguise.set(v))),
     s.public ? null : row('Graphics card (faster)', s.gpu ? 'An NVIDIA card was found, so speech recognition can use it.' : 'Optional. With an NVIDIA card, speech recognition is much faster. See Enable GPU.bat.', tag(s.gpu, 'Found', 'Not used')),
     h('div', { style: { marginTop: '16px' } },
       h('div', { class: 'label' }, 'Free online AI (optional): Groq key'),
@@ -228,6 +230,8 @@ function toggle(label, checked, onChange) {
 }
 const REFRAMES = [['auto', 'Auto (follow the face)'], ['face', 'Always follow the face'], ['center', 'Center crop'], ['fit', 'Blurred background'], ['letterbox', 'Whole screen on black, title on top']];
 const BACKDROPS = [['black', 'Black'], ['blur', 'Blurred picture']];
+const GRADES = [['off', 'Original colours'], ['vivid', 'Vivid'], ['punchy', 'Punchy (contrast and sharper)'], ['cinematic', 'Cinematic'], ['warm', 'Warm'], ['cool', 'Cool'], ['vintage', 'Vintage'], ['bw', 'Black and white']];
+const FADES = [['off', 'Off'], ['on', 'Fade in and out']];
 const ZOOMS = [['off', 'Off'], ['subtle', 'Slow push-in'], ['dynamic', 'Punch in on sentences']];
 const SORTS = [['found', 'Order found'], ['score', 'Best score first'], ['time', 'Order in the video']];
 const TIGHTENS = [['off', 'Off'], ['natural', 'Cut ums and long pauses'], ['tight', 'Tighter (cut more pauses)']];
@@ -369,6 +373,8 @@ function homeView() {
       selectField('Format', FORMATS, o.format || 'vertical', (v) => { o.format = v; }),
       selectField('Tighten', TIGHTENS, o.tighten || 'off', (v) => { o.tighten = v; }, 'Cut "um"s and long pauses so clips move faster.'),
       selectField('Zoom', ZOOMS, o.zoom || 'off', (v) => { o.zoom = v; }, 'A slow push-in, or a punch-in that changes with each sentence.'),
+      selectField('Colour look', GRADES, o.grade || 'off', (v) => { o.grade = v; }, 'Changes the colours of the whole clip.'),
+      selectField('Fade', FADES, o.fade || 'off', (v) => { o.fade = v; }, 'Fades in from black at the start and out at the end, picture and sound.'),
       (state.looks || []).length ? selectField('Start from a saved look', [['', 'None (use the settings here)'], ...state.looks.map((n) => [n, n])], o.look || '', (v) => { o.look = v; }, 'Your captions, logo, progress bar and audio settings.') : null,
       selectField('Export quality', RESES, o.res, (v) => { o.res = v; }),
       selectField('Speech recognition', [['tiny', 'Fastest (less accurate)'], ['base', 'Fast (good for laptops)'], ['small', 'Balanced'], ['medium', 'Best accuracy (slow)']], o.whisper, (v) => { o.whisper = v; }),
@@ -641,6 +647,8 @@ function projectView(pid) {
           picker('Format', FORMATS, e.format || 'vertical', 'format'),
           picker('Tighten', TIGHTENS, e.tighten || 'off', 'tighten'),
           picker('Zoom', ZOOMS, e.zoom || 'off', 'zoom'),
+          picker('Colour look', GRADES, e.grade || 'off', 'grade'),
+          picker('Fade', FADES, e.fade || 'off', 'fade'),
           picker('Quality', RESES, e.res, 'res'),
           toggle('Hook title', e.hook, (v) => post({ hook: v }))),
         h('div', { class: 'trow' }, (() => {

@@ -34,6 +34,8 @@ class RenderOptions:
     logo: str | None = None        # path of the logo image
     zoom: str = "off"              # off | subtle | dynamic: push in on the picture
     backdrop: str = "black"        # black | blur: behind the picture in the whole-screen (letterbox) layout
+    grade: str = "off"             # a colour look (see GRADE_FILTERS)
+    fade: str = "off"              # on = fade in from black and out to black
 
 
 @dataclass
@@ -63,6 +65,39 @@ def _compose_fit(frame: np.ndarray, out_w: int, out_h: int) -> np.ndarray:
     else:  # source narrower than the output: just centre-crop it
         canvas = cv2.resize(frame[y0:y0 + ch, x0:x0 + cw], (out_w, out_h))
     return canvas
+
+
+GRADE_FILTERS = {
+    "vivid": "eq=saturation=1.35:contrast=1.06",
+    "punchy": "eq=contrast=1.15:saturation=1.2,unsharp=5:5:0.6",
+    "cinematic": "colorbalance=rs=0.06:bs=-0.05:rh=-0.04:bh=0.06,eq=contrast=1.1:saturation=0.9",
+    "warm": "colorbalance=rs=0.08:bs=-0.08:rm=0.05:bm=-0.05",
+    "cool": "colorbalance=rs=-0.06:bs=0.08:rm=-0.03:bm=0.05",
+    "vintage": "eq=saturation=0.75:contrast=0.95,colorbalance=rs=0.08:bs=-0.08",
+    "bw": "hue=s=0,eq=contrast=1.1",
+}
+
+
+def _finish_filters(grade: str, fade: bool, dur: float, ass: str | None) -> str | None:
+    """The picture filters: the colour look, then the captions, then the fades (so the captions fade too)."""
+    parts = [GRADE_FILTERS[grade]] if grade in GRADE_FILTERS else []
+    if ass:
+        parts.append(ass)
+    if fade and dur >= 1.0:
+        d = min(0.5, dur / 4)
+        parts.append(f"fade=t=in:st=0:d={d:.2f},fade=t=out:st={max(0.0, dur - d):.2f}:d={d:.2f}")
+    return ",".join(parts) or None
+
+
+def _with_audio_fade(graph: str | None, has_audio: bool, fade: bool, dur: float) -> str | None:
+    """Add a fade in and out to the end of the sound graph (or make one when the sound is used as it is)."""
+    if not fade or dur < 1.0 or not has_audio:
+        return graph
+    d = min(0.5, dur / 4)
+    tail = f"afade=t=in:st=0:d={d:.2f},afade=t=out:st={max(0.0, dur - d):.2f}:d={d:.2f}"
+    if graph is None:
+        return f"[1:a:0]{tail}[aout]"
+    return graph[: graph.rindex("[aout]")] + f"[afin];[afin]{tail}[aout]"
 
 
 def _audio_graph(pieces: list[tuple[float, float]], clip_start: float, tightened: bool, has_audio: bool,
@@ -178,12 +213,14 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
         enc_cmd += ["-stream_loop", "-1", "-i", str(Path(music).resolve())]
     graph = _audio_graph(pieces, clip.start, tightened, info.has_audio, opts.normalize,
                          opts.music_volume if music else None, dur)
+    graph = _with_audio_fade(graph, info.has_audio, opts.fade == "on", dur)
     if graph:
         enc_cmd += ["-filter_complex", graph, "-map", "0:v:0", "-map", "[aout]"]
     elif tightened and not info.has_audio:
         enc_cmd += ["-map", "0:v:0"]
     else:
         enc_cmd += ["-map", "0:v:0", "-map", "1:a:0?"]
+    vf = _finish_filters(opts.grade, opts.fade == "on", dur, vf)
     if vf:
         enc_cmd += ["-vf", vf]
     enc_cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
