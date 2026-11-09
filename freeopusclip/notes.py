@@ -1,0 +1,87 @@
+"""'post notes.txt': the title, description and tags of each exported clip, as a plain text note saved next to the clips.
+
+One block per clip, in a simple fixed layout that is easy to read in Notepad, easy to copy into YouTube Studio, and easy for
+a program (like the daily posting task) to read. Several exports into the same folder are merged by file name."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+NOTES_NAME = "post notes.txt"
+RULE = "-" * 40
+HEADER = ("POST NOTES (made by FreeOpusClip)\n"
+          "One block per clip: copy the title, description and tags into YouTube Studio.\n"
+          "Each block starts at its FILE line and ends at the dashed line.\n")
+
+
+def _one_line(text) -> str:
+    return re.sub(r"\s+", " ", str(text or "")).strip()
+
+
+def block(file_name: str, title: str, description: str, hashtags: list[str], hook: str = "",
+          source: str = "", start: str = "", end: str = "") -> str:
+    """The text for one clip."""
+    tags = [str(t) for t in hashtags or [] if str(t).strip()]
+    plain = [t.lstrip("#") for t in tags]
+    desc_lines = [ln.strip() for ln in str(description or "").replace("\r", "").split("\n")]
+    desc = "\n  ".join(ln for ln in desc_lines if ln) or "-"
+    lines = [f"FILE: {_one_line(file_name)}",
+             f"TITLE: {_one_line(title)[:100]}",
+             f"DESCRIPTION: {desc}",
+             f"HASHTAGS: {' '.join('#' + p for p in plain)}",
+             f"TAGS: {', '.join(plain)}"]
+    if hook:
+        lines.append(f"HOOK TEXT: {_one_line(hook)}")
+    if source:
+        lines.append(f"SOURCE VIDEO: {_one_line(source)}")
+    if start or end:
+        lines.append(f"CLIP TIMES: {start} to {end}")
+    return "\n".join(lines)
+
+
+def parse(text: str) -> dict[str, str]:
+    """The blocks of an existing notes file, keyed by file name (anything that isn't a block is ignored)."""
+    out: dict[str, str] = {}
+    for part in re.split(r"\n-{10,}\s*\n?", text.replace("\r\n", "\n")):
+        m = re.search(r"^FILE:[ \t]*(.+)$", part, re.M)
+        if m:
+            out[m.group(1).strip()] = part[m.start():].strip()
+    return out
+
+
+def merge(existing: str, entries: list[tuple[str, str]]) -> str:
+    """Existing notes plus these (file name, block) entries: a clip that is already there is replaced, the rest kept."""
+    blocks = parse(existing or "")
+    for file_name, text in entries:
+        blocks[file_name] = text
+    body = f"\n{RULE}\n\n".join(blocks[k] for k in sorted(blocks))
+    return HEADER + f"\n{RULE}\n\n" + body + f"\n{RULE}\n" if blocks else HEADER
+
+
+def write(folder: Path, entries: list[tuple[str, str]]) -> Path:
+    """Merge the entries into <folder>/post notes.txt (written in one go, so a reader never sees half a file)."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / NOTES_NAME
+    try:
+        old = path.read_text(encoding="utf-8")
+    except OSError:
+        old = ""
+    mine = {name for name, _ in entries}
+    gone = [k for k in parse(old) if k not in mine and not (folder / k).exists()]       # clips renamed, moved or deleted
+    if gone:
+        old = merge("", [(k, v) for k, v in parse(old).items() if k not in gone])
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(merge(old, entries), encoding="utf-8")
+    tmp.replace(path)
+    return path
+
+
+def entry_for(clip: dict, file_name: str, source: str = "") -> tuple[str, str]:
+    """(file name, block) for one project clip dict that has been exported."""
+    post = clip.get("post") or {}
+    fmt = lambda s: f"{int(s) // 60}:{int(s) % 60:02d}"  # noqa: E731
+    text = block(file_name, clip.get("title") or clip.get("hook") or Path(file_name).stem, post.get("description", ""),
+                 post.get("hashtags", []), hook=clip.get("hook", ""), source=source,
+                 start=fmt(clip.get("start", 0)), end=fmt(clip.get("end", 0)))
+    return file_name, text

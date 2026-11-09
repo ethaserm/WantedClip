@@ -13,7 +13,10 @@ from pathlib import Path
 
 from .. import pipeline
 from ..highlights import Clip
-from ..llm import LLMError
+from ..llm import LLMError, make_llm
+from .. import notes
+from ..posttext import rule_based_post, write_post_text
+from ..titles import clip_text
 from .. import moments
 from ..media import make_thumb, probe
 from ..transcript_edit import merge_override
@@ -362,6 +365,7 @@ class Manager:
                     if i < len(q["clips"]) and q["clips"][i].get("file") == p["clips"][i]["file"]:
                         q["clips"][i].update(file=file, saved_to=saved)
             self.store.update(pid, apply)
+            self.write_notes(pid)
 
     def _copy_to_folder(self, pid: str, idx: int, out: Path, log) -> None:
         """Also save the finished clip into the folder chosen in Settings (e.g. a OneDrive folder)."""
@@ -383,6 +387,64 @@ class Manager:
             log(f"! couldn't copy the clip to {folder}: {e}")
             saved, err = "", f"Couldn't copy to {folder}: {e}"
         self.store.update(pid, lambda q: q["clips"][idx].update(saved_to=saved, copy_error=err))
+
+    def write_notes(self, pid: str, generate: bool = False, log=lambda *_: None) -> None:
+        """Save 'post notes.txt' (title, description, tags of every exported clip) in the project folder and next to the
+        copies in your export folder. With generate, clips that have no description yet get one first (the AI when a
+        Groq key is saved, otherwise a simple version made from the clip's own words). Never stops an export."""
+        try:
+            p = self.store.get(pid)
+            if not p:
+                return
+            done = [(i, c) for i, c in enumerate(p.get("clips", [])) if c.get("render") == "done" and c.get("file")]
+            if not done:
+                return
+            if generate:
+                self._fill_posts(pid, p, [i for i, c in done if not (c.get("post") or {}).get("description")], log)
+                p = self.store.get(pid) or p
+            out = self.store.dir(pid)
+            title = p.get("title", "")
+            clips = p.get("clips", [])
+            notes.write(out, [notes.entry_for(clips[i], clips[i]["file"], title) for i, _ in done if i < len(clips)])
+            by_folder: dict[Path, list[tuple[str, str]]] = {}
+            for i, _ in done:
+                saved = clips[i].get("saved_to") if i < len(clips) else ""
+                if saved and Path(saved).is_file():
+                    by_folder.setdefault(Path(saved).parent, []).append(notes.entry_for(clips[i], Path(saved).name, title))
+            for folder, entries in by_folder.items():
+                notes.write(folder, entries)
+        except Exception as e:  # noqa: BLE001  (the notes are a bonus: an export must never fail because of them)
+            log(f"! couldn't write post notes.txt: {e}")
+
+    def _fill_posts(self, pid: str, p: dict, idxs: list[int], log) -> None:
+        """A YouTube Shorts description and hashtags for these clips (AI if available, else a simple rule-based one)."""
+        if not idxs:
+            return
+        try:
+            words = json.loads((self.store.dir(pid) / "transcript.json").read_text(encoding="utf-8"))["words"]
+        except (OSError, ValueError, KeyError):
+            words = []
+        clips = [Clip.from_dict(c) for c in p["clips"]]
+        written: dict[int, dict] = {}
+        key = self.store.settings().get("groq_key")
+        if key and words:
+            try:
+                written = write_post_text(clips, words, make_llm("groq", api_key=key), platform="shorts", only=idxs, log=log)
+            except Exception as e:  # noqa: BLE001
+                log(f"  (no AI description for the notes: {e})")
+        posts = {}
+        for i in idxs:
+            c = clips[i]
+            if i in written:
+                posts[i] = {**written[i], "ai": True, "platform": "shorts"}
+            else:
+                posts[i] = {**rule_based_post(c.title, c.hook, clip_text(words, c.start, c.end), "shorts"), "ai": False, "platform": "shorts"}
+
+        def apply(q):
+            for i, post in posts.items():
+                if i < len(q["clips"]) and not (q["clips"][i].get("post") or {}).get("description"):
+                    q["clips"][i]["post"] = post
+        self.store.update(pid, apply)
 
     def _render(self, pid: str, indexes: list[int], ev: threading.Event) -> None:
         def log(text: str) -> None:
@@ -479,4 +541,5 @@ class Manager:
             self.store.update(pid, done)
             self._copy_to_folder(pid, idx, out, log)
 
+        self.write_notes(pid, generate=True, log=log)
         self._set(pid, True, status="ready", stage="done", progress=1.0, message="")

@@ -64,6 +64,12 @@ def test_download_all_zip(api, video):
     assert "clips.txt" in names and sum(n.endswith(".mp4") for n in names) == len(p["clips"])
     listing = z.read("clips.txt").decode()
     assert p["clips"][0]["title"] in listing and p["clips"][0]["file"] in listing
+    # every export also leaves "post notes.txt": title, description and tags of each clip (in the zip and in the project folder)
+    zipped = z.read("post notes.txt").decode()
+    on_disk = (api.app.store.dir(pid) / "post notes.txt").read_text(encoding="utf-8")
+    for text in (zipped, on_disk):
+        assert all(f"FILE: {c['file']}" in text and f"TITLE: {c['title']}" in text for c in p["clips"])
+        assert text.count("DESCRIPTION:") == len(p["clips"]) and "HASHTAGS:" in text
 
 
 def add_clip(api, pid, start, end, title=None):
@@ -442,16 +448,20 @@ def test_finished_clips_are_also_copied_to_the_chosen_folder(api, video, tmp_pat
 
     pid = create(api, video, reframe="center", res="720", n=1)
     p = api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" and c.get("saved_to") for c in p["clips"]))
-    copy = target / [f.name for f in target.iterdir()][0]
+    copy = sorted(target.glob("*.mp4"))[0]
     assert copy.is_file() and copy.stat().st_size == (api.app.store.dir(pid) / p["clips"][0]["file"]).stat().st_size
     assert p["clips"][0]["saved_to"] == str(copy) and not p["clips"][0]["copy_error"]
+    notes_text = (target / "post notes.txt").read_text(encoding="utf-8")                              # the notes sit next to the copy
+    assert f"FILE: {copy.name}" in notes_text and "TITLE:" in notes_text and "DESCRIPTION:" in notes_text
 
     # a new title means a new file name: the old copy is replaced, not left behind
     api.call("POST", f"/api/projects/{pid}/clips/0", {"title": "A different name"})
     api.call("POST", f"/api/projects/{pid}/export", {"indexes": [0]})
     api.wait(pid, lambda p: p["status"] == "ready" and p["clips"][0]["render"] == "done" and not p["clips"][0]["stale"])
     api.wait(pid, lambda p: p["clips"][0].get("saved_to") != str(copy))
-    assert len(list(target.iterdir())) == 1
+    assert len(list(target.glob("*.mp4"))) == 1
+    renamed = (target / "post notes.txt").read_text(encoding="utf-8")                                 # the notes follow the new name
+    assert renamed.count("FILE:") == 1 and "A different name" in renamed and copy.name not in renamed
 
     # if the folder stops working the export still succeeds, with a clear note
     api.call("POST", "/api/settings", {"export_folder": ""})
@@ -482,12 +492,14 @@ def test_renaming_a_clip_or_the_video_renames_the_exported_files_and_copies(api,
     assert clip["render"] == "done" and not clip["stale"]
     assert api.call("GET", f"/media/{pid}/clip/0?t={api.token}", raw=True)[0] == 200          # and still playable
     assert not Path(old_copy).exists() and Path(clip["saved_to"]).is_file() and clip["saved_to"].endswith(clip["file"])
-    assert len(list(target.iterdir())) == 1                                                  # the copy was renamed, not duplicated
+    assert len(list(target.glob("*.mp4"))) == 1                                              # the copy was renamed, not duplicated
+    assert f"FILE: {Path(clip['saved_to']).name}" in (target / "post notes.txt").read_text(encoding="utf-8")   # and so was its note
 
     code, p2, _ = api.call("POST", f"/api/projects/{pid}/rename", {"title": "  GTA   6   trailer  "})
     assert code == 200 and p2["title"] == "GTA 6 trailer"
     assert Path(p2["clips"][0]["saved_to"]).name.startswith("GTA_6_trailer_") and Path(p2["clips"][0]["saved_to"]).is_file()
-    assert len(list(target.iterdir())) == 1
+    assert len(list(target.glob("*.mp4"))) == 1
+    assert (target / "post notes.txt").read_text(encoding="utf-8").count("FILE:") == 1             # no stale note for the old name
 
     assert api.call("POST", f"/api/projects/{pid}/rename", {"title": "   "})[0] == 400
     assert api.call("POST", "/api/projects/0123456789/rename", {"title": "x"})[0] == 404

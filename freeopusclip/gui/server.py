@@ -36,6 +36,7 @@ from ..brand import clean_brand
 from ..captions import CAPTION_FONTS, SIZE_SCALE, STYLES, clean_design
 from ..presets import output_size
 from ..preview import render_preview
+from .. import notes
 from ..posttext import PLATFORMS, clean_description, clean_hashtags, rule_based_post, write_post_text
 from ..titles import clip_text, make_hook, make_title, polish_text
 from ..transcript_edit import in_range, merge_override, retime_words, words_text
@@ -1073,6 +1074,7 @@ class Handler(BaseHTTPRequestHandler):
             for i, post in posts.items():
                 q["clips"][i]["post"] = post
         self.app.store.update(pid, apply)
+        self.app.manager.write_notes(pid)
         out = self.app.serialize(self.app.store.get(pid))
         out["_used_ai"] = sum(1 for v in posts.values() if v["ai"])
         out["_ai_error"] = ai_error if not written else ""
@@ -1098,6 +1100,7 @@ class Handler(BaseHTTPRequestHandler):
         def apply(q):
             q["clips"][i]["post"] = post
         self.app.store.update(pid, apply)
+        self.app.manager.write_notes(pid)
         self._json(self.app.serialize(self.app.store.get(pid))["clips"][i])
 
     def h_clip_delete(self, qs, pid, idx):
@@ -1199,6 +1202,7 @@ class Handler(BaseHTTPRequestHandler):
                     entry += f"  Post ({where}):\n    {desc}\n    {' '.join(post.get('hashtags', []))}\n"
                 lines.append(entry)
             z.writestr("clips.txt", "\n".join(lines))
+            z.writestr(notes.NOTES_NAME, notes.merge("", [notes.entry_for(c, c["file"], p["title"]) for _, c in ready]))
         name = re.sub(r"[^A-Za-z0-9._-]+", "_", p["title"]).strip("_")[:40] or "FreeOpusClip"
         self._send_file(target, "application/zip", download=f"{name}_clips.zip", cache="no-store")
 
