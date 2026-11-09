@@ -131,15 +131,20 @@ open_with = "Cloudflare link (recommended)" #@param ["Cloudflare link (recommend
 speech = "small" #@param ["base", "small", "medium", "large-v3"]
 groq_key = "" #@param {type:"string"}
 tabs = True #@param {type:"boolean"}
+save_in_google_drive = True #@param {type:"boolean"}
+keep_original_videos = False #@param {type:"boolean"}
 #@markdown **open_with**: how the link is made. If one doesn't work, try the other.
 #@markdown **speech**: speech-recognition model. `small` is a good balance on the free graphics card.
 #@markdown **tabs**: show the **Downloader** tab (save videos from a link) and any add-on tabs you added in step 1b, like **Today**.
+#@markdown **save_in_google_drive**: keep your projects, finished clips, settings and add-ons in a `FreeOpusClip` folder in your Google Drive, so they are still there next time. Google asks you to allow it the first time.
+#@markdown **keep_original_videos**: also keep the big videos you put in. Leave this OFF to use much less Drive space (finished clips still work; you just can't change a clip's start/end later without putting the video in again).
 #@markdown **groq_key**: optional free key from console.groq.com that turns on the AI clip picker. **Better: save it once in Colab Secrets** (the key icon on the left, name `GROQ_API_KEY`, switch on Notebook access) and leave this box empty. Then it works every time. Don't share this notebook with a key typed in.
 #@markdown
 #@markdown **This step keeps running while you use the app. That is normal.** Press the stop button on it to turn the app off.
 
 from freeopusclip import colab
-colab.serve_app(open_with, whisper=speech, groq_key=groq_key, home=str(BASE / "freeopusclip_data"), tabs=tabs)
+colab.serve_app(open_with, whisper=speech, groq_key=groq_key, home=str(BASE / "freeopusclip_data"), tabs=tabs,
+                 save_in_drive=save_in_google_drive, keep_originals=keep_original_videos)
 '''
 
 ALT = """

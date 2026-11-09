@@ -295,7 +295,8 @@ def install_addons(home: str = "/content/freeopusclip_data", log=print) -> list[
 
 def serve_app(open_with: str = "Cloudflare link (recommended)", *, port: int = 8765, whisper: str = "small",
               groq_key: str = "", home: str | None = None, block: bool = True,
-              cloudflared: str | None = None, tabs: bool = True, log=print):
+              cloudflared: str | None = None, tabs: bool = True, save_in_drive: bool = False,
+              keep_originals: bool = False, log=print):
     """Run the FreeOpusClip app in this notebook and give you a link and a password for it.
 
     The app does its work on this machine (so it uses Colab's graphics card) while you use it in a normal
@@ -312,8 +313,20 @@ def serve_app(open_with: str = "Cloudflare link (recommended)", *, port: int = 8
         log("Using your Groq key" + ("" if groq_key.strip() else " (saved in Colab Secrets)") + ".")
 
     password = "".join(secrets.choice(PASSWORD_CHARS) for _ in range(8))
+    home = home or "/content/freeopusclip_data"
+    sync = None
+    if save_in_drive:
+        try:
+            drive_dir = mount_drive() / "FreeOpusClip"
+            sync = DriveSync(Path(home), drive_dir, keep_originals=keep_originals, log=log)
+            n = sync.restore()
+            log(f"Google Drive connected. Brought back {n} saved files. Your work is copied to Drive in the 'FreeOpusClip' folder "
+                f"(now {folder_mb(drive_dir):.0f} MB).")
+        except Exception as e:  # noqa: BLE001  (no Drive access is not a reason to stop: carry on without it)
+            sync = None
+            log(f"! Couldn't connect Google Drive ({e}). Carrying on without it: your work will NOT be kept after this session.")
     # tabs: the Downloader and any add-on tabs you installed. Safe: the app is behind the password, on your own session.
-    app = server.App(store.Store(home or "/content/freeopusclip_data"), password=password, public=True, tools=tabs)
+    app = server.App(store.Store(home), password=password, public=True, tools=tabs)
     httpd = None
     for candidate in range(port, port + 20):
         try:
@@ -326,6 +339,8 @@ def serve_app(open_with: str = "Cloudflare link (recommended)", *, port: int = 8
     port = httpd.server_address[1]
     worker = threading.Thread(target=httpd.serve_forever, daemon=True)
     worker.start()
+    if sync:
+        sync.start()
 
     url, tunnel = None, None
     mode = open_with.lower()
@@ -347,6 +362,9 @@ def serve_app(open_with: str = "Cloudflare link (recommended)", *, port: int = 8
         raise
 
     def stop():
+        if sync:
+            sync.stop()
+            log(f"Saved to Google Drive ({folder_mb(sync.drive):.0f} MB used in the 'FreeOpusClip' folder).")
         httpd.shutdown()
         httpd.server_close()
         if tunnel:
@@ -366,3 +384,108 @@ def serve_app(open_with: str = "Cloudflare link (recommended)", *, port: int = 8
         print("Stopped.")
     finally:
         stop()
+
+
+# ---------------------------------------------------------------------------- keeping your work in Google Drive
+
+DRIVE_DIRS = ("projects", "brand", "extras", "plans")                      # small things plus the finished clips
+DRIVE_FILES = ("settings.json", "cookies.txt", "plan.json")
+SKIP_NAMES = {".work", "__pycache__"}                                       # scratch space: never worth keeping
+
+
+def _newer(src: Path, dst: Path) -> bool:
+    return not dst.exists() or src.stat().st_mtime > dst.stat().st_mtime + 2
+
+
+def sync_tree(src: Path, dst: Path, delete: bool = False) -> int:
+    """Copy what is new or changed from src to dst (never the scratch folders). With delete, remove from dst what is
+    gone from src. Returns how many files were copied."""
+    copied = 0
+    if not src.is_dir():
+        return 0
+    dst.mkdir(parents=True, exist_ok=True)
+    seen = set()
+    for item in src.iterdir():
+        if item.name in SKIP_NAMES or item.name.endswith((".tmp", ".part")):
+            continue
+        seen.add(item.name)
+        target = dst / item.name
+        if item.is_dir():
+            copied += sync_tree(item, target, delete)
+        elif item.is_file() and _newer(item, target):
+            shutil.copy2(item, target)
+            copied += 1
+    if delete and dst.is_dir():
+        for old in dst.iterdir():
+            if old.name not in seen and old.name not in SKIP_NAMES:
+                shutil.rmtree(old, ignore_errors=True) if old.is_dir() else old.unlink(missing_ok=True)
+    return copied
+
+
+def folder_mb(path: Path) -> float:
+    return sum(f.stat().st_size for f in Path(path).rglob("*") if f.is_file()) / 1e6 if Path(path).is_dir() else 0.0
+
+
+class DriveSync:
+    """Keeps this session's work in a folder in your Google Drive, so it is still there next time.
+
+    The app works on Colab's own fast disk; every so often the changes are copied to Drive (and once more when you
+    stop). The big original videos are NOT copied unless you ask, which keeps the Drive space used small."""
+
+    def __init__(self, local: Path, drive: Path, keep_originals: bool = False, log=print):
+        self.local, self.drive, self.log = Path(local), Path(drive), log
+        self.dirs = DRIVE_DIRS + (("uploads", "downloads") if keep_originals else ())
+        self.restored = False
+        self._stop = threading.Event()
+        self._thread = None
+
+    def restore(self) -> int:
+        """Bring back what was saved last time."""
+        n = 0
+        for d in self.dirs:
+            n += sync_tree(self.drive / d, self.local / d)
+        for f in DRIVE_FILES:
+            src, dst = self.drive / f, self.local / f
+            if src.is_file() and _newer(src, dst):
+                shutil.copy2(src, dst)
+                n += 1
+        self.restored = True
+        return n
+
+    def push(self) -> int:
+        """Copy what changed to Drive. Projects you deleted are removed from Drive too (only after a restore)."""
+        if not self.restored:
+            return 0
+        n = 0
+        for d in self.dirs:
+            n += sync_tree(self.local / d, self.drive / d, delete=(d == "projects"))
+        for f in DRIVE_FILES:
+            src, dst = self.local / f, self.drive / f
+            if src.is_file() and _newer(src, dst):
+                shutil.copy2(src, dst)
+                n += 1
+        return n
+
+    def start(self, every: float = 45.0) -> None:
+        def loop():
+            while not self._stop.wait(every):
+                try:
+                    self.push()
+                except OSError as e:
+                    self.log(f"(couldn't copy to Google Drive just now: {e})")
+        self._thread = threading.Thread(target=loop, daemon=True, name="drive-sync")
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        try:
+            self.push()
+        except OSError as e:
+            self.log(f"! The last copy to Google Drive failed: {e}")
+
+
+def mount_drive(path: str = "/content/drive") -> Path:
+    """Connect your Google Drive (Google asks you to allow it). Returns the My Drive folder."""
+    from google.colab import drive
+    drive.mount(path)
+    return Path(path) / "MyDrive"
