@@ -143,7 +143,7 @@ class App:
         except LLMError as e:
             ollama["error"] = str(e)
         data = {
-            "version": __version__, "ffmpeg": shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None,
+            "version": __version__, "ffmpeg": shutil.which("ffmpeg") is not None,
             "captions": shutil.which("ffmpeg") is not None and ffmpeg_has_filter("ass"),
             "ollama": ollama, "groq_key": bool(self.store.settings().get("groq_key")), "gpu": _gpu_found(),
             "cookies_browser": self.store.settings().get("cookies_browser", ""),

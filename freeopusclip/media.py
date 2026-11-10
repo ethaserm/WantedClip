@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -62,7 +63,7 @@ LOCAL_FFMPEG = use_local_ffmpeg_if_needed()
 
 
 def require_ffmpeg() -> None:
-    missing = [t for t in ("ffmpeg", "ffprobe") if shutil.which(t) is None]
+    missing = [t for t in ("ffmpeg",) if shutil.which(t) is None]          # ffprobe is optional: ffmpeg alone can read a video
     if missing:
         raise SystemExit(
             f"Missing: {', '.join(missing)}. Install ffmpeg first.\n"
@@ -115,9 +116,13 @@ def _fraction(text: str) -> float:
 
 def probe_audio(path) -> float | None:
     """Length in seconds of a sound file, or None if ffmpeg can't find any audio in it."""
-    proc = subprocess.run(
-        ["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", "-show_format", str(path)],
-        capture_output=True, text=True)
+    try:
+        proc = subprocess.run(
+            ["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", "-show_format", str(path)],
+            capture_output=True, text=True)
+    except FileNotFoundError:                                                # no ffprobe: ask ffmpeg itself
+        info = _ffmpeg_info(path)
+        return info["duration"] if info and info["has_audio"] and info["duration"] > 0 else None
     if proc.returncode != 0:
         return None
     try:
@@ -129,8 +134,45 @@ def probe_audio(path) -> float | None:
         return None
 
 
-MISSING_TOOL = ("ffprobe was not found. It comes with ffmpeg: install ffmpeg again so that BOTH ffmpeg and ffprobe are there "
-                "(Windows: open a terminal and run  winget install Gyan.FFmpeg ), then close and restart FreeOpusClip.")
+MISSING_TOOL = "ffmpeg was not found. Install ffmpeg, then close and restart FreeOpusClip."
+
+
+def _ffmpeg_info(path) -> dict | None:
+    """What a video holds, read from the text `ffmpeg -i` prints (used when there is no ffprobe, which some ffmpeg
+    downloads leave out). None if ffmpeg can't read the file."""
+    try:
+        proc = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(path)], capture_output=True, text=True, errors="replace")
+    except FileNotFoundError as e:
+        raise RuntimeError(MISSING_TOOL) from e
+    text = proc.stderr or ""
+    streams = [ln for ln in text.splitlines() if re.search(r"Stream #\d+:\d+", ln)]
+    video = next((ln for ln in streams if ": Video:" in ln and "attached pic" not in ln), None)
+    if video is None:
+        return {"video": None, "has_audio": any(": Audio:" in ln for ln in streams),
+                "duration": _clock(text), "text": text}
+    # the picture size is written like 1920x1080 (not like 0x31637661, which is a codec tag)
+    size = re.search(r"(?<![0-9A-Za-z])(\d{2,5})x(\d{2,5})(?![0-9A-Za-z])", re.sub(r"\(.*?\)", "", video.split("Video:", 1)[1]))
+    fps = re.search(r"(\d+(?:\.\d+)?)\s*fps", video) or re.search(r"(\d+(?:\.\d+)?)\s*tbr", video)
+    rot = re.search(r"rotation of (-?\d+(?:\.\d+)?) degrees", text) or re.search(r"rotate\s*:\s*(-?\d+)", text)
+    return {"video": video, "width": int(size.group(1)) if size else 0, "height": int(size.group(2)) if size else 0,
+            "fps": float(fps.group(1)) if fps else 30.0, "rotation": int(float(rot.group(1))) if rot else 0,
+            "has_audio": any(": Audio:" in ln for ln in streams), "duration": _clock(text), "text": text}
+
+
+def _clock(text: str) -> float:
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", text)
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0.0
+
+
+def _probe_with_ffmpeg(path: str) -> VideoInfo:
+    info = _ffmpeg_info(path)
+    if info is None or info["video"] is None or not info.get("width"):
+        raise RuntimeError(f"{path} has no video stream, or ffmpeg could not read it")
+    width, height = info["width"], info["height"]
+    if abs(info["rotation"]) % 180 == 90:  # ffmpeg auto-rotates when decoding
+        width, height = height, width
+    fps = info["fps"] if 1 <= info["fps"] <= 240 else 30.0
+    return VideoInfo(str(path), width, height, fps, info["duration"], info["has_audio"])
 
 
 def probe(path: str) -> VideoInfo:
@@ -140,8 +182,8 @@ def probe(path: str) -> VideoInfo:
              "-show_streams", "-show_format", str(path)],
             capture_output=True, text=True,
         )
-    except FileNotFoundError as e:
-        raise RuntimeError(MISSING_TOOL) from e
+    except FileNotFoundError:                       # no ffprobe: read the video with ffmpeg alone
+        return _probe_with_ffmpeg(path)
     if proc.returncode != 0:
         raise RuntimeError(f"ffprobe could not read {path}:\n{proc.stderr.strip()}")
     data = json.loads(proc.stdout)

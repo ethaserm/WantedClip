@@ -83,26 +83,62 @@ def test_the_message_says_when_the_cookies_file_was_the_login_that_failed():
     assert "cookies.txt" in msg and "Incognito" in msg and "age-verified" in msg and "Close" not in msg
 
 
-def test_a_missing_ffprobe_is_explained_in_plain_words(monkeypatch):
+def _make_video(path, w=320, h=180, secs=2, audio=True, fps=25, extra=()):
+    import subprocess
+    cmd = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc=size={w}x{h}:rate={fps}:duration={secs}"]
+    if audio:
+        cmd += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={secs}"]
+    cmd += [*extra, "-c:v", "libx264", "-pix_fmt", "yuv420p"] + (["-c:a", "aac"] if audio else []) + [str(path)]
+    subprocess.run(cmd, check=True)
+    return path
+
+
+def test_without_ffprobe_the_video_is_read_with_ffmpeg_alone_and_gives_the_same_answers(tmp_path, monkeypatch):
     import subprocess
 
     from freeopusclip import media
+    if not (media.shutil.which("ffmpeg") and media.shutil.which("ffprobe")):
+        pytest.skip("needs ffmpeg and ffprobe to compare")
+    files = [_make_video(tmp_path / "a.mp4"), _make_video(tmp_path / "b.mp4", 640, 360, 3, audio=False, fps=30),
+             _make_video(tmp_path / "c.mp4", 180, 320, 2, fps=24)]
+    real = [media.probe(str(f)) for f in files]
+    real_run = subprocess.run
+
+    def no_ffprobe(cmd, *a, **k):
+        if cmd and cmd[0] == "ffprobe":
+            raise FileNotFoundError(2, "The system cannot find the file specified")
+        return real_run(cmd, *a, **k)
+    monkeypatch.setattr(subprocess, "run", no_ffprobe)
+    for f, want in zip(files, real):
+        got = media.probe(str(f))
+        assert (got.width, got.height, got.has_audio) == (want.width, want.height, want.has_audio)
+        assert got.fps == pytest.approx(want.fps, abs=0.01) and got.duration == pytest.approx(want.duration, abs=0.05)
+    assert media.probe_audio(files[0]) == pytest.approx(2.0, abs=0.1) and media.probe_audio(files[1]) is None   # a video with no sound
+    with pytest.raises(RuntimeError, match="no video stream|could not read"):
+        (tmp_path / "x.txt").write_text("not a video")
+        media.probe(str(tmp_path / "x.txt"))
+
+
+def test_a_rotated_phone_video_is_read_the_same_way_without_ffprobe(tmp_path, monkeypatch):
+    import subprocess
+
+    from freeopusclip import media
+    if not (media.shutil.which("ffmpeg") and media.shutil.which("ffprobe")):
+        pytest.skip("needs ffmpeg and ffprobe to compare")
+    f = _make_video(tmp_path / "r.mp4", 320, 180, 2, extra=("-display_rotation:v", "90")) if False else None
+    src = _make_video(tmp_path / "plain.mp4", 320, 180, 2)
+    rotated = tmp_path / "rot.mp4"
+    done = subprocess.run(["ffmpeg", "-y", "-v", "error", "-display_rotation", "90", "-i", str(src), "-c", "copy", str(rotated)], capture_output=True)
+    if done.returncode != 0 or not rotated.exists():
+        pytest.skip("this ffmpeg can't write a rotation")
+    want = media.probe(str(rotated))
+    real_run = subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda cmd, *a, **k: (_ for _ in ()).throw(FileNotFoundError()) if cmd[0] == "ffprobe" else real_run(cmd, *a, **k))
+    got = media.probe(str(rotated))
+    assert (got.width, got.height) == (want.width, want.height)
+
+
+def test_a_missing_program_without_a_file_name_gets_a_plain_message():
     from freeopusclip.gui.jobs import friendly
-
-    def gone(*a, **k):
-        raise FileNotFoundError(2, "The system cannot find the file specified")
-    monkeypatch.setattr(subprocess, "run", gone)
-    with pytest.raises(RuntimeError, match="ffprobe was not found"):
-        media.probe("x.mp4")
-    assert "ffprobe" in friendly(FileNotFoundError(2, "The system cannot find the file specified"))
+    assert "ffmpeg" in friendly(FileNotFoundError(2, "The system cannot find the file specified"))
     assert "x.mp4" in friendly(FileNotFoundError(2, "No such file", "x.mp4"))          # a missing FILE keeps its own message
-
-
-def test_the_status_says_ffmpeg_is_ready_only_when_ffprobe_is_there_too(monkeypatch):
-    import shutil
-
-    from freeopusclip.gui import server as srv
-    seen = {}
-    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/ffmpeg" if name == "ffmpeg" else None)
-    assert (shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None) is False
-    assert "ffprobe" in open(srv.__file__, encoding="utf-8").read().split('"ffmpeg":')[1][:120]
