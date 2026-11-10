@@ -15,7 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
-from .ytauth import auth_options, download_message
+from .ytauth import ONE_PIECE, auth_options, download_message, is_join_error
 
 QUALITIES = {
     "best": "bv*[height<=1080]+ba/b[height<=1080]/b",
@@ -195,8 +195,17 @@ class Fetcher:
                 self._update(did, live=True, title=probe.get("title") or it["url"])
                 self._record(it, ev, probe, folder)
                 return
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(it["url"], download=True)
+            try:
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(it["url"], download=True)
+            except yt_dlp.utils.DownloadError as e:
+                if ev.is_set() or it["quality"] == "audio" or not is_join_error(str(e)):
+                    raise
+                self._update(did, message="Joining picture and sound failed. Trying a one-piece download...")
+                for left in folder.glob("*"):                      # the half-finished pieces would be picked up as the video
+                    left.unlink(missing_ok=True)
+                with yt_dlp.YoutubeDL({**opts, "format": ONE_PIECE}) as ydl:
+                    info = ydl.extract_info(it["url"], download=True)
         except yt_dlp.utils.DownloadError as e:
             if ev.is_set():
                 raise _Stop() from e

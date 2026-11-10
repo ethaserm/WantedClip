@@ -216,3 +216,62 @@ def test_the_recording_length_is_limited(api, fake_ytdlp):
     assert items[0]["minutes"] == 240
     items = api.call("POST", "/api/downloads", {"urls": ["https://youtu.be/vod2"], "minutes": "lots"})[1]["items"]
     assert items[0]["minutes"] == 30
+
+
+def test_if_joining_picture_and_sound_fails_a_one_piece_download_is_tried(api, monkeypatch):
+    formats = []
+
+    class YDL:
+        def __init__(self, opts): self.opts = opts
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+        def extract_info(self, url, download=True):
+            if not download:
+                return {"title": "T", "is_live": False}
+            formats.append(self.opts["format"])
+            folder = Path(self.opts["outtmpl"]).parent
+            if "+" in self.opts["format"]:                       # the first try: pieces are downloaded, then joining fails
+                (folder / "T [abc].f137.mp4").write_bytes(b"v" * 5000)
+                raise FakeDownloadError("Postprocessing: Stream #1:0 -> #0:1 (copy)")
+            Path(self.opts["outtmpl"].replace("%(title).80s", "T").replace("%(id)s", "abc").replace("%(ext)s", "mp4")).write_bytes(b"x" * 100)
+            return {"title": "T", "id": "abc"}
+    module = types.ModuleType("yt_dlp")
+    module.YoutubeDL = YDL
+    module.utils = types.SimpleNamespace(DownloadError=FakeDownloadError)
+    monkeypatch.setitem(sys.modules, "yt_dlp", module)
+    api.call("POST", "/api/downloads", {"urls": ["https://youtu.be/abc"], "quality": "best"})
+    item = wait_for(api, lambda it: it and it[0]["status"] in ("done", "error"))[0]
+    assert item["status"] == "done" and item["size"] == 100                  # the leftover half-finished piece was not picked
+    assert len(formats) == 2 and "+" in formats[0] and "+" not in formats[1]
+
+
+def test_a_project_made_from_a_link_also_falls_back_when_joining_fails(tmp_path, monkeypatch):
+    from freeopusclip.gui import jobs as jobs_mod
+    from freeopusclip.gui.store import Store
+    formats = []
+
+    class YDL:
+        def __init__(self, opts): self.opts = opts
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def prepare_filename(self, info): return str(Path(self.opts["outtmpl"].replace("%(title).80s", "T").replace("%(id)s", "abc").replace("%(ext)s", "mp4")))
+
+        def extract_info(self, url, download=True):
+            formats.append(self.opts["format"])
+            if "+" in self.opts["format"]:
+                (Path(self.opts["outtmpl"]).parent / "T [abc].f140.m4a").write_bytes(b"a" * 9000)
+                raise FakeDownloadError("Postprocessing: Stream #1:0 -> #0:1 (copy)")
+            Path(self.prepare_filename({})).write_bytes(b"x" * 100)
+            return {"title": "My Title", "id": "abc"}
+    module = types.ModuleType("yt_dlp")
+    module.YoutubeDL = YDL
+    module.utils = types.SimpleNamespace(DownloadError=FakeDownloadError)
+    monkeypatch.setitem(sys.modules, "yt_dlp", module)
+    store = Store(tmp_path / "home")
+    p = store.create(title="x", source=None, url="https://youtu.be/abc", settings=store.settings(), export={})
+    manager = jobs_mod.Manager(store)
+    path, title = manager._download(p["id"], "https://youtu.be/abc", threading.Event(), lambda *_: None)
+    assert Path(path).name == "T [abc].mp4" and Path(path).stat().st_size == 100 and title == "My Title"
+    assert len(formats) == 2 and "+" not in formats[1]
+    assert not list((store.dir(p["id"]) / "source").glob("*.m4a"))              # the leftover piece is gone

@@ -15,6 +15,15 @@ def auth_options(store) -> tuple[dict, str]:
     return {}, ""
 
 
+ONE_PIECE = "b[height<=1080]/b"          # a single ready-made file: nothing to join, so ffmpeg's joining step is not needed
+
+
+def is_join_error(raw: str) -> bool:
+    """True when the video and sound downloaded but joining them (an ffmpeg step) failed."""
+    low = re.sub(r"\x1b\[[0-9;]*m", "", str(raw)).lower()
+    return "postprocessing" in low or ("ffmpeg" in low and ("merge" in low or "codec" in low or "not found" in low))
+
+
 def download_message(raw: str, browser: str = "") -> str:
     """A plain-words reason for a failed download (yt-dlp's own text is full of codes and colours)."""
     text = re.sub(r"\x1b\[[0-9;]*m|\[[0-9;]*m", "", raw).replace("ERROR:", "").strip()
@@ -42,6 +51,9 @@ def download_message(raw: str, browser: str = "") -> str:
         return ("The downloader inside the app is out of date (YouTube changes often). Double-click \"Update Downloader.bat\" "
                 "in your FreeOpusClip folder, then start the app again and try again. If it still fails after that, your "
                 "network may be blocking YouTube: then drag a video file into the app instead.")
+    if is_join_error(text):
+        return ("The video downloaded but joining its picture and sound failed (an ffmpeg problem on this computer). "
+                "Drag a video file into the app instead, or try again later.")
     if "private video" in low or "members-only" in low or "join this channel" in low:
         return "This video is private or members-only, so it can't be downloaded."
     if "not available" in low or "unavailable" in low:

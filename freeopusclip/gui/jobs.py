@@ -23,7 +23,7 @@ from ..transcript_edit import merge_override
 from ..pipeline import Cancelled
 from ..presets import output_size
 from .store import Store, render_signature
-from .ytauth import auth_options, download_message  # noqa: F401  (download_message is re-exported)
+from .ytauth import ONE_PIECE, auth_options, download_message, is_join_error  # noqa: F401  (download_message is re-exported)
 
 # where each engine stage sits on the project's 0-1 progress bar
 RANGES = {"download": (0.0, 0.08), "transcribe": (0.08, 0.72), "highlights": (0.72, 0.99)}
@@ -204,9 +204,20 @@ class Manager:
         opts.update(extra)
         log(f"Download login: {used or 'none'}")
         try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(url, download=True)
-                path = Path(ydl.prepare_filename(info)).with_suffix(".mp4")
+            try:
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(url, download=True)
+                    path = Path(ydl.prepare_filename(info)).with_suffix(".mp4")
+            except yt_dlp.utils.DownloadError as e:
+                if not is_join_error(str(e)):
+                    raise
+                # joining the picture and sound failed: try again with a single ready-made file (nothing to join)
+                log("Joining picture and sound failed; trying a one-piece download instead.")
+                for left in dest.glob("*"):
+                    left.unlink(missing_ok=True)
+                with yt_dlp.YoutubeDL({**opts, "format": ONE_PIECE}) as ydl:
+                    info = ydl.extract_info(url, download=True)
+                    path = Path(ydl.prepare_filename(info)).with_suffix(".mp4")
         except yt_dlp.utils.DownloadError as e:
             raise SystemExit(download_message(str(e), used)) from e
         if not path.exists():
