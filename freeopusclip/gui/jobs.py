@@ -32,6 +32,9 @@ RANGES = {"download": (0.0, 0.08), "transcribe": (0.08, 0.72), "highlights": (0.
 def friendly(e: BaseException) -> str:
     if isinstance(e, SystemExit):
         return str(e.code)
+    if isinstance(e, FileNotFoundError) and not getattr(e, "filename", None):      # a program that was not found (no file named)
+        return ("A program the app needs (ffmpeg or ffprobe) was not found. Install ffmpeg so that both are there "
+                "(Windows: run  winget install Gyan.FFmpeg ), then close and restart FreeOpusClip.")
     if isinstance(e, ModuleNotFoundError):
         return f"A required package is missing ({e.name}). Close this window and run Start FreeOpusClip again."
     return f"{type(e).__name__}: {e}"

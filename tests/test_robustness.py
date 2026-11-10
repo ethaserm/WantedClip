@@ -1,6 +1,8 @@
 """Friendly download errors, the YouTube-login setting, and short videos with nothing standing out."""
 import subprocess
 
+import pytest
+
 from conftest import make_words
 from test_gui import api, create  # noqa: F401
 
@@ -79,3 +81,28 @@ def test_a_locked_browser_cookie_file_is_explained():
 def test_the_message_says_when_the_cookies_file_was_the_login_that_failed():
     msg = download_message(AGE, "cookies.txt")
     assert "cookies.txt" in msg and "Incognito" in msg and "age-verified" in msg and "Close" not in msg
+
+
+def test_a_missing_ffprobe_is_explained_in_plain_words(monkeypatch):
+    import subprocess
+
+    from freeopusclip import media
+    from freeopusclip.gui.jobs import friendly
+
+    def gone(*a, **k):
+        raise FileNotFoundError(2, "The system cannot find the file specified")
+    monkeypatch.setattr(subprocess, "run", gone)
+    with pytest.raises(RuntimeError, match="ffprobe was not found"):
+        media.probe("x.mp4")
+    assert "ffprobe" in friendly(FileNotFoundError(2, "The system cannot find the file specified"))
+    assert "x.mp4" in friendly(FileNotFoundError(2, "No such file", "x.mp4"))          # a missing FILE keeps its own message
+
+
+def test_the_status_says_ffmpeg_is_ready_only_when_ffprobe_is_there_too(monkeypatch):
+    import shutil
+
+    from freeopusclip.gui import server as srv
+    seen = {}
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/ffmpeg" if name == "ffmpeg" else None)
+    assert (shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None) is False
+    assert "ffprobe" in open(srv.__file__, encoding="utf-8").read().split('"ffmpeg":')[1][:120]

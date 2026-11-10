@@ -129,12 +129,19 @@ def probe_audio(path) -> float | None:
         return None
 
 
+MISSING_TOOL = ("ffprobe was not found. It comes with ffmpeg: install ffmpeg again so that BOTH ffmpeg and ffprobe are there "
+                "(Windows: open a terminal and run  winget install Gyan.FFmpeg ), then close and restart FreeOpusClip.")
+
+
 def probe(path: str) -> VideoInfo:
-    proc = subprocess.run(
-        ["ffprobe", "-v", "error", "-print_format", "json",
-         "-show_streams", "-show_format", str(path)],
-        capture_output=True, text=True,
-    )
+    try:
+        proc = subprocess.run(
+            ["ffprobe", "-v", "error", "-print_format", "json",
+             "-show_streams", "-show_format", str(path)],
+            capture_output=True, text=True,
+        )
+    except FileNotFoundError as e:
+        raise RuntimeError(MISSING_TOOL) from e
     if proc.returncode != 0:
         raise RuntimeError(f"ffprobe could not read {path}:\n{proc.stderr.strip()}")
     data = json.loads(proc.stdout)
