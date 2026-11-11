@@ -91,7 +91,7 @@ PROMPT = """For each clip below write:
 - "title": 3 to 8 words. Specific and clear: it says what the clip is about. Sentence case. No quotes, no emoji, no hashtags, no trailing punctuation.
 - "hook": one punchy line of at most 10 words, shown on screen during the first 3 seconds to make people keep watching. A bold claim, a surprising fact, or a question the clip answers. Use only what the clip really says: never invent facts or exaggerate. No emoji, no hashtags.
 
-Clips (each is the start of what is said in the clip):
+{context}Clips (each is the start of what is said in the clip):
 {clips}
 
 Reply with ONLY this JSON:
@@ -113,18 +113,20 @@ def clean_written(text, max_words: int, end_punct_ok: bool) -> str:
 
 
 def polish_text(clips, words: list[dict], llm, only: list[int] | None = None, batch: int = 6,
-                log=print) -> int:
+                log=print, context: str = "") -> int:
     """Ask the LLM for a better title and hook for each clip. Returns how many clips were updated.
 
+    context: what the whole video is called (it helps the titles fit, e.g. a trailer).
     Raises LLMError if nothing worked at all. Clips whose answer is empty keep their old text."""
     indexes = list(range(len(clips))) if only is None else [i for i in only if 0 <= i < len(clips)]
+    ctx = f"The whole video is called: {re.sub(chr(10), ' ', context)[:150]}. Titles must fit this video but must not just repeat its name.\n\n" if context.strip() else ""
     updated, errors = 0, []
     for start in range(0, len(indexes), batch):
         chunk = indexes[start:start + batch]
         listing = "\n".join(
             f"[{i}] {clip_text(words, clips[i].start, clips[i].end)[:1000]}" for i in chunk)
         try:
-            data = llm.complete_json(SYSTEM, PROMPT.format(clips=listing))
+            data = llm.complete_json(SYSTEM, PROMPT.format(clips=listing, context=ctx))
         except LLMError as e:
             errors.append(e)
             log(f"  ! couldn't write titles for clips {chunk[0] + 1}-{chunk[-1] + 1}: {e}")

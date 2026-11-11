@@ -16,7 +16,7 @@ from ..highlights import Clip
 from ..llm import LLMError, make_llm
 from .. import notes
 from ..posttext import rule_based_post, write_post_text
-from ..titles import clip_text
+from ..titles import clip_text, polish_text
 from .. import moments
 from ..media import make_thumb, probe
 from ..transcript_edit import merge_override
@@ -277,6 +277,7 @@ class Manager:
                                    arg["n"], s["min_s"], s["max_s"], llm, arg["find"], log, progress, finder=finder, loud=loud)
         if ev.is_set():
             raise Cancelled()
+        self._ai_titles(pid, found, s, log)
         for c in found:
             make_thumb(p["source"], c.start + 1.0, out / "thumbs" / f"{int(c.start * 10)}.jpg")
 
@@ -292,6 +293,29 @@ class Manager:
         self.store.update(pid, add)
         if found and s.get("auto_render"):
             self.submit_render(pid, list(range(first_new, first_new + len(found))))
+
+    def _ai_titles(self, pid: str, clips: list, s: dict, log) -> None:
+        """When the simple picker named the clips (after a line of speech, like "You see her"), have the AI write proper
+        titles and hooks instead, if a Groq key is saved. Never stops a job: the old titles stay if anything goes wrong."""
+        todo = [i for i, c in enumerate(clips) if c.scorer in ("heuristic", "action")]
+        key = self.store.settings().get("groq_key")
+        if not todo or not key or s.get("llm") == "none":
+            return
+        try:
+            p = self.store.get(pid) or {}
+            words = json.loads((self.store.dir(pid) / "transcript.json").read_text(encoding="utf-8"))["words"]
+        except (OSError, ValueError, KeyError) as e:
+            log(f"  (no transcript to write titles from: {e})")
+            return
+        last = None
+        for model in (None, "openai/gpt-oss-20b", "qwen/qwen3-32b"):      # free-tier model names change: try a few
+            try:
+                done = polish_text(clips, words, make_llm("groq", model, api_key=key), only=todo, log=log, context=p.get("title", ""))
+                log(f"The AI wrote titles for {done} clip(s).")
+                return
+            except Exception as e:  # noqa: BLE001
+                last = e
+        log(f"  (the AI couldn't write titles, so the simple ones stay: {last})")
 
     def _analyze(self, pid: str, ev: threading.Event) -> None:
         def log(text: str) -> None:
@@ -333,6 +357,7 @@ class Manager:
             whisper_model=s["whisper"], language=s.get("language") or None,
             device=os.environ.get("FREEOPUSCLIP_DEVICE", "auto"), llm_provider=provider,
             llm_api_key=key, pick=s.get("pick", "auto"), log=log, progress=progress)
+        self._ai_titles(pid, clips, s, log)
 
         dicts = [{**c.to_dict(), "render": "none", "pct": 0, "file": None, "layout": None, "error": "",
                   "uid": i + 1} for i, c in enumerate(clips)]

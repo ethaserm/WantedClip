@@ -125,3 +125,82 @@ def test_ai_text_is_used_when_a_groq_key_is_saved(tmp_path, monkeypatch):
     store.update(pid, lambda q: q["clips"][0].pop("post"))
     manager.write_notes(pid, generate=True)                                # the AI failing falls back to the simple version
     assert store.get(pid)["clips"][0]["post"]["ai"] is False
+
+
+# ---------------------------------------------------------------- AI titles when the simple picker named the clips
+
+def _clips(scorer="heuristic"):
+    from freeopusclip.highlights import Clip
+    return [Clip(5, 30, 50.0, title="You see her", hook="Do you know why you're here?", scorer=scorer),
+            Clip(40, 70, 48.0, title="Bad luck I guess", hook="x", scorer=scorer)]
+
+
+def _project_with_transcript(tmp_path, groq="gsk_x", llm_setting=None):
+    store, manager = _manager(tmp_path, groq=groq)
+    p = store.create(title="GTA 6 Trailer 2", source=None, url=None, settings=store.settings(), export={})
+    (store.dir(p["id"]) / "transcript.json").write_text(json.dumps({"words": [{"w": "hi", "s": 6.0, "e": 6.2}]}), encoding="utf-8")
+    return store, manager, p["id"]
+
+
+def test_the_ai_writes_titles_when_the_simple_picker_named_the_clips(tmp_path, monkeypatch):
+    store, manager, pid = _project_with_transcript(tmp_path)
+    seen = {}
+
+    def fake_polish(clips, words, llm, only=None, log=print, context=""):
+        seen.update(only=only, context=context)
+        for i in only:
+            clips[i].title, clips[i].hook = f"Proper title {i}", "A hook"
+        return len(only)
+    monkeypatch.setattr(jobs_mod, "polish_text", fake_polish)
+    monkeypatch.setattr(jobs_mod, "make_llm", lambda *a, **k: object())
+    clips = _clips()
+    manager._ai_titles(pid, clips, {"llm": "groq"}, lambda *_: None)
+    assert [c.title for c in clips] == ["Proper title 0", "Proper title 1"]
+    assert seen == {"only": [0, 1], "context": "GTA 6 Trailer 2"}               # the AI is told what the video is called
+
+
+def test_clips_the_ai_already_named_or_no_key_or_basic_mode_are_left_alone(tmp_path, monkeypatch):
+    called = []
+    monkeypatch.setattr(jobs_mod, "polish_text", lambda *a, **k: called.append(1) or 1)
+    monkeypatch.setattr(jobs_mod, "make_llm", lambda *a, **k: object())
+    store, manager, pid = _project_with_transcript(tmp_path)
+    manager._ai_titles(pid, _clips(scorer="llm"), {"llm": "groq"}, lambda *_: None)         # the AI picker already wrote these
+    manager._ai_titles(pid, _clips(), {"llm": "none"}, lambda *_: None)                       # the user chose basic mode
+    store2, manager2, pid2 = _project_with_transcript(tmp_path / "b", groq=None)
+    manager2._ai_titles(pid2, _clips(), {"llm": "groq"}, lambda *_: None)                     # no key saved
+    assert called == []
+
+
+def test_if_the_ai_fails_the_old_titles_stay_and_other_models_are_tried(tmp_path, monkeypatch):
+    store, manager, pid = _project_with_transcript(tmp_path)
+    models = []
+
+    def fake_make(provider, model=None, *a, **k):
+        models.append(model)
+        return object()
+
+    def always_fail(*a, **k):
+        raise jobs_mod.LLMError("model_not_found")
+    monkeypatch.setattr(jobs_mod, "make_llm", fake_make)
+    monkeypatch.setattr(jobs_mod, "polish_text", always_fail)
+    clips = _clips()
+    logs = []
+    manager._ai_titles(pid, clips, {"llm": "groq"}, logs.append)                            # must not raise
+    assert [c.title for c in clips] == ["You see her", "Bad luck I guess"] and len(models) == 3
+    assert any("couldn't write titles" in m for m in logs)
+
+
+def test_the_title_prompt_includes_the_video_name():
+    from freeopusclip import titles
+    from freeopusclip.highlights import Clip
+    sent = []
+
+    class LLM:
+        def complete_json(self, system, user):
+            sent.append(user)
+            return {"clips": [{"id": 0, "title": "Cops unite guns arrive", "hook": "Watch this"}]}
+    clips = [Clip(0, 20, 50.0, title="old")]
+    titles.polish_text(clips, [{"w": "hello", "s": 1.0, "e": 1.5}], LLM(), context="GTA 6 Trailer 2")
+    assert "The whole video is called: GTA 6 Trailer 2" in sent[0] and clips[0].title == "Cops unite guns arrive"
+    titles.polish_text(clips, [{"w": "hello", "s": 1.0, "e": 1.5}], LLM())
+    assert "whole video is called" not in sent[1]

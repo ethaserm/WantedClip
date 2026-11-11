@@ -910,7 +910,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "This project's transcript is missing, so the AI has nothing to read.")
         clips = [Clip.from_dict(c) for c in p["clips"]]
         try:
-            done = polish_text(clips, transcript["words"], llm, only=idxs)
+            done = polish_text(clips, transcript["words"], llm, only=idxs, context=p.get("title", ""))
         except LLMError as e:
             raise ApiError(502, f"The AI couldn't write the titles: {e}")
         if not done:
