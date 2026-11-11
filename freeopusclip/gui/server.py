@@ -218,6 +218,8 @@ def clean_options(o: dict, base: dict) -> dict:
     for key in ("hook", "auto_render", "normalize", "music"):
         if isinstance(o.get(key), bool):
             s[key] = o[key]
+    if isinstance(o.get("base_tags"), str):
+        s["base_tags"] = ", ".join(clean_tags(o["base_tags"], 8))
     if isinstance(o.get("vocabulary"), str):
         s["vocabulary"] = re.sub(r"\s+", " ", o["vocabulary"]).strip()[:300]
     if isinstance(o.get("language"), str):
@@ -1061,7 +1063,7 @@ class Handler(BaseHTTPRequestHandler):
         ai_error = ""
         try:
             llm = self.app.writing_llm()
-            written = write_post_text(clips, words, llm, platform=platform, only=idxs, context=p.get("title", ""))
+            written = write_post_text(clips, words, llm, platform=platform, only=idxs, context=p.get("title", ""), base_tags=self.app.store.settings().get("base_tags", ""))
         except LLMError as e:
             ai_error = str(e)
         posts = {}
@@ -1070,7 +1072,7 @@ class Handler(BaseHTTPRequestHandler):
             if i in written:
                 posts[i] = {**written[i], "ai": True}
             else:
-                post = rule_based_post(c.title, c.hook, clip_text(words, c.start, c.end), platform, p.get("title", ""))
+                post = rule_based_post(c.title, c.hook, clip_text(words, c.start, c.end), platform, p.get("title", ""), self.app.store.settings().get("base_tags", ""))
                 posts[i] = {**post, "ai": False}
             posts[i]["platform"] = platform
 

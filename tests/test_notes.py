@@ -88,7 +88,7 @@ def test_export_writes_notes_in_the_project_and_next_to_the_copies_even_without_
     for folder, name in ((out, "clip_01_cops.mp4"), (export, "Trailer_2_clip_01_cops.mp4")):
         parsed = notes.parse((folder / notes.NOTES_NAME).read_text(encoding="utf-8"))
         assert list(parsed) == [name]
-        assert "TITLE: Cops unite, guns arrive" in parsed[name] and "DESCRIPTION:" in parsed[name]
+        assert "TITLE: Trailer 2: Cops unite, guns arrive" in parsed[name] and "DESCRIPTION:" in parsed[name]
     saved = store.get(pid)["clips"][0]["post"]
     assert saved["platform"] == "shorts" and saved["ai"] is False and saved["description"]        # a simple version, no AI key
 
@@ -115,7 +115,7 @@ def test_ai_text_is_used_when_a_groq_key_is_saved(tmp_path, monkeypatch):
     store, manager = _manager(tmp_path, groq="gsk_test")
     pid, out = _project(store, manager, tmp_path)
     monkeypatch.setattr(jobs_mod, "make_llm", lambda *a, **k: object())
-    monkeypatch.setattr(jobs_mod, "write_post_text", lambda clips, words, llm, platform, only, log, context="": {
+    monkeypatch.setattr(jobs_mod, "write_post_text", lambda clips, words, llm, platform, only, log, context="", base_tags="": {
         i: {"description": "AI wrote this description for the clip.", "hashtags": ["#gta6", "#trailer"]} for i in only})
     manager.write_notes(pid, generate=True)
     text = (out / notes.NOTES_NAME).read_text(encoding="utf-8")

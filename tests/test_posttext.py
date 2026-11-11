@@ -102,8 +102,8 @@ def test_youtube_tags_are_clean_unique_and_under_the_500_character_limit():
 
 def test_the_shorts_post_has_a_title_hashtags_and_many_tags_even_without_ai():
     post = rule_based_post("Cops unite guns arrive", "Cops unite", TEXT, "shorts", "GTA VI Trailer 2")
-    assert post["title"] == "Cops unite guns arrive" and len(post["hashtags"]) <= 5 and "#shorts" in post["hashtags"]
-    assert "gta vi trailer 2" in post["tags"] and "gta vi" in post["tags"] and "youtube shorts" in post["tags"] and len(post["tags"]) >= 10
+    assert post["title"] == "GTA VI Trailer 2: Cops unite guns arrive" and len(post["hashtags"]) <= 5 and "#shorts" in post["hashtags"]
+    assert "gta vi trailer 2" in post["tags"] and "gta vi" in post["tags"] and "youtube shorts" in post["tags"] and post["tags"][0] == "shorts" and 8 <= len(post["tags"]) <= 12
     assert "title" not in rule_based_post("t", "h", TEXT, "tiktok") and "tags" not in rule_based_post("t", "h", TEXT, "instagram")
 
 
@@ -118,7 +118,7 @@ def test_the_ai_is_asked_for_a_title_and_tags_and_given_the_video_name():
     clips = [Clip(0.0, 20.0, 50.0, title="t")]
     got = write_post_text(clips, make_words(30), LLM(), platform="shorts", context="GTA VI Trailer 2")
     assert "The whole video is called: GTA VI Trailer 2" in sent[0] and '"title"' in sent[0] and '"tags"' in sent[0]
-    assert got[0]["title"] == "Lucia and Jason on the run" and got[0]["tags"] == ["gta 6", "gta vi trailer", "lucia", "rockstar games"]
+    assert got[0]["title"] == "Lucia and Jason on the run" and got[0]["tags"][:5] == ["shorts", "gta 6", "gta vi trailer", "lucia", "rockstar games"]
     assert got[0]["hashtags"] == ["#gta6", "#trailer"]
     tik = write_post_text(clips, make_words(30), LLM(), platform="tiktok")
     assert "title" not in tik[0] and "tags" not in tik[0]

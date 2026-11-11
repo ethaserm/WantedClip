@@ -119,7 +119,9 @@ def polish_text(clips, words: list[dict], llm, only: list[int] | None = None, ba
     context: what the whole video is called (it helps the titles fit, e.g. a trailer).
     Raises LLMError if nothing worked at all. Clips whose answer is empty keep their old text."""
     indexes = list(range(len(clips))) if only is None else [i for i in only if 0 <= i < len(clips)]
-    ctx = f"The whole video is called: {re.sub(chr(10), ' ', context)[:150]}. Titles must fit this video but must not just repeat its name.\n\n" if context.strip() else ""
+    ctx = (f"The whole video is called: {re.sub(chr(10), ' ', context)[:150]}. Every title must be relevant to this video: "
+           f"start it with the video's short name or subject (for example \"GTA 6 Trailer 2: Cops unite\"), then say what happens. "
+           f"Keep titles under 70 characters.\n\n") if context.strip() else ""
     updated, errors = 0, []
     for start in range(0, len(indexes), batch):
         chunk = indexes[start:start + batch]
@@ -139,10 +141,10 @@ def polish_text(clips, words: list[dict], llm, only: list[int] | None = None, ba
                 continue
             if i not in chunk:
                 continue
-            title = clean_written(row.get("title"), 9, end_punct_ok=False)
+            title = clean_written(row.get("title"), 13 if ctx else 9, end_punct_ok=False)
             hook = clean_written(row.get("hook"), 12, end_punct_ok=True)
             if len(title) >= 3:
-                clips[i].title = title[:90]
+                clips[i].title = title[:70] if ctx else title[:90]
                 updated += 1
             if len(hook) >= 3:
                 clips[i].hook = hook[:90]

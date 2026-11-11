@@ -102,7 +102,7 @@ def test_after_the_gpu_fails_once_it_is_not_tried_again(monkeypatch):
     from freeopusclip import transcribe as tr
     calls = []
 
-    def fake_run(path, model, lang, device, compute, log, on_progress=None):
+    def fake_run(path, model, lang, device, compute, log, on_progress=None, hints=""):
         calls.append(device)
         if device == "cuda":
             raise RuntimeError("Library cublas64_12.dll is not found")

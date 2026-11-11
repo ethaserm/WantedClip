@@ -68,7 +68,7 @@ def test_download_all_zip(api, video):
     zipped = z.read("post notes.txt").decode()
     on_disk = (api.app.store.dir(pid) / "post notes.txt").read_text(encoding="utf-8")
     for text in (zipped, on_disk):
-        assert all(f"FILE: {c['file']}" in text and f"TITLE: {c['title']}" in text for c in p["clips"])
+        assert all(f"FILE: {c['file']}" in text and c['title'] in text for c in p["clips"])
         assert text.count("DESCRIPTION:") == len(p["clips"]) and "HASHTAGS:" in text
 
 
@@ -221,6 +221,7 @@ def test_post_text_works_without_an_ai_and_with_one(api, video, monkeypatch):
     code, p, _ = api.call("POST", f"/api/projects/{pid}/post-text", {"indexes": [0], "platform": "shorts"})
     assert code == 200 and p["_used_ai"] == 1
     post = p["clips"][0]["post"]
+    assert post.pop("tags")[0] == "shorts"
     assert post == {"description": "A short and honest description of this clip.",
                     "hashtags": ["#money", "#tips"], "ai": True, "platform": "shorts"}
     assert p["clips"][1]["post"]["platform"] == "instagram"                    # untouched

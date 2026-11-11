@@ -10,7 +10,7 @@ from .titles import EMOJI, clean_phrase, clip_text, shorten
 PLATFORMS = {
     "tiktok": {"name": "TikTok", "tags": 5, "cta": "Follow for more."},
     "instagram": {"name": "Instagram Reels", "tags": 8, "cta": "Save this for later."},
-    "shorts": {"name": "YouTube Shorts", "tags": 5, "cta": "Subscribe for more.", "keywords": 25},
+    "shorts": {"name": "YouTube Shorts", "tags": 4, "cta": "Subscribe for more.", "keywords": 12},
 }
 
 STOPWORDS = set("""
@@ -70,6 +70,13 @@ def clean_tags(tags, limit: int = 25, max_chars: int = 480) -> list[str]:
     return out
 
 
+def merge_tags(base, ai, limit: int = 12) -> list[str]:
+    """The final tag list: "shorts" first, then the tags you always want (like "gta 6"), then the ones made for this clip."""
+    if isinstance(base, str):
+        base = re.split(r"[,\n]+", base)
+    return clean_tags(["shorts", *(base or []), *(ai or [])], limit)
+
+
 def clean_title(text, max_chars: int = 100) -> str:
     """A YouTube title: one line, no emoji or hashtags, not longer than YouTube allows."""
     t = EMOJI.sub("", str(text or ""))
@@ -86,7 +93,7 @@ def clean_description(text, max_chars: int = 600) -> str:
     return t[:max_chars].rstrip()
 
 
-def rule_based_post(title: str, hook: str, text: str, platform: str = "tiktok", context: str = "") -> dict:
+def rule_based_post(title: str, hook: str, text: str, platform: str = "tiktok", context: str = "", base_tags="") -> dict:
     """A simple description and hashtags built from the clip's own words (no AI). For Shorts it also gives a title and tags."""
     plat = PLATFORMS.get(platform, PLATFORMS["tiktok"])
     lead = (hook or "").strip() or (title or "").strip()
@@ -103,9 +110,9 @@ def rule_based_post(title: str, hook: str, text: str, platform: str = "tiktok", 
         name_words = [w for w in re.findall(r"[A-Za-z0-9]+", context)]
         phrases = [" ".join(name_words)] if name_words else []
         phrases += [" ".join(name_words[:n]) for n in (2, 3) if len(name_words) >= n]
-        pool = phrases + ["shorts", "youtube shorts", "viral", "trending", "must watch"] + keywords(text, 15) + keywords(title or "", 5)
-        post["title"] = clean_title(title or hook or lead)
-        post["tags"] = clean_tags(pool, plat["keywords"])
+        ai_like = phrases[:2] + ["youtube shorts"] + keywords(text, 6) + keywords(title or "", 3)
+        post["title"] = clean_title(f"{' '.join(name_words[:5])}: {title}" if name_words and title and not title.lower().startswith(" ".join(name_words[:2]).lower()) else (title or hook or lead))
+        post["tags"] = merge_tags(base_tags, ai_like, plat["keywords"])
     return post
 
 
@@ -123,10 +130,10 @@ Reply with ONLY this JSON:
 
 
 SHORTS_PROMPT = """{context}For each clip below write the details for a YouTube Short:
-- "title": a clear, specific title, at most 70 characters, sentence case, no quotes, no emoji, no hashtags. Say what the clip is about. Do not use clickbait lies.
-- "description": three to four short, natural sentences that tell people what they are watching and why it matters, then one final line inviting them to subscribe. No emoji, no hashtags. Use only what the clip really says or what the video name tells you: never invent facts, dates or leaks.
+- "title": at most 70 characters, specific and clear. It must be relevant to the video the clip comes from: start with that video's short name or subject (for example "GTA 6 Trailer 2: Cops unite, guns arrive"), then say what happens in the clip. No quotes, no emoji, no hashtags, no clickbait lies.
+- "description": three or four short, natural sentences. First say which video this clip is from and what is happening in it, then what is in the clip and why it is worth watching, then end with ONE short call to action in your own words (for example asking people to subscribe for more, to like if they want more, or to say what they think in the comments). Vary the call to action. No emoji, no hashtags. Use only what the clip really says or what the video name tells you: never invent facts, dates or leaks.
 - "hashtags": exactly {n} relevant hashtags, lowercase, no spaces, each starting with #.
-- "tags": {k} YouTube tags: lowercase keywords and short phrases people would search for (the topic, names, the game or film, related terms), no # signs, no commas inside a tag.
+- "tags": {k} YouTube tags: lowercase keywords and short phrases people search for (the game or film, characters, the type of scene, related terms), no # signs, no commas inside a tag. Do not add "shorts".
 
 Clips (what is said in each):
 {clips}
@@ -136,7 +143,7 @@ Reply with ONLY this JSON:
 
 
 def write_post_text(clips, words: list[dict], llm, platform: str = "tiktok", only: list[int] | None = None,
-                    batch: int = 5, log=print, context: str = "") -> dict[int, dict]:
+                    batch: int = 5, log=print, context: str = "", base_tags="") -> dict[int, dict]:
     """Ask the LLM for a description and hashtags per clip (for Shorts also a title and tags). Returns {clip_index: post}.
 
     context: what the whole video is called. Raises LLMError if every request failed; clips the AI skipped are simply
@@ -151,7 +158,7 @@ def write_post_text(clips, words: list[dict], llm, platform: str = "tiktok", onl
         listing = "\n".join(f"[{i}] {clip_text(words, clips[i].start, clips[i].end)[:900]}" for i in chunk)
         try:
             if platform == "shorts":
-                prompt = SHORTS_PROMPT.format(context=ctx, n=plat["tags"], k=plat["keywords"], clips=listing)
+                prompt = SHORTS_PROMPT.format(context=ctx, n=plat["tags"], k=8, clips=listing)
             else:
                 prompt = PROMPT.format(platform=plat["name"], n=plat["tags"], clips=listing)
             data = llm.complete_json(SYSTEM, prompt)
@@ -170,10 +177,10 @@ def write_post_text(clips, words: list[dict], llm, platform: str = "tiktok", onl
             if i in chunk and len(desc) >= 10:
                 results[i] = {"description": desc, "hashtags": tags}
                 if platform == "shorts":
-                    title, kw = clean_title(row.get("title")), clean_tags(row.get("tags"), plat["keywords"])
+                    title, kw = clean_title(row.get("title")), merge_tags(base_tags, row.get("tags"), plat["keywords"])
                     if title:
                         results[i]["title"] = title
-                    if kw:
+                    if len(kw) > 1:
                         results[i]["tags"] = kw
     if not results and errors:
         raise errors[-1]

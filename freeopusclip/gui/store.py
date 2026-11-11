@@ -18,7 +18,7 @@ PID_RE = re.compile(r"^[0-9a-f]{10}$")
 LLMS = ("auto", "groq", "none")
 
 DEFAULTS = {
-    "whisper": "base", "llm": "auto", "language": "", "vocabulary": "", "length": "medium", "n": 5,
+    "whisper": "base", "llm": "auto", "language": "", "vocabulary": "", "base_tags": "gta 6, gta vi, grand theft auto 6, rockstar games, gta 6 trailer", "length": "medium", "n": 5,
     "caption_style": "pop", "reframe": "auto", "hook": True, "auto_render": True, "res": "1080",
     "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "grade": "off", "fade": "off", "normalize": False, "music": False, "music_volume": 20, "cookies_browser": "", "export_folder": "", "pick": "auto",
     "groq_key": "",

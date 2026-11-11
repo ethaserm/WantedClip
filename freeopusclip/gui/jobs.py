@@ -472,7 +472,7 @@ class Manager:
         key = self.store.settings().get("groq_key")
         if key and words:
             try:
-                written = write_post_text(clips, words, make_llm("groq", api_key=key), platform="shorts", only=idxs, log=log, context=p.get("title", ""))
+                written = write_post_text(clips, words, make_llm("groq", api_key=key), platform="shorts", only=idxs, log=log, context=p.get("title", ""), base_tags=self.store.settings().get("base_tags", ""))
             except Exception as e:  # noqa: BLE001
                 log(f"  (no AI description for the notes: {e})")
         posts = {}
@@ -481,7 +481,7 @@ class Manager:
             if i in written:
                 posts[i] = {**written[i], "ai": True, "platform": "shorts"}
             else:
-                posts[i] = {**rule_based_post(c.title, c.hook, clip_text(words, c.start, c.end), "shorts", p.get("title", "")), "ai": False, "platform": "shorts"}
+                posts[i] = {**rule_based_post(c.title, c.hook, clip_text(words, c.start, c.end), "shorts", p.get("title", ""), self.store.settings().get("base_tags", "")), "ai": False, "platform": "shorts"}
 
         def apply(q):
             for i, post in posts.items():
