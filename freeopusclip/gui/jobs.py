@@ -22,7 +22,7 @@ from ..media import make_thumb, probe
 from ..transcript_edit import merge_override
 from ..pipeline import Cancelled
 from ..presets import output_size
-from .store import Store, render_signature, screen_title
+from .store import Store, export_subfolder_name, render_signature, screen_title
 from .ytauth import ONE_PIECE, auth_options, download_message, is_join_error  # noqa: F401  (download_message is re-exported)
 
 # where each engine stage sits on the project's 0-1 progress bar
@@ -419,10 +419,10 @@ class Manager:
         c = p["clips"][idx]
         name = self._copy_name(p.get("title", ""), c["file"])
         try:
-            dest_dir = Path(folder)
+            dest_dir = Path(folder) / export_subfolder_name(self.store.settings())      # today's folder, if that is switched on
             dest_dir.mkdir(parents=True, exist_ok=True)
             old = c.get("saved_to")
-            if old and Path(old).name != name and Path(old).parent == dest_dir:
+            if old and Path(old).parent == dest_dir and Path(old).name != name:
                 Path(old).unlink(missing_ok=True)          # the copy we made earlier under another name
             shutil.copy2(out / c["file"], dest_dir / name)
             saved, err = str(dest_dir / name), ""

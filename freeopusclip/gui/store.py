@@ -20,13 +20,30 @@ LLMS = ("auto", "groq", "none")
 DEFAULTS = {
     "whisper": "base", "llm": "auto", "language": "", "vocabulary": "", "base_tags": "gta 6, gta vi, grand theft auto 6, rockstar games, gta 6 trailer", "length": "medium", "n": 5,
     "caption_style": "pop", "reframe": "auto", "hook": True, "auto_render": True, "res": "1080",
-    "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "grade": "off", "fade": "off", "ending": "both", "title_mode": "video", "end_text": "Full trailer on the channel", "normalize": False, "music": False, "music_volume": 20, "cookies_browser": "", "export_folder": "", "pick": "auto",
+    "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "grade": "off", "fade": "off", "ending": "both", "title_mode": "video", "end_text": "Full trailer on the channel", "normalize": False, "music": False, "music_volume": 20, "cookies_browser": "", "export_folder": "", "export_subfolder": "", "export_day_start": "", "pick": "auto",
     "groq_key": "",
 }
 
 
 def default_home() -> Path:
     return Path(os.environ.get("FREEOPUSCLIP_HOME") or (Path.home() / "FreeOpusClip"))
+
+
+def export_subfolder_name(settings: dict, today=None) -> str:
+    """The folder inside the export folder for today's clips: "" (none), the date ("2026-11-11"), or the plan day
+    counted from a start date ("Day 03", where the start date itself is "Day 01")."""
+    import datetime
+    today = today or datetime.date.today()
+    mode = settings.get("export_subfolder") or ""
+    if mode == "date":
+        return today.isoformat()
+    if mode == "day":
+        try:
+            start = datetime.date.fromisoformat(str(settings.get("export_day_start") or ""))
+        except ValueError:
+            return today.isoformat()
+        return f"Day {max(1, (today - start).days + 1):02d}"
+    return ""
 
 
 def screen_title(export: dict, project_title: str) -> str:

@@ -173,9 +173,19 @@ async function openSettings() {
         try { await api('POST', '/api/settings', { export_folder: input.value }); toast(input.value.trim() ? 'Saved. Finished clips are now copied there too.' : 'Turned off.'); }
         catch (e) { toast(e.message, true); }
       } }, 'Save');
+      const sub = h('select', { 'aria-label': 'Folder for each day' }, [['', 'No (all clips together)'], ['date', 'Yes, named with today\'s date (2026-11-11)'], ['day', 'Yes, named Day 01, Day 02... from a start date']].map(([v, t]) => h('option', { value: v }, t)));
+      sub.value = s.export_subfolder || '';
+      const start = h('input', { type: 'text', value: s.export_day_start || '', placeholder: 'Day 01 is: 2026-11-12', 'aria-label': 'Start date', style: { maxWidth: '170px' } });
+      const saveDay = h('button', { class: 'btn small', onclick: async () => {
+        try { const r = await api('POST', '/api/settings', { export_subfolder: sub.value, export_day_start: start.value }); start.value = r.export_day_start || ''; toast(sub.value ? 'Saved. Each day\'s clips go in their own folder.' : 'Turned off.'); }
+        catch (e) { toast(e.message, true); }
+      } }, 'Save');
       return h('div', { style: { marginTop: '14px' } }, h('div', { class: 'label' }, 'Also save finished clips in this folder'),
         h('div', { class: 'linkrow' }, input, save),
-        h('div', { class: 'hint' }, 'In File Explorer, open the folder, click the address bar, copy the path and paste it here. Leave it empty to turn this off.'));
+        h('div', { class: 'hint' }, 'In File Explorer, open the folder, click the address bar, copy the path and paste it here. Leave it empty to turn this off.'),
+        h('div', { class: 'label', style: { marginTop: '10px' } }, 'A folder for each day inside it?'),
+        h('div', { class: 'linkrow' }, sub, start, saveDay),
+        h('div', { class: 'hint' }, 'The folder is made for you the day you export. With "Day 01, Day 02" the start date is Day 01.'));
     })(),
     s.public ? null : (() => {
       const sel = h('select', { 'aria-label': 'YouTube login' }, [['', 'None'], ['chrome', 'Chrome'], ['edge', 'Edge'], ['firefox', 'Firefox'], ['brave', 'Brave']].map(([v, t]) => h('option', { value: v }, t)));

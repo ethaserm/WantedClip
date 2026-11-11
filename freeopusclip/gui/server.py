@@ -150,6 +150,8 @@ class App:
             "ollama": ollama, "groq_key": bool(self.store.settings().get("groq_key")), "gpu": _gpu_found(),
             "cookies_browser": self.store.settings().get("cookies_browser", ""),
             "export_folder": self.store.settings().get("export_folder", ""),
+            "export_subfolder": self.store.settings().get("export_subfolder", ""),
+            "export_day_start": self.store.settings().get("export_day_start", ""),
             "home": "" if self.public else str(self.store.root), "public": self.public, "tools": self.tools,
         }
         self._status = (time.time(), data)
@@ -498,6 +500,21 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError as e:
                     raise ApiError(400, f"The app can't write to that folder: {e}")
             patch["export_folder"] = folder
+        if body.get("export_subfolder") in ("", "date", "day"):
+            patch["export_subfolder"] = body["export_subfolder"]
+        if isinstance(body.get("export_day_start"), str):
+            start = body["export_day_start"].strip()
+            try:
+                if start:
+                    import datetime
+                    datetime.date.fromisoformat(start)
+            except ValueError:
+                raise ApiError(400, "Write the start date like 2026-11-12 (year-month-day).")
+            patch["export_day_start"] = start
+        now = self.app.store.settings()
+        if patch.get("export_subfolder", now.get("export_subfolder")) == "day" and not patch.get("export_day_start", now.get("export_day_start")):
+            import datetime
+            patch["export_day_start"] = datetime.date.today().isoformat()          # today is Day 01
         if body.get("cookies_browser") in COOKIE_BROWSERS:
             patch["cookies_browser"] = body["cookies_browser"]
         self.app.store.save_settings(patch)

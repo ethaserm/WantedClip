@@ -568,3 +568,33 @@ def test_names_you_type_are_remembered_and_cleaned(api):
     code, s, _ = api.call("POST", "/api/projects", {"options": {"vocabulary": "  Lucia,   Jason,\nVice City "}, "path": "/nonexistent.mp4"})
     code, saved, _ = api.call("GET", "/api/settings")
     assert "vocabulary" in saved
+
+
+# ---------------------------------------------------------------- a folder for each day inside the export folder
+
+def test_the_day_folder_is_named_from_the_date_or_counted_from_a_start_date():
+    import datetime
+    from freeopusclip.gui.store import export_subfolder_name
+    today = datetime.date(2026, 11, 14)
+    assert export_subfolder_name({}, today) == "" and export_subfolder_name({"export_subfolder": ""}, today) == ""
+    assert export_subfolder_name({"export_subfolder": "date"}, today) == "2026-11-14"
+    assert export_subfolder_name({"export_subfolder": "day", "export_day_start": "2026-11-12"}, today) == "Day 03"
+    assert export_subfolder_name({"export_subfolder": "day", "export_day_start": "2026-11-14"}, today) == "Day 01"
+    assert export_subfolder_name({"export_subfolder": "day", "export_day_start": "2026-11-20"}, today) == "Day 01"      # before the start
+    assert export_subfolder_name({"export_subfolder": "day", "export_day_start": "nonsense"}, today) == "2026-11-14"
+
+
+def test_clips_go_into_a_folder_for_today_inside_the_export_folder(api, video, tmp_path):
+    import datetime
+    target = tmp_path / "Ready to post"
+    assert api.call("POST", "/api/settings", {"export_subfolder": "day", "export_day_start": "12 November"})[0] == 400
+    assert api.call("POST", "/api/settings", {"export_folder": str(target), "export_subfolder": "day",
+                                              "export_day_start": (datetime.date.today() - datetime.timedelta(days=2)).isoformat()})[0] == 200
+    pid = create(api, video, reframe="center", res="720", n=1)
+    p = api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" and c.get("saved_to") for c in p["clips"]))
+    copy = Path(p["clips"][0]["saved_to"])
+    assert copy.parent == target / "Day 03" and copy.is_file()
+    assert (target / "Day 03" / "post notes.txt").is_file() and not list(target.glob("*.mp4"))
+    api.call("POST", "/api/settings", {"export_subfolder": "day", "export_day_start": ""})          # on with no date: today is Day 01
+    api.app._status = None
+    assert api.call("GET", "/api/status")[1]["export_day_start"] == datetime.date.today().isoformat()
