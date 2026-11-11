@@ -28,7 +28,7 @@ if errorlevel 1 (
   exit /b 1
 )
 
-python -c "import faster_whisper, cv2" >nul 2>nul
+python -c "import faster_whisper, cv2, yt_dlp_ejs" >nul 2>nul
 if errorlevel 1 (
   echo.
   echo  First run: installing the parts FreeOpusClip needs.

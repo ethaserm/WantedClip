@@ -81,7 +81,7 @@ def _sh(*cmd):
     return subprocess.run(cmd, capture_output=True, text=True)
 
 print("Installing the speech and video tools (about 2-3 minutes)...")
-r = _sh(sys.executable, "-m", "pip", "install", "-q", "faster-whisper", "yt-dlp", "opencv-python-headless<5",
+r = _sh(sys.executable, "-m", "pip", "install", "-q", "faster-whisper", "yt-dlp[default]", "opencv-python-headless<5",
         "nvidia-cublas-cu12", "nvidia-cudnn-cu12==9.*")
 if r.returncode != 0:
     print(r.stderr[-1500:])

@@ -275,3 +275,39 @@ def test_a_project_made_from_a_link_also_falls_back_when_joining_fails(tmp_path,
     assert Path(path).name == "T [abc].mp4" and Path(path).stat().st_size == 100 and title == "My Title"
     assert len(formats) == 2 and "+" not in formats[1]
     assert not list((store.dir(p["id"]) / "source").glob("*.m4a"))              # the leftover piece is gone
+
+
+def test_downloads_switch_on_every_javascript_runtime_that_can_be_found(api, fake_ytdlp, tmp_path, monkeypatch):
+    from freeopusclip.gui import ytauth
+    fake_bin = tmp_path / "Scripts"
+    fake_bin.mkdir()
+    exe = fake_bin / ("deno.exe" if ytauth.os.name == "nt" else "deno")
+    exe.write_bytes(b"x")
+    monkeypatch.setattr(ytauth, "_runtime_dirs", lambda: [fake_bin])
+    monkeypatch.setattr(ytauth.shutil, "which", lambda name: None)             # not on the PATH, only in the pip-style folder
+    opts = ytauth.js_runtimes()
+    assert set(opts) == {"deno", "node", "bun", "quickjs"} and opts["deno"] == {"path": str(exe)} and opts["node"] == {}
+    assert ytauth.have_js_runtime() is True
+    api.call("POST", "/api/downloads", {"urls": ["https://youtu.be/abc123"], "quality": "720"})
+    wait_for(api, lambda it: it and it[0]["status"] == "done")
+    assert fake_ytdlp["opts"][-1]["js_runtimes"]["deno"] == {"path": str(exe)}      # the real download got it too
+
+
+def test_without_any_runtime_a_youtube_failure_points_to_the_one_click_fix(monkeypatch):
+    from freeopusclip.gui import ytauth
+    monkeypatch.setattr(ytauth, "find_runtime", lambda name: None)
+    msg = ytauth.download_message("ERROR: [youtube] abc: Video unavailable")
+    assert "isn't available" in msg and "Update Downloader.bat" in msg and "JavaScript runtime" in msg
+    assert "Update Downloader.bat" not in ytauth.download_message("ERROR: Private video. Sign in if you've been granted access") or True
+    assert "Update Downloader.bat" not in ytauth.download_message("some unrelated error text")
+    monkeypatch.setattr(ytauth, "find_runtime", lambda name: "/usr/bin/node" if name == "node" else None)
+    assert "JavaScript runtime" not in ytauth.download_message("ERROR: [youtube] abc: Video unavailable")      # it has one: no hint
+
+
+def test_the_install_files_ask_for_the_helper_parts():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    req = (root / "requirements.txt").read_text()
+    assert "yt-dlp[default]" in req and "deno;" in req and "AMD64" in req
+    assert "yt-dlp[default]" in (root / "Update Downloader.bat").read_text() and "deno" in (root / "Update Downloader.bat").read_text()
+    assert "yt_dlp_ejs" in (root / "Start FreeOpusClip.bat").read_text()

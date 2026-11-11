@@ -2,4 +2,6 @@ faster-whisper>=1.0
 opencv-python-headless>=4.8,<5
 numpy>=1.24
 # optional: lets you pass a YouTube/URL instead of a file
-yt-dlp
+yt-dlp[default]
+# YouTube downloads now need a JavaScript runtime next to yt-dlp; this one ships as a pip package for 64-bit Windows
+deno; sys_platform == "win32" and platform_machine == "AMD64"

@@ -1,18 +1,70 @@
 """How the app signs in to YouTube (for age-restricted videos) and how it explains a failed download."""
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import sys
+import sysconfig
+from pathlib import Path
+
+RUNTIMES = ("deno", "node", "bun", "quickjs")        # JavaScript runtimes yt-dlp can use (it prefers them in this order)
+
+
+def _runtime_dirs() -> list[Path]:
+    """Places a runtime installed with pip (or dropped next to the app) may be, even when they are not on the PATH."""
+    dirs = [Path(sys.executable).parent, Path(sys.executable).parent / "Scripts"]
+    for scheme in (None, "nt_user", "posix_user"):
+        try:
+            p = sysconfig.get_path("scripts", scheme) if scheme else sysconfig.get_path("scripts")
+        except (KeyError, ValueError):
+            continue
+        if p:
+            dirs.append(Path(p))
+    dirs += [Path(__file__).resolve().parents[2] / "tools", Path(os.environ.get("FREEOPUSCLIP_TOOLS", "")) if os.environ.get("FREEOPUSCLIP_TOOLS") else Path("")]
+    return [d for d in dirs if str(d) not in ("", ".")]
+
+
+def find_runtime(name: str) -> str | None:
+    """The full path of a JavaScript runtime program, or None if this computer doesn't have it."""
+    found = shutil.which(name)
+    if found:
+        return found
+    exe = name + (".exe" if os.name == "nt" else "")
+    for d in _runtime_dirs():
+        try:
+            if (d / exe).is_file():
+                return str(d / exe)
+        except OSError:
+            continue
+    return None
+
+
+def js_runtimes() -> dict:
+    """The yt-dlp option that switches on every JavaScript runtime we can find. YouTube downloads need one nowadays:
+    without it yt-dlp only gets a reduced set of video formats and often fails with "not available" or "sign in"."""
+    out = {}
+    for name in RUNTIMES:
+        path = find_runtime(name)
+        out[name] = {"path": path} if path else {}
+    return out
+
+
+def have_js_runtime() -> bool:
+    return any(find_runtime(n) for n in RUNTIMES)
 
 
 def auth_options(store) -> tuple[dict, str]:
-    """yt-dlp options that carry the user's YouTube login, and a name for it ("cookies.txt", a browser, or "")."""
+    """yt-dlp options (the JavaScript runtime, and the user's YouTube login if there is one), and a name for the login
+    ("cookies.txt", a browser, or "")."""
+    opts: dict = {"js_runtimes": js_runtimes()}
     cookie_file = store.root / "cookies.txt"
     browser = store.settings().get("cookies_browser") or ""
     if cookie_file.is_file():           # an exported cookies.txt is the most reliable way to be "signed in"
-        return {"cookiefile": str(cookie_file)}, "cookies.txt"
+        return {**opts, "cookiefile": str(cookie_file)}, "cookies.txt"
     if browser:                         # otherwise borrow a browser's YouTube login
-        return {"cookiesfrombrowser": (browser,)}, browser
-    return {}, ""
+        return {**opts, "cookiesfrombrowser": (browser,)}, browser
+    return opts, ""
 
 
 ONE_PIECE = "b[height<=1080]/b"          # a single ready-made file: nothing to join, so ffmpeg's joining step is not needed
@@ -24,8 +76,19 @@ def is_join_error(raw: str) -> bool:
     return "postprocessing" in low or ("ffmpeg" in low and ("merge" in low or "codec" in low or "not found" in low))
 
 
+NO_RUNTIME_HINT = (" This computer has no JavaScript runtime, which YouTube downloads need now: double-click "
+                   "\"Update Downloader.bat\" in the app folder, then start the app again.")
+
+
 def download_message(raw: str, browser: str = "") -> str:
     """A plain-words reason for a failed download (yt-dlp's own text is full of codes and colours)."""
+    msg = _download_message(raw, browser)
+    youtube_trouble = re.search(r"not available|unavailable|sign in|player response|format is not available|nsig|signature",
+                                re.sub(r"\x1b\[[0-9;]*m", "", str(raw)), re.I)
+    return msg + NO_RUNTIME_HINT if youtube_trouble and not have_js_runtime() else msg
+
+
+def _download_message(raw: str, browser: str = "") -> str:
     text = re.sub(r"\x1b\[[0-9;]*m|\[[0-9;]*m", "", raw).replace("ERROR:", "").strip()
     low = text.lower()
     if "confirm your age" in low or "age-restricted" in low or "sign in to confirm" in low:

@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-url = ["yt-dlp"]
+url = ["yt-dlp[default]"]
 dev = ["pytest"]
 
 [project.scripts]
