@@ -57,7 +57,9 @@ def download_message(raw: str, browser: str = "") -> str:
     if "private video" in low or "members-only" in low or "join this channel" in low:
         return "This video is private or members-only, so it can't be downloaded."
     if "not available" in low or "unavailable" in low:
-        return "YouTube says this video isn't available (removed, or blocked in your country)."
+        return ("YouTube says this video isn't available to this computer. The video may be removed, but more often the network "
+                "(school, work, or Colab) is being blocked by YouTube. Try the same link on another connection, or drag a video "
+                "file into the app instead.")
     return "The download failed: " + text[:300]
 
 
