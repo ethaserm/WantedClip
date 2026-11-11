@@ -185,6 +185,7 @@ async function openSettings() {
     })(),
     row('Disguise mode', 'Changes how the whole app looks and what everything is called, so it looks like a plain study notes page. Just a look. You can also press Alt+Shift+D anywhere.',
       toggle('', window.FOCDisguise && window.FOCDisguise.on(), (v) => window.FOCDisguise && window.FOCDisguise.set(v))),
+    s.public && !s.tools ? null : row('YouTube downloads helper', s.js_runtime ? `Found: ${s.js_runtime}. YouTube downloads can use it.` : 'Not found. YouTube downloads need a small helper program now. Double-click "Update Downloader.bat" in the app folder, or see the README.', tag(!!s.js_runtime, 'Ready', 'Missing')),
     s.public ? null : row('Graphics card (faster)', s.gpu ? 'An NVIDIA card was found, so speech recognition can use it.' : 'Optional. With an NVIDIA card, speech recognition is much faster. See Enable GPU.bat.', tag(s.gpu, 'Found', 'Not used')),
     h('div', { style: { marginTop: '16px' } },
       h('div', { class: 'label' }, 'Free online AI (optional): Groq key'),

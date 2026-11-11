@@ -311,3 +311,26 @@ def test_the_install_files_ask_for_the_helper_parts():
     assert "yt-dlp[default]" in req and "deno;" in req and "AMD64" in req
     assert "yt-dlp[default]" in (root / "Update Downloader.bat").read_text() and "deno" in (root / "Update Downloader.bat").read_text()
     assert "yt_dlp_ejs" in (root / "Start FreeOpusClip.bat").read_text()
+
+
+def test_a_helper_in_the_tools_folder_next_to_the_app_is_found_and_the_status_reports_it(api, tmp_path, monkeypatch):
+    from freeopusclip.gui import ytauth
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / ("node.exe" if ytauth.os.name == "nt" else "node")).write_bytes(b"x")
+    monkeypatch.setattr(ytauth, "_runtime_dirs", lambda: [tools])
+    monkeypatch.setattr(ytauth.shutil, "which", lambda name: None)
+    assert ytauth.find_runtime("node") and ytauth.find_runtime("deno") is None
+    assert api.call("GET", "/api/status")[1]["js_runtime"] == "node"
+    monkeypatch.setattr(ytauth, "_runtime_dirs", lambda: [])
+    api.app._status = None                                                    # the status is cached for a moment
+    assert api.call("GET", "/api/status")[1]["js_runtime"] == ""
+
+
+def test_the_helper_installer_and_the_disguise_leave_file_names_alone():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    bat = (root / "Install Download Helper.bat").read_text()
+    assert "SHASUMS256.txt" in bat and "Get-FileHash" in bat and "tools\\node.exe" in bat and "win-arm64" in bat and "ExecutionPolicy" not in bat
+    assert "FILE_NAME" in (root / "freeopusclip" / "gui" / "static" / "disguise.js").read_text(encoding="utf-8")
+    assert "YouTube downloads helper" in (root / "freeopusclip" / "gui" / "static" / "app.js").read_text(encoding="utf-8")

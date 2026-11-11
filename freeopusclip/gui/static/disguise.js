@@ -29,7 +29,10 @@
     [/\bShorts\b/g, 'Pages'], [/\bShort\b/g, 'Page'], [/\bYouTube\b/g, 'Web'], [/\bhook\b/g, 'heading'], [/\bHook\b/g, 'Heading'],
     [/\bTranscrib(e|ing)\b/g, 'Read$1'], [/\bGroq\b/g, 'Cloud'], [/\bviral\b/g, 'useful'], [/\bWhisper\b/g, 'Reader'],
   ];
-  const swap = (s) => { let t = s; for (const [re, to] of WORDS) t = t.replace(re, to); return t; };
+  // file names such as "Update Downloader.bat" must stay exactly as they are, or the instruction would point at a file that doesn't exist
+  const FILE_NAME = /("[^"]+\.(?:bat|txt|zip|ps1|json|mp4|ipynb)")/gi;
+  const swapPlain = (s) => { let t = s; for (const [re, to] of WORDS) t = t.replace(re, to); return t; };
+  const swap = (s) => s.split(FILE_NAME).map((part, i) => (i % 2 ? part : swapPlain(part))).join('');
   const SKIP = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'INPUT', 'SELECT', 'OPTION']);
   const ATTRS = ['placeholder', 'title', 'aria-label', 'alt'];
   const skip = (el) => !el || SKIP.has(el.tagName) || el.isContentEditable;

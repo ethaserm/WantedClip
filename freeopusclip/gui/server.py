@@ -46,6 +46,7 @@ from ..subtitles import build_cues, to_srt, to_vtt
 from ..tighten import caption_timeline
 from . import addons, jobs
 from .fetcher import Fetcher, QUALITIES
+from .ytauth import RUNTIMES, find_runtime
 from .store import BACKDROPS, FADES, GRADES
 from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER, ZOOMS,
                     Store, render_signature)
@@ -144,6 +145,7 @@ class App:
             ollama["error"] = str(e)
         data = {
             "version": __version__, "ffmpeg": shutil.which("ffmpeg") is not None,
+            "js_runtime": next((n for n in RUNTIMES if find_runtime(n)), ""),      # what YouTube downloads need (deno, node, ...)
             "captions": shutil.which("ffmpeg") is not None and ffmpeg_has_filter("ass"),
             "ollama": ollama, "groq_key": bool(self.store.settings().get("groq_key")), "gpu": _gpu_found(),
             "cookies_browser": self.store.settings().get("cookies_browser", ""),
