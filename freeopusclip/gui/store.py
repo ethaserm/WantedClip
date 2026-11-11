@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 
 from ..presets import CAPTION_STYLES, FORMATS, LENGTHS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER, ZOOMS  # noqa: F401
-from ..presets import BACKDROPS, FADES, GRADES  # noqa: E402,F401
+from ..presets import BACKDROPS, ENDINGS, FADES, GRADES  # noqa: E402,F401
 
 PID_RE = re.compile(r"^[0-9a-f]{10}$")
 
@@ -20,7 +20,7 @@ LLMS = ("auto", "groq", "none")
 DEFAULTS = {
     "whisper": "base", "llm": "auto", "language": "", "vocabulary": "", "base_tags": "gta 6, gta vi, grand theft auto 6, rockstar games, gta 6 trailer", "length": "medium", "n": 5,
     "caption_style": "pop", "reframe": "auto", "hook": True, "auto_render": True, "res": "1080",
-    "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "grade": "off", "fade": "off", "normalize": False, "music": False, "music_volume": 20, "cookies_browser": "", "export_folder": "", "pick": "auto",
+    "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "grade": "off", "fade": "off", "ending": "both", "end_text": "Full trailer on the channel", "normalize": False, "music": False, "music_volume": 20, "cookies_browser": "", "export_folder": "", "pick": "auto",
     "groq_key": "",
 }
 
@@ -47,9 +47,11 @@ def render_signature(clip: dict, export: dict, brand: dict | None = None) -> dic
         sig["backdrop"] = export["backdrop"]
     if (export.get("zoom") or "off") != "off":
         sig["zoom"] = export["zoom"]
-    for k in ("grade", "fade"):
+    for k in ("grade", "fade", "ending"):
         if (export.get(k) or "off") != "off":
             sig[k] = export[k]
+    if (export.get("ending") or "off") in ("card", "both") and export.get("end_text"):
+        sig["end_text"] = export["end_text"]
     brand = brand or {}
     from ..brand import render_relevant
     look = render_relevant(export.get("brand"))

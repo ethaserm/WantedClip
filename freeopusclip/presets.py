@@ -9,6 +9,7 @@ from .tighten import TIGHTEN  # noqa: E402,F401  ("off", "natural", "tight")
 from .zoom import ZOOMS  # noqa: E402,F401  ("off", "subtle", "dynamic")
 
 GRADES = ("off", "vivid", "punchy", "cinematic", "warm", "cool", "vintage", "bw")   # a colour look for the whole clip
+ENDINGS = ("off", "card", "loop", "both")   # end card with text, loop back to the start, or both
 FADES = ("off", "on")                # fade in from black at the start and out at the end (picture and sound)
 BACKDROPS = ("black", "blur")        # what is behind the picture in the whole-screen layout
 FORMATS = {"vertical": (9, 16), "square": (1, 1), "portrait": (4, 5), "wide": (16, 9)}

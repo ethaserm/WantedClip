@@ -36,6 +36,8 @@ class RenderOptions:
     backdrop: str = "black"        # black | blur: behind the picture in the whole-screen (letterbox) layout
     grade: str = "off"             # a colour look (see GRADE_FILTERS)
     fade: str = "off"              # on = fade in from black and out to black
+    ending: str = "off"            # off | card | loop | both: end card text and/or blend back into the first frame
+    end_text: str = ""             # the words of the end card
 
 
 @dataclass
@@ -78,14 +80,39 @@ GRADE_FILTERS = {
 }
 
 
-def _finish_filters(grade: str, fade: bool, dur: float, ass: str | None) -> str | None:
+END_CARD_S = 2.0      # the end card stays this long (never more than a third of the clip)
+LOOP_S = 0.6          # the last frames blend back into the first frame so the clip loops without a jump
+
+
+def end_card_frames(n: int, fps: float) -> int:
+    return int(min(END_CARD_S * fps, n // 3)) if n >= 3 * fps else 0
+
+
+def loop_frames(n: int, fps: float) -> int:
+    return int(min(LOOP_S * fps, n // 4)) if n >= 3 * fps else 0
+
+
+def end_effects(out: np.ndarray, idx: int, n: int, fps: float, card: bool, loop: bool, first: np.ndarray | None) -> np.ndarray:
+    """The picture's last moments: dim it under the end-card text, and blend into the clip's first frame (a loop)."""
+    cn = end_card_frames(n, fps) if card else 0
+    if cn and idx >= n - cn:
+        ramp = min(1.0, (idx - (n - cn) + 1) / max(1.0, 0.3 * fps))
+        out = cv2.convertScaleAbs(out, alpha=1.0 - 0.5 * ramp)
+    ln = loop_frames(n, fps) if loop else 0
+    if ln and first is not None and idx >= n - ln:
+        a = (idx - (n - ln) + 1) / ln
+        out = cv2.addWeighted(out, 1.0 - a, first, a, 0)
+    return out
+
+
+def _finish_filters(grade: str, fade: bool, dur: float, ass: str | None, fade_out: bool = True) -> str | None:
     """The picture filters: the colour look, then the captions, then the fades (so the captions fade too)."""
     parts = [GRADE_FILTERS[grade]] if grade in GRADE_FILTERS else []
     if ass:
         parts.append(ass)
     if fade and dur >= 1.0:
         d = min(0.5, dur / 4)
-        parts.append(f"fade=t=in:st=0:d={d:.2f},fade=t=out:st={max(0.0, dur - d):.2f}:d={d:.2f}")
+        parts.append(f"fade=t=in:st=0:d={d:.2f}" + (f",fade=t=out:st={max(0.0, dur - d):.2f}:d={d:.2f}" if fade_out else ""))
     return ",".join(parts) or None
 
 
@@ -190,15 +217,18 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
     use_bar = opts.captions_available and bool(brand and brand["bar"])   # the bar is drawn with the subtitle engine
     logo = (prepare_logo(opts.logo, opts.size, brand)
             if brand and brand["logo"] and opts.logo and Path(opts.logo).is_file() else None)
+    use_card = opts.captions_available and opts.ending in ("card", "both") and bool(opts.end_text.strip()) and end_card_frames(n_frames, fps) > 0
+    use_loop = opts.ending in ("loop", "both") and loop_frames(n_frames, fps) > 0
     ass_name = f"{name}.ass"
     vf = None
-    if use_captions or use_hook or use_bar:
+    if use_captions or use_hook or use_bar or use_card:
         cw = caption_words if use_captions else []
         design, title_all_clip = layout_look(plan.mode, opts.design)
         (work / ass_name).write_text(
             build_ass(cw, dur, opts.size, opts.caption_style if use_captions else "pop", opts.font,
                       hook=clip.hook if use_hook else "", hook_seconds=dur if title_all_clip else 3.0, design=design,
-                      brand=brand if use_bar else None),
+                      brand=brand if use_bar else None, end_text=opts.end_text if use_card else "",
+                      end_seconds=end_card_frames(n_frames, fps) / fps),
             encoding="utf-8",
         )
         vf = f"ass={ass_name}"  # relative name + cwd=work avoids Windows drive-letter escaping
@@ -220,7 +250,7 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
         enc_cmd += ["-map", "0:v:0"]
     else:
         enc_cmd += ["-map", "0:v:0", "-map", "1:a:0?"]
-    vf = _finish_filters(opts.grade, opts.fade == "on", dur, vf)
+    vf = _finish_filters(opts.grade, opts.fade == "on", dur, vf, fade_out=not use_loop)
     if vf:
         enc_cmd += ["-vf", vf]
     enc_cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
@@ -231,6 +261,7 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
         encoder = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stderr=err, cwd=str(work))
         last = None
         written = 0
+        first_out = None
         try:
             for (first, count), (a, _b) in zip(spans, pieces):
                 decoder = subprocess.Popen(
@@ -274,6 +305,10 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
                                              interpolation=cv2.INTER_CUBIC if up else cv2.INTER_AREA)
                         if logo is not None:
                             apply_logo(out, logo)
+                        if written == 0 and use_loop:
+                            first_out = out.copy()
+                        if use_card or use_loop:
+                            out = end_effects(out, written, n_frames, fps, use_card, use_loop, first_out)
                         encoder.stdin.write(np.ascontiguousarray(out).data)
                         written += 1
                         if on_progress and written % 8 == 0:

@@ -112,7 +112,8 @@ def group_lines(words: list[dict], max_words: int = 3, max_chars: int = 20,
 
 
 def build_ass(words: list[dict], duration: float, size: tuple[int, int], style: str = "pop",
-              font: str = "Arial", hook: str = "", hook_seconds: float = 3.0, design=None, brand=None) -> str:
+              font: str = "Arial", hook: str = "", hook_seconds: float = 3.0, design=None, brand=None,
+              end_text: str = "", end_seconds: float = 2.0) -> str:
     """words: clip-relative word list. size: (width, height) of the output video.
 
     style is a preset name; design holds the user's overrides (font, colours, size, position...)."""
@@ -142,6 +143,8 @@ def build_ass(words: list[dict], duration: float, size: tuple[int, int], style: 
         f"-1,0,0,0,100,100,0,0,1,{outline},{max(1, outline // 3)},{cap_align},{int(w * 0.06)},{int(w * 0.06)},{margin_v},1",
         f"Style: Hook,{font},{hook_fs},&H00{_bgr(st.hook_color)},&H000000FF,&H00{_bgr(st.hook_bg)},&H00{_bgr(st.hook_bg)},"
         f"-1,0,0,0,100,100,0,0,3,{int(18 * k)},0,{hook_align},{int(w * 0.08)},{int(w * 0.08)},{hook_margin},1",
+        f"Style: End,{font},{int(round(78 * k))},&H00{_bgr(st.hook_color)},&H000000FF,&H00{_bgr(st.hook_bg)},&H00{_bgr(st.hook_bg)},"
+        f"-1,0,0,0,100,100,0,0,3,{int(22 * k)},0,5,{int(w * 0.08)},{int(w * 0.08)},0,1",
         "", "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
@@ -149,6 +152,11 @@ def build_ass(words: list[dict], duration: float, size: tuple[int, int], style: 
     if hook.strip():
         out.append(f"Dialogue: 1,{_ts(0)},{_ts(min(hook_seconds, duration))},Hook,,0,0,0,,"
                    f"{{\\fad(150,250)}}{_escape(hook.strip())}")
+
+    if end_text.strip() and duration >= 3.0:
+        secs = min(end_seconds, duration / 3)
+        out.append(f"Dialogue: 2,{_ts(duration - secs)},{_ts(duration)},End,,0,0,0,,"
+                   f"{{\\fad(300,250)}}{_escape(end_text.strip())}")
 
     if brand:
         from .brand import bar_event, resolve_brand

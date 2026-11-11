@@ -562,7 +562,8 @@ class Manager:
                     music=music_path, music_volume=int(exp.get("music_volume", 20)),
                     brand=exp.get("brand") or None, logo=logo_path,
                     zoom=exp.get("zoom", "off"), backdrop=exp.get("backdrop", "black"),
-                    grade=exp.get("grade", "off"), fade=exp.get("fade", "off"))[0]
+                    grade=exp.get("grade", "off"), fade=exp.get("fade", "off"),
+                    ending=exp.get("ending", "off"), end_text=exp.get("end_text", ""))[0]
             except Cancelled:
                 raise
             except (Exception, SystemExit) as e:  # noqa: BLE001 - one bad clip shouldn't stop the rest

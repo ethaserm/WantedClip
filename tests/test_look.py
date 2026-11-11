@@ -108,3 +108,67 @@ def test_the_backup_download_site_is_offered_when_a_link_fails_and_batch_files_k
     for bat in root.glob("*.bat"):
         data = bat.read_bytes()
         assert b"\r\n" in data and b"\n" not in data.replace(b"\r\n", b""), f"{bat.name} must use Windows line endings"
+
+
+# ---------------------------------------------------------------- endings: end card text and loop
+
+def test_end_effects_dim_for_the_card_and_blend_back_to_the_first_frame():
+    import numpy as np
+    from freeopusclip import render
+    first = np.full((20, 10, 3), 200, np.uint8)
+    frame = np.full((20, 10, 3), 100, np.uint8)
+    n, fps = 90, 30
+    assert render.end_effects(frame, 10, n, fps, True, True, first)[0, 0, 0] == 100            # middle: untouched
+    dimmed = render.end_effects(frame, n - 30, n, fps, True, False, first)[0, 0, 0]
+    assert 70 < dimmed < 100 and render.end_effects(frame, n - 1, n, fps, True, False, first)[0, 0, 0] == 50
+    last = render.end_effects(frame, n - 1, n, fps, False, True, first)                         # the final frame IS the first frame
+    assert (last == first).all()
+    assert render.end_card_frames(60, 30) == 0 and render.loop_frames(60, 30) == 0            # a 2-second clip gets no ending
+
+
+def test_the_end_card_text_is_added_to_the_subtitles_for_the_last_seconds():
+    from freeopusclip.captions import build_ass
+    ass = build_ass([], 20.0, (1080, 1920), end_text="Full trailer on the channel", end_seconds=2.0)
+    line = [ln for ln in ass.splitlines() if ",End," in ln and ln.startswith("Dialogue")][0]
+    assert "Full trailer on the channel" in line and "0:00:18.00" in line
+    assert "Full trailer" not in build_ass([], 2.0, (1080, 1920), end_text="Full trailer on the channel")   # too short: skipped
+
+
+@needs_ffmpeg
+def test_the_ending_dims_for_a_card_and_loops_back_to_the_first_frame(tmp_path):
+    video = tmp_path / "rb.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=red:size=320x180:rate=30:duration=4",
+                    "-f", "lavfi", "-i", "color=c=blue:size=320x180:rate=30:duration=4", "-f", "lavfi", "-i", "sine=frequency=300:duration=8",
+                    "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]", "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", str(video)], check=True)
+    work = tmp_path / "w"
+    work.mkdir()
+
+    def render(name, ending):
+        out = tmp_path / f"{name}.mp4"
+        render_clip(str(video), probe(str(video)), Clip(0.0, 8.0, 50), [], out, work,
+                    RenderOptions(size=(180, 320), reframe="center", hook=False, caption_style="none", ending=ending,
+                                  end_text="Full trailer on the channel"), None, name)
+        return out
+    plain, card, loop = render("plain", "off"), render("card", "card"), render("loop", "loop")
+    b, g, r = _frame(plain, 7.9).reshape(-1, 3).mean(axis=0)
+    assert b > 150 and r < 60                                                    # the clip ends on blue
+    assert _frame(card, 7.7).mean() < _frame(plain, 7.7).mean() * 0.85           # dimmed under the end-card text
+    assert abs(float(_frame(card, 3.0).mean()) - float(_frame(plain, 3.0).mean())) < 3   # nothing changes earlier
+    lb, lg, lr = _frame(loop, 7.95).reshape(-1, 3).mean(axis=0)
+    assert lr > 150 and lb < 80                                                  # the last frame is the first frame (red)
+    assert abs(probe(str(loop)).duration - probe(str(plain)).duration) < 0.15   # the length does not change
+
+
+def test_the_ending_settings_are_saved_checked_and_part_of_the_signature():
+    base = dict(DEFAULTS)
+    assert base["ending"] == "both" and base["end_text"] == "Full trailer on the channel"
+    got = clean_options({"ending": "card", "end_text": "  Part 2 soon\n\n "}, base)
+    assert got["ending"] == "card" and got["end_text"] == "Part 2 soon"
+    assert clean_options({"ending": "sparkles", "end_text": "x" * 200}, base)["ending"] == "both"
+    assert len(clean_options({"end_text": "x" * 200}, base)["end_text"]) == 60
+    clip = {"start": 0, "end": 10, "title": "t", "hook": "h"}
+    off = export_from(dict(base, ending="off"))
+    assert render_signature(clip, export_from(base)) != render_signature(clip, off)
+    assert render_signature(clip, export_from(dict(base, end_text="Other"))) != render_signature(clip, export_from(base))
+    assert render_signature(clip, export_from(dict(base, ending="loop", end_text="A"))) == render_signature(clip, export_from(dict(base, ending="loop", end_text="B")))

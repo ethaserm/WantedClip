@@ -162,7 +162,8 @@ def render_clips(video: str, info, words: list[dict], clips: list[Clip], out_dir
                  progress=None, names: list[str] | None = None, design: dict | None = None,
                  tighten: str = "off", normalize: bool = False, music: str | None = None,
                  music_volume: int = 20, brand: dict | None = None, logo: str | None = None,
-                 zoom: str = "off", backdrop: str = "black", grade: str = "off", fade: str = "off") -> list[dict]:
+                 zoom: str = "off", backdrop: str = "black", grade: str = "off", fade: str = "off",
+                 ending: str = "off", end_text: str = "") -> list[dict]:
     """Render the chosen clips (default: all). Returns [{"index", "file", "layout", "removed"}, ...].
 
     progress(stage, fraction, message) is called with stage 'render' (fraction over all chosen clips).
@@ -179,7 +180,8 @@ def render_clips(video: str, info, words: list[dict], clips: list[Clip], out_dir
     opts = RenderOptions(size=size, reframe=reframe, caption_style=caption_style, font=font,
                          hook=hook, captions_available=has_ass, design=design, tighten=tighten,
                          normalize=normalize, music=music, music_volume=music_volume,
-                         brand=brand, logo=logo, zoom=zoom, backdrop=backdrop, grade=grade, fade=fade)
+                         brand=brand, logo=logo, zoom=zoom, backdrop=backdrop, grade=grade, fade=fade,
+                         ending=ending, end_text=end_text)
     if detector is None:
         detector = get_detector(reframe, log)
 
@@ -213,7 +215,7 @@ def process(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
             font: str = "Arial", hook: bool = True, dry_run: bool = False, redo: bool = False,
             tighten: str = "off", normalize: bool = False, music: str | None = None,
             music_volume: int = 20, zoom: str = "off", both_layouts: bool = False, pick: str = "auto", backdrop: str = "black",
-            grade: str = "off", fade: str = "off", vocabulary: str = "", log=print) -> list[dict]:
+            grade: str = "off", fade: str = "off", vocabulary: str = "", ending: str = "off", end_text: str = "", log=print) -> list[dict]:
     info, words, clips = analyze(
         video, out_dir, n=n, min_s=min_s, max_s=max_s, find=find, whisper_model=whisper_model,
         language=language, device=device, llm_provider=llm_provider, llm_model=llm_model,
@@ -225,7 +227,7 @@ def process(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
 
     rendered = render_clips(video, info, words, clips, out_dir, reframe=reframe, size=size,
                             caption_style=caption_style, font=font, hook=hook, tighten=tighten, normalize=normalize,
-                            music=music, music_volume=music_volume, zoom=zoom, backdrop=backdrop, grade=grade, fade=fade, log=log)
+                            music=music, music_volume=music_volume, zoom=zoom, backdrop=backdrop, grade=grade, fade=fade, ending=ending, end_text=end_text, log=log)
     results = [{**clips[r["index"]].to_dict(), "file": r["file"], "layout": r["layout"]} for r in rendered]
     if both_layouts and reframe != "letterbox":
         # a second copy of every clip with the whole picture on black and the title above, so you can pick per clip
@@ -233,7 +235,7 @@ def process(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
         log("\nSecond version: whole screen on black ...")
         alt = render_clips(video, info, words, clips, str(alt_dir), reframe="letterbox", size=size,
                            caption_style=caption_style, font=font, hook=hook, tighten=tighten, normalize=normalize,
-                           music=music, music_volume=music_volume, zoom=zoom, backdrop=backdrop, grade=grade, fade=fade, log=log)
+                           music=music, music_volume=music_volume, zoom=zoom, backdrop=backdrop, grade=grade, fade=fade, ending=ending, end_text=end_text, log=log)
         by_index = {r["index"]: r["file"] for r in alt}
         for r, res in zip(rendered, results):
             res["whole_screen_file"] = f"whole-screen/{by_index[r['index']]}"

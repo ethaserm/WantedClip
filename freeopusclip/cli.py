@@ -72,6 +72,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="subtle = slow push-in, dynamic = punch in on alternate sentences")
     p.add_argument("--grade", default="off", choices=["off", "vivid", "punchy", "cinematic", "warm", "cool", "vintage", "bw"],
                    help="a colour look for the clips")
+    p.add_argument("--ending", default="off", choices=["off", "card", "loop", "both"],
+                   help="how each clip ends: an end card with text, a blend back into the first frame (loops), or both")
+    p.add_argument("--end-text", default="Full trailer on the channel", help="the words on the end card")
     p.add_argument("--fade", default="off", choices=["off", "on"], help="fade each clip in from black and out at the end")
     p.add_argument("--normalize", action="store_true", help="even out each clip's volume (about -14 LUFS)")
     p.add_argument("--music", help="background music file, played quietly under the speech")
@@ -102,5 +105,5 @@ def main(argv: list[str] | None = None) -> None:
         llm_api_key=args.llm_api_key, reframe=args.reframe, size=args.size,
         caption_style=args.caption_style, font=args.font, hook=not args.no_hook,
         dry_run=args.dry_run, redo=args.redo, tighten=args.tighten,
-        normalize=args.normalize, music=args.music, music_volume=args.music_volume, zoom=args.zoom, both_layouts=args.both_layouts, pick=args.pick, backdrop=args.backdrop, grade=args.grade, fade=args.fade, vocabulary=args.vocab,
+        normalize=args.normalize, music=args.music, music_volume=args.music_volume, zoom=args.zoom, both_layouts=args.both_layouts, pick=args.pick, backdrop=args.backdrop, grade=args.grade, fade=args.fade, vocabulary=args.vocab, ending=args.ending, end_text=args.end_text,
     )
