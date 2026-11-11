@@ -605,7 +605,9 @@ function projectView(pid) {
           h('p', {}, cancelled ? 'This project was cancelled.' : (p.error || 'Something went wrong.')),
           h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
             !p.clips.length ? h('button', { class: 'btn small primary', onclick: async () => { try { p = await api('POST', `/api/projects/${pid}/retry`, {}); paint(); } catch (e) { toast(e.message, true); } } }, icon('refresh', 15), 'Try again') : null,
-            h('button', { class: 'btn small', onclick: viewLog }, 'Show details')))));
+            h('button', { class: 'btn small', onclick: viewLog }, 'Show details'),
+            ...(p.source_url && !cancelled && !p.clips.length && !isPublic() ? backupButtons(p.source_url) : [])),
+          p.source_url && !cancelled && !p.clips.length && !isPublic() ? h('div', { class: 'hint', style: { marginTop: '8px' } }, 'The link not working? Save the video with YTDown, then drag the file into the app (Projects page).') : null)));
       }
     }
     if (refs.bar && (busyAnalyze || busyRender)) {
@@ -1247,6 +1249,14 @@ function previewSource(pid, clip) {
 }
 
 /* ------------------------------------------------------------------ downloader */
+// A website that can save a YouTube video as a file when the app's own download fails. Then drag the file into the app.
+const BACKUP_SITE = 'https://ytdown.com/';
+function backupButtons(url) {
+  return [
+    h('a', { class: 'btn small', href: BACKUP_SITE, target: '_blank', rel: 'noopener', title: 'Opens another site that can save the video as a file. Then drag the file into the app.' }, icon('download', 14), 'Get it on YTDown instead'),
+    url ? h('button', { class: 'btn small', onclick: () => { try { navigator.clipboard.writeText(url); toast('Link copied. Paste it into YTDown, then drag the saved file into the app.'); } catch (e) { toast('Could not copy. Select the link and copy it yourself.', true); } } }, 'Copy the link') : null,
+  ];
+}
 const DL_QUALITIES = [['best', 'Best quality (up to 1080p video)'], ['720', 'Smaller (720p video)'], ['480', 'Smallest (480p video)'], ['audio', 'Sound only (mp3)']];
 function downloadView() {
   let dead = false, timer = null, items = [], folder = '';
@@ -1276,6 +1286,7 @@ function downloadView() {
       active ? bar : null, h('div', {}, status),
       it.status === 'error' ? h('div', { class: 'hint', style: { color: 'var(--bad)' } }, it.error) : null,
       h('div', { class: 'dl-actions' },
+        ...(it.status === 'error' ? backupButtons(it.url) : []),
         it.status === 'done' && it.quality !== 'audio' ? h('button', { class: 'btn small primary', onclick: async () => {
           try { const p = await api('POST', '/api/projects', { path: it.path, title: it.title, options: {} }); location.hash = '#/p/' + p.id; } catch (e) { toast(e.message, true); }
         } }, icon('scissors', 14), 'Make clips from this') : null,

@@ -97,3 +97,14 @@ def test_disguise_mode_is_shipped_and_wired_into_the_page():
     assert "foc_disguise" in js and "altKey" in js
     assert "html[data-disguise]" in (static / "style.css").read_text(encoding="utf-8")
     assert "Disguise mode" in (static / "app.js").read_text(encoding="utf-8")
+
+
+def test_the_backup_download_site_is_offered_when_a_link_fails_and_batch_files_keep_windows_line_endings():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    js = (root / "freeopusclip" / "gui" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "BACKUP_SITE = 'https://ytdown.com/'" in js and "backupButtons(p.source_url)" in js and "backupButtons(it.url)" in js
+    assert "rel: 'noopener'" in js
+    for bat in root.glob("*.bat"):
+        data = bat.read_bytes()
+        assert b"\r\n" in data and b"\n" not in data.replace(b"\r\n", b""), f"{bat.name} must use Windows line endings"
