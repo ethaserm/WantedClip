@@ -47,14 +47,14 @@ from ..tighten import caption_timeline
 from . import addons, jobs
 from .fetcher import Fetcher, QUALITIES
 from .ytauth import RUNTIMES, find_runtime
-from .store import BACKDROPS, ENDINGS, FADES, GRADES
+from .store import BACKDROPS, ENDINGS, FADES, GRADES, TITLE_MODES
 from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER, ZOOMS,
-                    Store, render_signature)
+                    Store, render_signature, screen_title)
 
 STATIC = Path(__file__).parent / "static"
 PID = r"([0-9a-f]{10})"
 MAX_JSON = 1_000_000
-EXPORT_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "grade", "fade", "ending", "end_text", "normalize", "music", "music_volume")
+EXPORT_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "grade", "fade", "ending", "end_text", "title_mode", "normalize", "music", "music_volume")
 MAX_CLIPS = 60
 PICKS = ("auto", "text", "action")
 COOKIE_BROWSERS = ("", "chrome", "edge", "firefox", "brave", "opera", "vivaldi")
@@ -63,7 +63,7 @@ MAX_MUSIC = 60 * 1024 * 1024
 LOGO_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 MAX_LOGO = 8 * 1024 * 1024
 MAX_LOOKS = 30
-LOOK_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "grade", "fade", "ending", "end_text", "normalize", "music", "music_volume")
+LOOK_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "grade", "fade", "ending", "end_text", "title_mode", "normalize", "music", "music_volume")
 
 
 def _gpu_found() -> bool:
@@ -175,7 +175,7 @@ class App:
         clips = []
         for c in p.get("clips", []):
             c = dict(c)
-            c["stale"] = bool(c.get("render") == "done" and c.get("rendered_with") != render_signature(c, exp, brand))
+            c["stale"] = bool(c.get("render") == "done" and c.get("rendered_with") != render_signature(c, exp, brand, screen_title(exp, p.get("title", ""))))
             c.pop("rendered_with", None)
             c["captions_edited"] = c.pop("words_override", None) is not None
             c.pop("override_range", None)
@@ -208,7 +208,7 @@ def clean_options(o: dict, base: dict) -> dict:
     s = {k: v for k, v in base.items() if k != "groq_key"}
     for key, allowed in (("whisper", WHISPER), ("llm", LLMS), ("caption_style", CAPTION_STYLES),
                          ("reframe", REFRAMES), ("length", LENGTHS), ("res", RESOLUTIONS), ("format", FORMATS),
-                         ("tighten", TIGHTEN), ("zoom", ZOOMS), ("pick", PICKS), ("backdrop", BACKDROPS), ("grade", GRADES), ("fade", FADES), ("ending", ENDINGS)):
+                         ("tighten", TIGHTEN), ("zoom", ZOOMS), ("pick", PICKS), ("backdrop", BACKDROPS), ("grade", GRADES), ("fade", FADES), ("ending", ENDINGS), ("title_mode", TITLE_MODES)):
         if o.get(key) in allowed:
             s[key] = o[key]
     if isinstance(o.get("n"), (int, float)) and not isinstance(o.get("n"), bool):
@@ -234,7 +234,7 @@ def clean_options(o: dict, base: dict) -> dict:
 def export_from(s: dict) -> dict:
     return {"caption_style": s["caption_style"], "reframe": s["reframe"], "hook": bool(s["hook"]),
             "res": s["res"], "format": s.get("format", "vertical"), "tighten": s.get("tighten", "off"),
-            "zoom": s.get("zoom", "off"), "backdrop": s.get("backdrop", "black"), "grade": s.get("grade", "off"), "fade": s.get("fade", "off"), "ending": s.get("ending", "off"), "end_text": s.get("end_text", ""), "normalize": bool(s.get("normalize")), "music": bool(s.get("music")),
+            "zoom": s.get("zoom", "off"), "backdrop": s.get("backdrop", "black"), "grade": s.get("grade", "off"), "fade": s.get("fade", "off"), "title_mode": s.get("title_mode", "hook"), "ending": s.get("ending", "off"), "end_text": s.get("end_text", ""), "normalize": bool(s.get("normalize")), "music": bool(s.get("music")),
             "music_volume": int(s.get("music_volume", 20)), "brand": clean_brand(s.get("brand")), "design": clean_design(s.get("design"))}
 
 
@@ -1260,6 +1260,7 @@ class Handler(BaseHTTPRequestHandler):
         hook_on = body["hook"] if isinstance(body.get("hook"), bool) else bool(exp.get("hook"))
         brand_cfg = clean_brand(body["brand"]) if "brand" in body else clean_brand(exp.get("brand"))
         logo_path = self._logo_path()
+        title_text = screen_title({**exp, "title_mode": body.get("title_mode", exp.get("title_mode"))}, p.get("title", ""))
         t = body.get("t")
         t = None if t is None else _clock(t)
         full_w, full_h = output_size("1080", fmt)
@@ -1272,11 +1273,11 @@ class Handler(BaseHTTPRequestHandler):
                 with manager.preview_lock:
                     jpg = render_preview(src, Clip.from_dict(p["clips"][i]), words, t=t, size=size, mode=mode,
                                          caption_style=style, design=design, hook_on=hook_on, detector=detector,
-                                         brand=brand_cfg, logo=logo_path, backdrop=backdrop)
+                                         brand=brand_cfg, logo=logo_path, backdrop=backdrop, title_text=title_text)
             else:
                 jpg = render_preview(src, Clip.from_dict(p["clips"][i]), words, t=t, size=size, mode=mode,
                                      caption_style=style, design=design, hook_on=hook_on,
-                                     brand=brand_cfg, logo=logo_path, backdrop=backdrop)
+                                     brand=brand_cfg, logo=logo_path, backdrop=backdrop, title_text=title_text)
         except RuntimeError as e:
             raise ApiError(501, str(e))
         self._send(200, jpg, "image/jpeg")

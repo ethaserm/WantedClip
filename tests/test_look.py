@@ -172,3 +172,45 @@ def test_the_ending_settings_are_saved_checked_and_part_of_the_signature():
     assert render_signature(clip, export_from(base)) != render_signature(clip, off)
     assert render_signature(clip, export_from(dict(base, end_text="Other"))) != render_signature(clip, export_from(base))
     assert render_signature(clip, export_from(dict(base, ending="loop", end_text="A"))) == render_signature(clip, export_from(dict(base, ending="loop", end_text="B")))
+
+
+# ---------------------------------------------------------------- the video's name as the on-screen title
+
+def test_the_video_name_is_cleaned_into_a_short_on_screen_title():
+    from freeopusclip.titles import video_label
+    assert video_label("Grand Theft Auto VI Trailer 1") == "GTA VI Trailer 1"
+    assert video_label("Grand Theft Auto VI Trailer 2 | Rockstar Games [Official 4K]") == "GTA VI Trailer 2"
+    assert video_label("GTA_6_gameplay_leak.mp4") == "GTA 6 gameplay leak"
+    assert video_label("Video from link") == "" and video_label("Untitled video") == "" and video_label("") == ""
+    long = video_label("The Most Insane Police Chase Ever Recorded In Any Video Game Of All Time Part One")
+    assert 0 < len(long) <= 32 and not long.endswith(" ")
+
+
+def test_the_video_name_replaces_the_hook_for_the_whole_clip_and_is_part_of_the_signature():
+    from freeopusclip.gui.store import screen_title
+    base = dict(DEFAULTS)
+    assert base["title_mode"] == "video" and screen_title(export_from(base), "Grand Theft Auto VI Trailer 1") == "GTA VI Trailer 1"
+    assert screen_title(export_from(dict(base, title_mode="hook")), "Grand Theft Auto VI Trailer 1") == ""
+    assert clean_options({"title_mode": "banana"}, base)["title_mode"] == "video"
+    clip = {"start": 0, "end": 10, "title": "t", "hook": "h"}
+    exp = export_from(base)
+    assert render_signature(clip, exp, None, "GTA VI Trailer 1") != render_signature(clip, exp, None, "GTA VI Trailer 2")
+    assert render_signature(clip, exp, None, "") == render_signature(clip, exp)
+
+
+@needs_ffmpeg
+def test_the_video_name_stays_on_screen_for_the_whole_clip(tmp_path):
+    video = _video(tmp_path, colour="0x203040")
+    work = tmp_path / "w"
+    work.mkdir()
+
+    def render(name, **kw):
+        out = tmp_path / f"{name}.mp4"
+        render_clip(str(video), probe(str(video)), Clip(0.0, 6.0, 50, hook="Cops unite"), [], out, work,
+                    RenderOptions(size=(360, 640), reframe="center", hook=True, caption_style="none", **kw), None, name)
+        return out
+    named = render("named", title_text="GTA VI Trailer 1")
+    hooked = render("hooked")
+    top = lambda f: float(f[:150].mean())            # the title sits in the top quarter   # noqa: E731
+    assert abs(top(_frame(named, 5.0)) - top(_frame(named, 1.0))) < 3 and abs(top(_frame(named, 5.0)) - top(_frame(hooked, 5.0))) > 8
+    assert abs(top(_frame(hooked, 5.0)) - top(_frame(hooked, 1.0))) > 8             # the plain hook is gone after 3 seconds

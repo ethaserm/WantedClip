@@ -22,7 +22,7 @@ from ..media import make_thumb, probe
 from ..transcript_edit import merge_override
 from ..pipeline import Cancelled
 from ..presets import output_size
-from .store import Store, render_signature
+from .store import Store, render_signature, screen_title
 from .ytauth import ONE_PIECE, auth_options, download_message, is_join_error  # noqa: F401  (download_message is re-exported)
 
 # where each engine stage sits on the project's 0-1 progress bar
@@ -563,7 +563,8 @@ class Manager:
                     brand=exp.get("brand") or None, logo=logo_path,
                     zoom=exp.get("zoom", "off"), backdrop=exp.get("backdrop", "black"),
                     grade=exp.get("grade", "off"), fade=exp.get("fade", "off"),
-                    ending=exp.get("ending", "off"), end_text=exp.get("end_text", ""))[0]
+                    ending=exp.get("ending", "off"), end_text=exp.get("end_text", ""),
+                    title_text=screen_title(exp, p.get("title", "")))[0]
             except Cancelled:
                 raise
             except (Exception, SystemExit) as e:  # noqa: BLE001 - one bad clip shouldn't stop the rest
@@ -578,7 +579,7 @@ class Manager:
                 old_file = c.get("file")
                 c.update(render="done", pct=1.0, file=res["file"], layout=res["layout"], error="",
                          tightened=res.get("removed", 0),
-                         rendered_with=render_signature(c, q["export"], brand))
+                         rendered_with=render_signature(c, q["export"], brand, screen_title(q["export"], q.get("title", ""))))
                 if old_file and old_file != res["file"]:
                     try:
                         (out / old_file).unlink()

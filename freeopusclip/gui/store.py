@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 
 from ..presets import CAPTION_STYLES, FORMATS, LENGTHS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER, ZOOMS  # noqa: F401
-from ..presets import BACKDROPS, ENDINGS, FADES, GRADES  # noqa: E402,F401
+from ..presets import BACKDROPS, ENDINGS, FADES, GRADES, TITLE_MODES  # noqa: E402,F401
 
 PID_RE = re.compile(r"^[0-9a-f]{10}$")
 
@@ -20,7 +20,7 @@ LLMS = ("auto", "groq", "none")
 DEFAULTS = {
     "whisper": "base", "llm": "auto", "language": "", "vocabulary": "", "base_tags": "gta 6, gta vi, grand theft auto 6, rockstar games, gta 6 trailer", "length": "medium", "n": 5,
     "caption_style": "pop", "reframe": "auto", "hook": True, "auto_render": True, "res": "1080",
-    "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "grade": "off", "fade": "off", "ending": "both", "end_text": "Full trailer on the channel", "normalize": False, "music": False, "music_volume": 20, "cookies_browser": "", "export_folder": "", "pick": "auto",
+    "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "grade": "off", "fade": "off", "ending": "both", "title_mode": "video", "end_text": "Full trailer on the channel", "normalize": False, "music": False, "music_volume": 20, "cookies_browser": "", "export_folder": "", "pick": "auto",
     "groq_key": "",
 }
 
@@ -29,7 +29,15 @@ def default_home() -> Path:
     return Path(os.environ.get("FREEOPUSCLIP_HOME") or (Path.home() / "FreeOpusClip"))
 
 
-def render_signature(clip: dict, export: dict, brand: dict | None = None) -> dict:
+def screen_title(export: dict, project_title: str) -> str:
+    """The video's short name shown for the whole clip, or "" when the hook line is used instead."""
+    if (export.get("title_mode") or "hook") != "video":
+        return ""
+    from ..titles import video_label
+    return video_label(project_title)
+
+
+def render_signature(clip: dict, export: dict, brand: dict | None = None, title_text: str = "") -> dict:
     """What a rendered file was made from. If this changes, the clip needs re-exporting.
 
     Newer options only appear when they differ from the default, so clips exported by an older
@@ -41,6 +49,8 @@ def render_signature(clip: dict, export: dict, brand: dict | None = None) -> dic
     }
     if (export.get("format") or "vertical") != "vertical":
         sig["format"] = export["format"]
+    if title_text and export.get("hook"):
+        sig["video_title"] = title_text
     if (export.get("tighten") or "off") != "off":
         sig["tighten"] = export["tighten"]
     if (export.get("backdrop") or "black") != "black":

@@ -82,6 +82,33 @@ def make_title(unit_texts: list[str]) -> str:
     return shorten(phrases[0], 8) if phrases else ""
 
 
+# --------------------------------------------------------------------------- the video's own name
+
+_NOISE_BRACKETS = re.compile(
+    r"[\(\[\{][^\)\]\}]*\b(official|hd|4k|8k|uhd|hq|full|video|audio|lyrics?|clip|reupload|remastered|subtitled|eng(?:lish)?|sub)\b[^\)\]\}]*[\)\]\}]",
+    re.I)
+_PLACEHOLDERS = {"", "untitled video", "video from link", "video"}
+
+
+def video_label(name: str, max_chars: int = 32) -> str:
+    """A short on-screen name from a video's title or file name, e.g.
+    "Grand Theft Auto VI Trailer 1 | Rockstar Games [4K]" -> "GTA VI Trailer 1". Empty when there is no real name."""
+    t = re.sub(r"\.(mp4|mkv|mov|webm|avi|m4v)$", "", str(name or "").strip(), flags=re.I)
+    t = re.sub(r"[_]+", " ", t)
+    t = _NOISE_BRACKETS.sub(" ", t)
+    t = EMOJI.sub("", t)
+    t = re.split(r"\s+[|\u2013\u2014\u2022]\s+|\s+-\s+(?=[A-Z])", t)[0] if len(t) > max_chars else t
+    t = re.sub(r"\bGrand Theft Auto\b", "GTA", t, flags=re.I)
+    t = re.sub(r"[#@]\w+", "", t)
+    t = re.sub(r"\s+", " ", t).strip(" -|:.,")
+    if t.lower() in _PLACEHOLDERS:
+        return ""
+    if len(t) > max_chars:
+        cut = t[:max_chars].rsplit(" ", 1)[0] if " " in t[:max_chars] else t[:max_chars]
+        t = cut.rstrip(" -|:.,")
+    return t
+
+
 # --------------------------------------------------------------------------- written by an LLM
 
 SYSTEM = ("You write titles and on-screen hook lines for short vertical videos (TikTok, Reels, YouTube Shorts). "

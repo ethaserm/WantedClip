@@ -9,6 +9,7 @@ from .tighten import TIGHTEN  # noqa: E402,F401  ("off", "natural", "tight")
 from .zoom import ZOOMS  # noqa: E402,F401  ("off", "subtle", "dynamic")
 
 GRADES = ("off", "vivid", "punchy", "cinematic", "warm", "cool", "vintage", "bw")   # a colour look for the whole clip
+TITLE_MODES = ("hook", "video")            # the on-screen title: the hook line (3 s) or the video's name (whole clip)
 ENDINGS = ("off", "card", "loop", "both")   # end card with text, loop back to the start, or both
 FADES = ("off", "on")                # fade in from black at the start and out at the end (picture and sound)
 BACKDROPS = ("black", "blur")        # what is behind the picture in the whole-screen layout

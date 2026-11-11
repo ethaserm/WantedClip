@@ -66,7 +66,8 @@ def default_moment(words: list[dict], clip) -> float:
 
 def render_preview(src: str, clip, words: list[dict], *, t: float | None, size: tuple[int, int], mode: str,
                    caption_style: str, design: dict | None, hook_on: bool, font: str = "Arial",
-                   detector=None, brand: dict | None = None, logo: str | None = None, backdrop: str = "black") -> bytes:
+                   detector=None, brand: dict | None = None, logo: str | None = None, backdrop: str = "black",
+                   title_text: str = "") -> bytes:
     """JPEG bytes of the clip at `t` seconds into it, with captions and hook exactly as they will export."""
     if not ffmpeg_has_filter("ass"):
         raise RuntimeError("This copy of ffmpeg can't draw captions, so there's nothing to preview.")
@@ -81,8 +82,8 @@ def render_preview(src: str, clip, words: list[dict], *, t: float | None, size: 
     design, title_all_clip = layout_look(mode, design)
     show_captions = caption_style != "none"
     ass = build_ass(clip_words(words, clip.start, clip.end) if show_captions else [], dur, size,
-                    caption_style if show_captions else "pop", font, hook=clip.hook if hook_on else "",
-                    hook_seconds=dur if title_all_clip else 3.0, design=design, brand=b if (b and b["bar"]) else None)
+                    caption_style if show_captions else "pop", font, hook=(title_text.strip() or clip.hook) if hook_on else "",
+                    hook_seconds=dur if (title_all_clip or title_text.strip()) else 3.0, design=design, brand=b if (b and b["bar"]) else None)
     with tempfile.TemporaryDirectory(prefix="foc_preview_") as tmp:
         folder = Path(tmp)
         if not write_image(folder / "frame.png", frame):

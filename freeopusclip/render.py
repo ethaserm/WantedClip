@@ -38,6 +38,7 @@ class RenderOptions:
     fade: str = "off"              # on = fade in from black and out to black
     ending: str = "off"            # off | card | loop | both: end card text and/or blend back into the first frame
     end_text: str = ""             # the words of the end card
+    title_text: str = ""           # shown for the whole clip in place of the hook line (e.g. the video's name)
 
 
 @dataclass
@@ -212,7 +213,8 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
     plan = plan_reframe(src, info, clip.start, full_dur, fps, opts.size, opts.reframe, detector, log)
 
     use_captions = opts.captions_available and opts.caption_style != "none"
-    use_hook = opts.captions_available and opts.hook and bool(clip.hook.strip())
+    hook_text = opts.title_text.strip() or clip.hook
+    use_hook = opts.captions_available and opts.hook and bool(hook_text.strip())
     brand = resolve_brand(opts.brand) if opts.brand else None
     use_bar = opts.captions_available and bool(brand and brand["bar"])   # the bar is drawn with the subtitle engine
     logo = (prepare_logo(opts.logo, opts.size, brand)
@@ -226,7 +228,7 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
         design, title_all_clip = layout_look(plan.mode, opts.design)
         (work / ass_name).write_text(
             build_ass(cw, dur, opts.size, opts.caption_style if use_captions else "pop", opts.font,
-                      hook=clip.hook if use_hook else "", hook_seconds=dur if title_all_clip else 3.0, design=design,
+                      hook=hook_text if use_hook else "", hook_seconds=dur if (title_all_clip or opts.title_text.strip()) else 3.0, design=design,
                       brand=brand if use_bar else None, end_text=opts.end_text if use_card else "",
                       end_seconds=end_card_frames(n_frames, fps) / fps),
             encoding="utf-8",
