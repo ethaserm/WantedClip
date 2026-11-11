@@ -230,7 +230,7 @@ function toggle(label, checked, onChange) {
   input.addEventListener('change', () => onChange(input.checked));
   return h('label', { class: 'toggle' }, input, h('span', { class: 'sw' }), label);
 }
-const REFRAMES = [['auto', 'Auto (follow the face)'], ['face', 'Always follow the face'], ['center', 'Center crop'], ['fit', 'Blurred background'], ['letterbox', 'Whole screen on black, title on top']];
+const REFRAMES = [['auto', 'Auto (follow the face)'], ['face', 'Always follow the face'], ['action', 'Follow the action (gameplay, trailers)'], ['center', 'Center crop'], ['fit', 'Blurred background'], ['letterbox', 'Whole screen on black, title on top']];
 const BACKDROPS = [['black', 'Black'], ['blur', 'Blurred picture']];
 const GRADES = [['off', 'Original colours'], ['vivid', 'Vivid'], ['punchy', 'Punchy (contrast and sharper)'], ['cinematic', 'Cinematic'], ['warm', 'Warm'], ['cool', 'Cool'], ['vintage', 'Vintage'], ['bw', 'Black and white']];
 const FADES = [['off', 'Off'], ['on', 'Fade in and out']];
@@ -1160,7 +1160,7 @@ function projectView(pid) {
           c.saved_to ? h('span', { class: 'tag good', title: c.saved_to }, 'Copied to your folder') : null,
           c.copy_error ? h('span', { class: 'tag bad', title: c.copy_error }, 'Copy to folder failed') : null,
           c.render === 'done' && c.tightened > 0 ? h('span', { class: 'tag', title: 'Ums and long pauses were cut out' }, `Tightened: ${c.tightened.toFixed(1)}s shorter`) : null,
-          c.render === 'done' && !c.stale ? h('span', { class: 'tag good' }, icon('check', 13), 'Exported' + (c.layout ? ' · ' + ({ face: 'face-tracked', fit: 'blurred fit', letterbox: 'whole screen', center: 'centered' }[c.layout] || c.layout) : '')) : null,
+          c.render === 'done' && !c.stale ? h('span', { class: 'tag good' }, icon('check', 13), 'Exported' + (c.layout ? ' · ' + ({ face: 'face-tracked', action: 'followed the action', fit: 'blurred fit', letterbox: 'whole screen', center: 'centered' }[c.layout] || c.layout) : '')) : null,
           c.render === 'error' ? h('span', { class: 'tag bad', title: c.error }, 'Export failed') : null);
         actions.replaceChildren();
         if (busy) actions.append(h('button', { class: 'btn small', disabled: true }, 'Exporting...'));

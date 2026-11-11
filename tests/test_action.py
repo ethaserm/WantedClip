@@ -185,3 +185,27 @@ def test_dead_air_before_and_after_the_action_is_trimmed_but_not_below_the_minim
     s, e = action.trim_dead_air(23.0, 43.0, loud, cuts, 19)
     assert e - s >= 19                                                          # it would not shrink below the minimum length
     assert action.trim_dead_air(0.0, 12.0, [], [], 5) == (0.0, 12.0)
+
+
+# ---------------------------------------------------------------- camera follows the action (no faces)
+
+@needs_ffmpeg
+def test_the_crop_follows_movement_when_there_is_no_face(tmp_path):
+    from freeopusclip.media import probe
+    from freeopusclip.reframe import plan_reframe, sample_motion_focus
+    out = tmp_path / "box.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=320x180:r=15:d=8",
+                    "-f", "lavfi", "-i", "color=c=white:s=40x40:r=15:d=8",
+                    "-filter_complex", "[0][1]overlay=x='250+15*sin(t*7)':y='70+10*cos(t*5)'", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", str(out)], check=True)
+    info = probe(str(out))
+    focus = sample_motion_focus(str(out), info, 0.0, 8.0, "x")
+    known = [c for _, c in focus if c is not None]
+    assert len(known) >= 20 and np.mean(known) > 190                      # the right side, not the middle (160)
+    plan = plan_reframe(str(out), info, 0.0, 8.0, 15, (1080, 1920), "action", None, log=lambda *_: None)
+    assert plan.mode == "action" and np.mean(plan.x0[30:]) > 120          # a centred crop would start at about 110
+    still = tmp_path / "still.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x305070:s=320x180:r=15:d=4", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", str(still)], check=True)
+    calm = plan_reframe(str(still), probe(str(still)), 0.0, 4.0, 15, (1080, 1920), "action", None, log=lambda *_: None)
+    assert abs(float(calm.x0.mean()) - (320 - calm.cw) / 2) < 3             # nothing moves: it stays in the middle

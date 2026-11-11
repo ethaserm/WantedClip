@@ -112,6 +112,51 @@ def sample_faces(src: str, info: VideoInfo, start: float, dur: float, detector: 
     return out
 
 
+def sample_motion_focus(src: str, info: VideoInfo, start: float, dur: float, axis: str = "x",
+                        sample_fps: float = 4.0, width: int = 96):
+    """Where the action is, ~4x/second: the centre of whatever moves, in source pixels along `axis`.
+
+    For gameplay and trailers (no talking face). The middle of the screen is favoured a little because the player's
+    car or character usually sits there, and a hard cut or a still picture gives None (the crop then just stays put).
+    Returns [(t_seconds, centre or None), ...]."""
+    sw = min(width, info.width) // 2 * 2
+    sh = max(2, int(round(info.height * sw / info.width / 2)) * 2)
+    cmd = ["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", src, "-an",
+           "-vf", f"fps={sample_fps},scale={sw}:{sh},format=gray", "-f", "rawvideo", "-"]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    nbytes, frames = sw * sh, []
+    try:
+        while True:
+            buf = proc.stdout.read(nbytes)
+            if len(buf) < nbytes:
+                break
+            frames.append(np.frombuffer(buf, np.uint8).reshape(sh, sw).astype(np.float32))
+    finally:
+        proc.stdout.close()
+        proc.wait()
+    n_axis, full = (sw, info.width) if axis == "x" else (sh, info.height)
+    mid = (n_axis - 1) / 2
+    coords = np.arange(n_axis, dtype=np.float32)
+    diffs = [np.abs(frames[i] - frames[i - 1]) for i in range(1, len(frames))]
+    means = np.array([float(d.mean()) for d in diffs]) if diffs else np.zeros(0)
+    cut_bar = max(20.0, 4 * float(np.median(means))) if means.size else 0.0
+    out = [(0.0, None)]
+    for i, d in enumerate(diffs, 1):
+        m = float(means[i - 1])
+        if m < 1.2 or m > cut_bar:                          # nothing moving, or a cut (not real movement)
+            out.append((i / sample_fps, None))
+            continue
+        d = np.where(d > 6.0, d, 0.0)                       # ignore noise and compression flicker
+        w = (d ** 2).sum(axis=0 if axis == "x" else 1)
+        if float(w.sum()) <= 0:
+            out.append((i / sample_fps, None))
+            continue
+        centroid = float((w * coords).sum() / w.sum())
+        c = 0.65 * centroid + 0.35 * mid                    # lean toward the middle of the screen
+        out.append((i / sample_fps, (c + 0.5) / n_axis * full))
+    return out
+
+
 # --------------------------------------------------------------------------- planning
 
 def crop_size(src_w: int, src_h: int, out_w: int, out_h: int) -> tuple[int, int]:
@@ -201,6 +246,18 @@ class CropPlan:
     face_coverage: float = 0.0
 
 
+def _action_plan(src, info, start, dur, fps, n, cw, ch, cx0, cy0, axis) -> CropPlan:
+    targets = sample_motion_focus(src, info, start, dur, axis)
+    coverage = sum(1 for _, c in targets if c is not None) / max(1, len(targets))
+    if axis == "x":
+        path = smooth_path(targets, n, fps, cw, cw / 2, info.width - cw / 2, info.width / 2)
+        x0, y0 = np.round(path - cw / 2).astype(int), np.full(n, cy0)
+    else:
+        path = smooth_path(targets, n, fps, ch, ch / 2, info.height - ch / 2, info.height / 2)
+        y0, x0 = np.round(path - ch / 2).astype(int), np.full(n, cx0)
+    return CropPlan("action", cw, ch, x0, y0, coverage)
+
+
 def plan_reframe(src: str, info: VideoInfo, start: float, dur: float, fps: int, out_size: tuple[int, int],
                  mode: str, detector: FaceDetector | None, log=print) -> CropPlan:
     out_w, out_h = out_size
@@ -213,17 +270,23 @@ def plan_reframe(src: str, info: VideoInfo, start: float, dur: float, fps: int, 
         return CropPlan(mode, cw, ch, static.x0, static.y0)
     if mode == "center" or (info.width - cw < 4 and info.height - ch < 4):
         return static
+    axis = "x" if info.width - cw >= info.height - ch else "y"
+    if mode == "action":
+        return _action_plan(src, info, start, dur, fps, n, cw, ch, cx0, cy0, axis)
     if detector is None:  # asked for face tracking but no detector could be loaded
         return CropPlan("fit", cw, ch, static.x0, static.y0)
 
+    axis = "x" if info.width - cw >= info.height - ch else "y"
+    crop_len = cw if axis == "x" else ch
     samples = sample_faces(src, info, start, dur, detector)
     coverage = sum(1 for _, f in samples if f) / max(1, len(samples))
     if mode == "auto" and coverage < 0.3:
         log(f"    no clear speaker face ({coverage:.0%} of frames) -> blurred 'fit' layout")
         return CropPlan("fit", cw, ch, static.x0, static.y0, coverage)
 
-    axis = "x" if info.width - cw >= info.height - ch else "y"
-    crop_len = cw if axis == "x" else ch
+    if mode == "face" and coverage < 0.3:
+        log(f"    no clear speaker face ({coverage:.0%} of frames) -> following the action instead")
+        return _action_plan(src, info, start, dur, fps, n, cw, ch, cx0, cy0, axis)
     targets = choose_targets(samples, crop_len, axis)
     if axis == "x":
         path = smooth_path(targets, n, fps, cw, cw / 2, info.width - cw / 2, info.width / 2)
