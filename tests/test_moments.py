@@ -82,3 +82,32 @@ def test_more_clips_respects_the_focus_through_the_ai():
             return {"clips": []}
     more_clips(make_words(120), [], 120, 2, 20, 40, llm=FakeLLM(), focus="funny stories")
     assert "funny stories" in seen["prompt"]
+
+
+def test_speech_hints_use_the_names_and_the_video_name_but_never_a_download_sites_file_name():
+    from freeopusclip.transcribe import speech_hints
+    assert speech_hints("Lucia, Jason, Vice City", "GTA_VI-Trailer-2 [dQw4w9WgXcQ]") == \
+        "Names and words in this video: Lucia, Jason, Vice City. Video: GTA VI Trailer 2."
+    assert speech_hints("", "YTDown.com_YouTube_Media_IdaOv5rF3Pk_The-Griffins") == ""
+    assert speech_hints("", "") == "" and len(speech_hints("x " * 400, "")) <= 400
+
+
+def test_the_names_are_passed_to_the_speech_step_and_a_change_makes_it_listen_again(tmp_path, monkeypatch):
+    import subprocess
+
+    from freeopusclip import pipeline
+    video = tmp_path / "GTA_VI_Trailer.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=8", "-f", "lavfi", "-i", "sine=frequency=300:duration=8",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(video)], check=True)
+    seen = []
+
+    def fake(video_path, model, language, device, log, on_progress=None, hints=""):
+        seen.append(hints)
+        words = [{"w": f"word{i}" + ("." if i % 4 == 3 else ""), "s": round(0.5 + i * 0.5, 2), "e": round(0.8 + i * 0.5, 2)} for i in range(14)]
+        return {"language": "en", "duration": 8.0, "model": model, "words": words}
+    monkeypatch.setattr(pipeline, "transcribe", fake)
+    common = dict(n=1, min_s=2, max_s=6, whisper_model="base", llm_provider="none", pick="text", log=lambda *_: None)
+    pipeline.analyze(str(video), str(tmp_path / "o"), vocabulary="Lucia, Jason", **common)
+    pipeline.analyze(str(video), str(tmp_path / "o"), vocabulary="Lucia, Jason", **common)          # same names: the saved transcript is reused
+    pipeline.analyze(str(video), str(tmp_path / "o"), vocabulary="Lucia, Jason, Leonida", **common)   # new names: listen again
+    assert len(seen) == 2 and "Lucia, Jason." in seen[0] and "GTA VI Trailer" in seen[0] and "Leonida" in seen[1]

@@ -87,3 +87,60 @@ def test_ai_post_text_only_asks_for_the_clips_requested_and_reports_total_failur
     out = write_post_text(cs, words, FakeLLM([LLMError("x"), {"clips": [{"id": 1, "description": "Second batch fine.", "hashtags": []}]}]),
                           batch=1, only=[0, 1], log=lambda *_: None)
     assert set(out) == {1}
+
+
+# ---------------------------------------------------------------- the YouTube Shorts pack: title, description, hashtags, tags
+
+def test_youtube_tags_are_clean_unique_and_under_the_500_character_limit():
+    from freeopusclip.posttext import clean_tags, clean_title
+    assert clean_tags("GTA 6, #gta vi, gta 6, , a, Rockstar  Games") == ["gta 6", "gta vi", "rockstar games"]
+    many = clean_tags([f"keyword number {i} here" for i in range(200)], limit=100)
+    assert len(many) > 15 and sum(len(t) + 1 for t in many) <= 480
+    assert clean_tags(["x" * 41]) == [] and clean_tags(None) == []
+    assert clean_title('  "Cops unite \U0001F525 #gta6"  ') == "Cops unite" and len(clean_title("word " * 60)) <= 100
+
+
+def test_the_shorts_post_has_a_title_hashtags_and_many_tags_even_without_ai():
+    post = rule_based_post("Cops unite guns arrive", "Cops unite", TEXT, "shorts", "GTA VI Trailer 2")
+    assert post["title"] == "Cops unite guns arrive" and len(post["hashtags"]) <= 5 and "#shorts" in post["hashtags"]
+    assert "gta vi trailer 2" in post["tags"] and "gta vi" in post["tags"] and "youtube shorts" in post["tags"] and len(post["tags"]) >= 10
+    assert "title" not in rule_based_post("t", "h", TEXT, "tiktok") and "tags" not in rule_based_post("t", "h", TEXT, "instagram")
+
+
+def test_the_ai_is_asked_for_a_title_and_tags_and_given_the_video_name():
+    sent = []
+
+    class LLM:
+        def complete_json(self, system, user):
+            sent.append(user)
+            return {"clips": [{"id": 0, "title": "Lucia and Jason on the run", "description": "Lucia and Jason run from the law. It is the start of the story. Subscribe for more.",
+                               "hashtags": ["#GTA6", "#trailer"], "tags": ["GTA 6", "gta vi trailer", "#lucia", "rockstar games"]}]}
+    clips = [Clip(0.0, 20.0, 50.0, title="t")]
+    got = write_post_text(clips, make_words(30), LLM(), platform="shorts", context="GTA VI Trailer 2")
+    assert "The whole video is called: GTA VI Trailer 2" in sent[0] and '"title"' in sent[0] and '"tags"' in sent[0]
+    assert got[0]["title"] == "Lucia and Jason on the run" and got[0]["tags"] == ["gta 6", "gta vi trailer", "lucia", "rockstar games"]
+    assert got[0]["hashtags"] == ["#gta6", "#trailer"]
+    tik = write_post_text(clips, make_words(30), LLM(), platform="tiktok")
+    assert "title" not in tik[0] and "tags" not in tik[0]
+
+
+def test_a_renamed_clip_beats_an_old_generated_title_but_not_one_you_typed():
+    from freeopusclip import notes
+    gen = {"title": "Generated title", "for_title": "Old clip name", "description": "d", "hashtags": ["#a"]}
+    renamed = {"title": "New clip name", "start": 0, "end": 5, "post": gen}
+    assert "TITLE: New clip name" in notes.entry_for(renamed, "x.mp4")[1]                     # the clip was renamed since: its name wins
+    same = {"title": "Old clip name", "start": 0, "end": 5, "post": gen}
+    assert "TITLE: Generated title" in notes.entry_for(same, "x.mp4")[1]
+    typed = {"title": "New clip name", "start": 0, "end": 5, "post": {**gen, "title_locked": True}}
+    assert "TITLE: Generated title" in notes.entry_for(typed, "x.mp4")[1]
+
+
+def test_the_notes_file_carries_the_shorts_title_and_tags(tmp_path):
+    from freeopusclip import notes
+    clip = {"title": "old clip title", "hook": "h", "start": 5, "end": 40,
+            "post": {"title": "Lucia and Jason on the run", "description": "Line one.\nLine two.", "hashtags": ["#gta6", "#shorts"],
+                     "tags": ["gta 6", "gta vi trailer", "rockstar games"], "platform": "shorts"}}
+    _, text = notes.entry_for(clip, "01_trailer.mp4", "GTA VI Trailer 2")
+    assert "TITLE: Lucia and Jason on the run" in text and "TAGS: gta 6, gta vi trailer, rockstar games" in text and "HASHTAGS: #gta6 #shorts" in text
+    plain = {"title": "just the clip title", "start": 0, "end": 10, "post": {"description": "d", "hashtags": ["#a", "#b"]}}
+    assert "TAGS: a, b" in notes.entry_for(plain, "x.mp4")[1] and "TITLE: just the clip title" in notes.entry_for(plain, "x.mp4")[1]

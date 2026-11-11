@@ -115,7 +115,7 @@ def test_ai_text_is_used_when_a_groq_key_is_saved(tmp_path, monkeypatch):
     store, manager = _manager(tmp_path, groq="gsk_test")
     pid, out = _project(store, manager, tmp_path)
     monkeypatch.setattr(jobs_mod, "make_llm", lambda *a, **k: object())
-    monkeypatch.setattr(jobs_mod, "write_post_text", lambda clips, words, llm, platform, only, log: {
+    monkeypatch.setattr(jobs_mod, "write_post_text", lambda clips, words, llm, platform, only, log, context="": {
         i: {"description": "AI wrote this description for the clip.", "hashtags": ["#gta6", "#trailer"]} for i in only})
     manager.write_notes(pid, generate=True)
     text = (out / notes.NOTES_NAME).read_text(encoding="utf-8")

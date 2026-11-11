@@ -19,17 +19,18 @@ def _one_line(text) -> str:
 
 
 def block(file_name: str, title: str, description: str, hashtags: list[str], hook: str = "",
-          source: str = "", start: str = "", end: str = "") -> str:
+          source: str = "", start: str = "", end: str = "", tags: list[str] | None = None) -> str:
     """The text for one clip."""
-    tags = [str(t) for t in hashtags or [] if str(t).strip()]
-    plain = [t.lstrip("#") for t in tags]
+    hashes = [str(t) for t in hashtags or [] if str(t).strip()]
+    plain = [t.lstrip("#") for t in hashes]
+    keyword_tags = [str(t) for t in tags or [] if str(t).strip()]
     desc_lines = [ln.strip() for ln in str(description or "").replace("\r", "").split("\n")]
     desc = "\n  ".join(ln for ln in desc_lines if ln) or "-"
     lines = [f"FILE: {_one_line(file_name)}",
              f"TITLE: {_one_line(title)[:100]}",
              f"DESCRIPTION: {desc}",
              f"HASHTAGS: {' '.join('#' + p for p in plain)}",
-             f"TAGS: {', '.join(plain)}"]
+             f"TAGS: {', '.join(keyword_tags) if keyword_tags else ', '.join(plain)}"]
     if hook:
         lines.append(f"HOOK TEXT: {_one_line(hook)}")
     if source:
@@ -81,7 +82,9 @@ def entry_for(clip: dict, file_name: str, source: str = "") -> tuple[str, str]:
     """(file name, block) for one project clip dict that has been exported."""
     post = clip.get("post") or {}
     fmt = lambda s: f"{int(s) // 60}:{int(s) % 60:02d}"  # noqa: E731
-    text = block(file_name, clip.get("title") or clip.get("hook") or Path(file_name).stem, post.get("description", ""),
-                 post.get("hashtags", []), hook=clip.get("hook", ""), source=source,
-                 start=fmt(clip.get("start", 0)), end=fmt(clip.get("end", 0)))
+    # a title written for the post is used while it still belongs to this clip (or you typed it yourself); renaming the clip wins otherwise
+    own = post.get("title") if post.get("title") and (post.get("title_locked") or post.get("for_title") in (None, clip.get("title"))) else ""
+    text = block(file_name, own or clip.get("title") or clip.get("hook") or Path(file_name).stem,
+                 post.get("description", ""), post.get("hashtags", []), hook=clip.get("hook", ""), source=source,
+                 start=fmt(clip.get("start", 0)), end=fmt(clip.get("end", 0)), tags=post.get("tags"))
     return file_name, text

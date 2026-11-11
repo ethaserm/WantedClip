@@ -10,7 +10,7 @@ from .titles import EMOJI, clean_phrase, clip_text, shorten
 PLATFORMS = {
     "tiktok": {"name": "TikTok", "tags": 5, "cta": "Follow for more."},
     "instagram": {"name": "Instagram Reels", "tags": 8, "cta": "Save this for later."},
-    "shorts": {"name": "YouTube Shorts", "tags": 3, "cta": "Subscribe for more."},
+    "shorts": {"name": "YouTube Shorts", "tags": 5, "cta": "Subscribe for more.", "keywords": 25},
 }
 
 STOPWORDS = set("""
@@ -50,6 +50,34 @@ def clean_hashtags(tags, limit: int) -> list[str]:
     return out
 
 
+def clean_tags(tags, limit: int = 25, max_chars: int = 480) -> list[str]:
+    """YouTube 'Tags' (not hashtags): lowercase keywords or short phrases, no # or commas, no repeats, and the whole list
+    under YouTube's 500-character limit."""
+    if isinstance(tags, str):
+        tags = re.split(r"[,\n]+", tags)
+    out: list[str] = []
+    total = 0
+    for t in tags if isinstance(tags, (list, tuple)) else []:
+        tag = re.sub(r"\s+", " ", re.sub(r"[#,<>\"]", " ", str(t))).strip().lower()
+        if len(tag) < 2 or len(tag) > 40 or tag in out:
+            continue
+        if total + len(tag) + 1 > max_chars:
+            break
+        out.append(tag)
+        total += len(tag) + 1
+        if len(out) >= limit:
+            break
+    return out
+
+
+def clean_title(text, max_chars: int = 100) -> str:
+    """A YouTube title: one line, no emoji or hashtags, not longer than YouTube allows."""
+    t = EMOJI.sub("", str(text or ""))
+    t = re.sub(r"#\w+", "", t)
+    t = re.sub(r"\s+", " ", t).strip().strip("\"'“”‘’`").strip()
+    return t[:max_chars].rstrip(" ,;:-–—")
+
+
 def clean_description(text, max_chars: int = 600) -> str:
     t = EMOJI.sub("", str(text or ""))
     t = re.sub(r"#\w+", "", t)                       # hashtags are kept separately
@@ -58,8 +86,8 @@ def clean_description(text, max_chars: int = 600) -> str:
     return t[:max_chars].rstrip()
 
 
-def rule_based_post(title: str, hook: str, text: str, platform: str = "tiktok") -> dict:
-    """A simple description and hashtags built from the clip's own words (no AI)."""
+def rule_based_post(title: str, hook: str, text: str, platform: str = "tiktok", context: str = "") -> dict:
+    """A simple description and hashtags built from the clip's own words (no AI). For Shorts it also gives a title and tags."""
     plat = PLATFORMS.get(platform, PLATFORMS["tiktok"])
     lead = (hook or "").strip() or (title or "").strip()
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s.strip()]
@@ -69,8 +97,16 @@ def rule_based_post(title: str, hook: str, text: str, platform: str = "tiktok") 
     tags = keywords(text, plat["tags"] + 2) or keywords(title or "", plat["tags"])
     if platform == "shorts":
         tags = ["shorts"] + tags
-    return {"description": "\n\n".join(clean_description(p, 300) for p in parts),
+    post = {"description": "\n\n".join(clean_description(p, 300) for p in parts),
             "hashtags": clean_hashtags(tags, plat["tags"])}
+    if platform == "shorts":
+        name_words = [w for w in re.findall(r"[A-Za-z0-9]+", context)]
+        phrases = [" ".join(name_words)] if name_words else []
+        phrases += [" ".join(name_words[:n]) for n in (2, 3) if len(name_words) >= n]
+        pool = phrases + ["shorts", "youtube shorts", "viral", "trending", "must watch"] + keywords(text, 15) + keywords(title or "", 5)
+        post["title"] = clean_title(title or hook or lead)
+        post["tags"] = clean_tags(pool, plat["keywords"])
+    return post
 
 
 SYSTEM = ("You write post descriptions and hashtags for short vertical videos. You reply with JSON only.")
@@ -86,12 +122,27 @@ Reply with ONLY this JSON:
 {{"clips": [{{"id": 0, "description": "...", "hashtags": ["#example"]}}]}}"""
 
 
-def write_post_text(clips, words: list[dict], llm, platform: str = "tiktok", only: list[int] | None = None,
-                    batch: int = 5, log=print) -> dict[int, dict]:
-    """Ask the LLM for a description and hashtags per clip. Returns {clip_index: post}.
+SHORTS_PROMPT = """{context}For each clip below write the details for a YouTube Short:
+- "title": a clear, specific title, at most 70 characters, sentence case, no quotes, no emoji, no hashtags. Say what the clip is about. Do not use clickbait lies.
+- "description": three to four short, natural sentences that tell people what they are watching and why it matters, then one final line inviting them to subscribe. No emoji, no hashtags. Use only what the clip really says or what the video name tells you: never invent facts, dates or leaks.
+- "hashtags": exactly {n} relevant hashtags, lowercase, no spaces, each starting with #.
+- "tags": {k} YouTube tags: lowercase keywords and short phrases people would search for (the topic, names, the game or film, related terms), no # signs, no commas inside a tag.
 
-    Raises LLMError if every request failed; clips the AI skipped are simply missing from the result."""
+Clips (what is said in each):
+{clips}
+
+Reply with ONLY this JSON:
+{{"clips": [{{"id": 0, "title": "...", "description": "...", "hashtags": ["#example"], "tags": ["example tag"]}}]}}"""
+
+
+def write_post_text(clips, words: list[dict], llm, platform: str = "tiktok", only: list[int] | None = None,
+                    batch: int = 5, log=print, context: str = "") -> dict[int, dict]:
+    """Ask the LLM for a description and hashtags per clip (for Shorts also a title and tags). Returns {clip_index: post}.
+
+    context: what the whole video is called. Raises LLMError if every request failed; clips the AI skipped are simply
+    missing from the result."""
     plat = PLATFORMS.get(platform, PLATFORMS["tiktok"])
+    ctx = f"The whole video is called: {re.sub(chr(10), ' ', context)[:150]}.\n\n" if context.strip() else ""
     indexes = list(range(len(clips))) if only is None else [i for i in only if 0 <= i < len(clips)]
     results: dict[int, dict] = {}
     errors: list[Exception] = []
@@ -99,7 +150,11 @@ def write_post_text(clips, words: list[dict], llm, platform: str = "tiktok", onl
         chunk = indexes[start:start + batch]
         listing = "\n".join(f"[{i}] {clip_text(words, clips[i].start, clips[i].end)[:900]}" for i in chunk)
         try:
-            data = llm.complete_json(SYSTEM, PROMPT.format(platform=plat["name"], n=plat["tags"], clips=listing))
+            if platform == "shorts":
+                prompt = SHORTS_PROMPT.format(context=ctx, n=plat["tags"], k=plat["keywords"], clips=listing)
+            else:
+                prompt = PROMPT.format(platform=plat["name"], n=plat["tags"], clips=listing)
+            data = llm.complete_json(SYSTEM, prompt)
         except LLMError as e:
             errors.append(e)
             log(f"  ! couldn't write post text for clips {chunk[0] + 1}-{chunk[-1] + 1}: {e}")
@@ -114,6 +169,12 @@ def write_post_text(clips, words: list[dict], llm, platform: str = "tiktok", onl
             tags = clean_hashtags(row.get("hashtags"), plat["tags"])
             if i in chunk and len(desc) >= 10:
                 results[i] = {"description": desc, "hashtags": tags}
+                if platform == "shorts":
+                    title, kw = clean_title(row.get("title")), clean_tags(row.get("tags"), plat["keywords"])
+                    if title:
+                        results[i]["title"] = title
+                    if kw:
+                        results[i]["tags"] = kw
     if not results and errors:
         raise errors[-1]
     return results

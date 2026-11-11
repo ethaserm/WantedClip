@@ -37,7 +37,7 @@ from ..captions import CAPTION_FONTS, SIZE_SCALE, STYLES, clean_design
 from ..presets import output_size
 from ..preview import render_preview
 from .. import notes
-from ..posttext import PLATFORMS, clean_description, clean_hashtags, rule_based_post, write_post_text
+from ..posttext import PLATFORMS, clean_description, clean_hashtags, clean_tags, clean_title, rule_based_post, write_post_text
 from ..titles import clip_text, make_hook, make_title, polish_text
 from ..transcript_edit import in_range, merge_override, retime_words, words_text
 from ..moments import moment_around, search_words
@@ -218,6 +218,8 @@ def clean_options(o: dict, base: dict) -> dict:
     for key in ("hook", "auto_render", "normalize", "music"):
         if isinstance(o.get(key), bool):
             s[key] = o[key]
+    if isinstance(o.get("vocabulary"), str):
+        s["vocabulary"] = re.sub(r"\s+", " ", o["vocabulary"]).strip()[:300]
     if isinstance(o.get("language"), str):
         s["language"] = re.sub(r"[^a-zA-Z-]", "", o["language"])[:8]
     s["find"] = str(o.get("find") or "").strip()[:200]
@@ -1059,7 +1061,7 @@ class Handler(BaseHTTPRequestHandler):
         ai_error = ""
         try:
             llm = self.app.writing_llm()
-            written = write_post_text(clips, words, llm, platform=platform, only=idxs)
+            written = write_post_text(clips, words, llm, platform=platform, only=idxs, context=p.get("title", ""))
         except LLMError as e:
             ai_error = str(e)
         posts = {}
@@ -1068,12 +1070,14 @@ class Handler(BaseHTTPRequestHandler):
             if i in written:
                 posts[i] = {**written[i], "ai": True}
             else:
-                post = rule_based_post(c.title, c.hook, clip_text(words, c.start, c.end), platform)
+                post = rule_based_post(c.title, c.hook, clip_text(words, c.start, c.end), platform, p.get("title", ""))
                 posts[i] = {**post, "ai": False}
             posts[i]["platform"] = platform
 
         def apply(q):
             for i, post in posts.items():
+                if post.get("title"):
+                    post["for_title"] = q["clips"][i].get("title", "")               # so a later rename of the clip wins
                 q["clips"][i]["post"] = post
         self.app.store.update(pid, apply)
         self.app.manager.write_notes(pid)
@@ -1094,8 +1098,21 @@ class Handler(BaseHTTPRequestHandler):
         desc = clean_description(body["description"], 1500) if "description" in body else old.get("description", "")
         tags = clean_hashtags(body["hashtags"], 30) if "hashtags" in body else old.get("hashtags", [])
         changed = desc != old.get("description", "") or tags != old.get("hashtags", [])
+        title = clean_title(body["title"]) if isinstance(body.get("title"), str) else old.get("title", "")
+        kw = clean_tags(body["tags"]) if "tags" in body else old.get("tags", [])
+        changed = changed or title != old.get("title", "") or kw != old.get("tags", [])
         post = {"description": desc, "hashtags": tags, "platform": platform,
                 "ai": bool(old.get("ai")) and not changed}
+        if title:
+            post["title"] = title
+            if title != old.get("title", ""):
+                post["title_locked"] = True                                         # you typed it: keep it even if the clip is renamed
+            elif old.get("title_locked"):
+                post["title_locked"] = True
+            if old.get("for_title") is not None:
+                post["for_title"] = old["for_title"]
+        if kw:
+            post["tags"] = kw
         if changed or old.get("edited"):
             post["edited"] = True
 

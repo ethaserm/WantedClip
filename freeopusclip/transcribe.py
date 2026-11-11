@@ -56,8 +56,19 @@ def decode_audio(path: str):
     return np.frombuffer(proc.stdout, dtype=np.float32)
 
 
+def speech_hints(vocabulary: str = "", title: str = "") -> str:
+    """Words to give the speech model so it spells names right ("Lucia", "Vice City"): the ones you typed plus the video's name.
+    Kept short: the model only reads a few hundred characters of this."""
+    names = re.sub(r"\s+", " ", str(vocabulary or "")).strip(" ,;")
+    name = re.sub(r"\s+", " ", re.sub(r"[_\-]+", " ", re.sub(r"\[[A-Za-z0-9_-]{6,}\]", " ", str(title or "")))).strip()      # no [video id]
+    if name and re.search(r"\bytdown\b|youtube media|^video from link$", name, re.I):
+        name = ""                                                     # a download site's file name says nothing about the video
+    parts = [p for p in (f"Names and words in this video: {names}." if names else "", f"Video: {name}." if name else "") if p]
+    return " ".join(parts)[:400]
+
+
 def _run(path: str, model_size: str, language: str | None, device: str, compute_type: str, log,
-         on_progress=None):
+         on_progress=None, hints: str = ""):
     from faster_whisper import WhisperModel
 
     audio = decode_audio(path)
@@ -65,9 +76,15 @@ def _run(path: str, model_size: str, language: str | None, device: str, compute_
         from .cuda import preload_pip_cuda_libs
         preload_pip_cuda_libs()
     model = WhisperModel(model_size, device=device, compute_type=compute_type)
-    segments, info = model.transcribe(
-        audio, word_timestamps=True, vad_filter=True, language=language, beam_size=5
-    )
+    args = dict(word_timestamps=True, vad_filter=True, language=language, beam_size=5)
+    if hints:
+        args["initial_prompt"] = hints                                # steers spelling toward these names
+        try:
+            segments, info = model.transcribe(audio, hotwords=hints, **args)       # newer faster-whisper also boosts them
+        except TypeError:
+            segments, info = model.transcribe(audio, **args)
+    else:
+        segments, info = model.transcribe(audio, **args)
     total = float(info.duration or 0)
     words: list[dict] = []
     last_pct = -1
@@ -95,7 +112,7 @@ def _run(path: str, model_size: str, language: str | None, device: str, compute_
 
 
 def transcribe(path: str, model_size: str = "small", language: str | None = None,
-               device: str = "auto", log=print, on_progress=None) -> dict:
+               device: str = "auto", log=print, on_progress=None, hints: str = "") -> dict:
     """Return {"language", "duration", "model", "words": [{"w","s","e"}, ...]}."""
     try:
         import faster_whisper  # noqa: F401
@@ -112,7 +129,7 @@ def transcribe(path: str, model_size: str = "small", language: str | None = None
     for dev, compute in attempts:
         try:
             log(f"Transcribing with Whisper '{model_size}' on {dev} (first run downloads the model)...")
-            return _run(path, model_size, language, dev, compute, log, on_progress)
+            return _run(path, model_size, language, dev, compute, log, on_progress, hints)
         except Exception as e:  # noqa: BLE001
             if dev == "cuda":
                 global _gpu_failed

@@ -45,6 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--whisper-model", default="small",
                    help="tiny/base/small/medium/large-v3 (default small; bigger = slower, more accurate)")
     p.add_argument("--language", help="spoken language code, e.g. en (default: auto-detect)")
+    p.add_argument("--vocab", default="", help="names and words to expect, so they are spelled right, e.g. 'Lucia, Jason, Vice City'")
     p.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda"],
                    help="Whisper device (auto tries the GPU, then falls back to CPU)")
     p.add_argument("--llm", default="ollama",
@@ -101,5 +102,5 @@ def main(argv: list[str] | None = None) -> None:
         llm_api_key=args.llm_api_key, reframe=args.reframe, size=args.size,
         caption_style=args.caption_style, font=args.font, hook=not args.no_hook,
         dry_run=args.dry_run, redo=args.redo, tighten=args.tighten,
-        normalize=args.normalize, music=args.music, music_volume=args.music_volume, zoom=args.zoom, both_layouts=args.both_layouts, pick=args.pick, backdrop=args.backdrop, grade=args.grade, fade=args.fade,
+        normalize=args.normalize, music=args.music, music_volume=args.music_volume, zoom=args.zoom, both_layouts=args.both_layouts, pick=args.pick, backdrop=args.backdrop, grade=args.grade, fade=args.fade, vocabulary=args.vocab,
     )

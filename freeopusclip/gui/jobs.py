@@ -356,7 +356,7 @@ class Manager:
             src, str(out), n=s["n"], min_s=s["min_s"], max_s=s["max_s"], find=s.get("find", ""),
             whisper_model=s["whisper"], language=s.get("language") or None,
             device=os.environ.get("FREEOPUSCLIP_DEVICE", "auto"), llm_provider=provider,
-            llm_api_key=key, pick=s.get("pick", "auto"), log=log, progress=progress)
+            llm_api_key=key, pick=s.get("pick", "auto"), vocabulary=s.get("vocabulary", ""), log=log, progress=progress)
         self._ai_titles(pid, clips, s, log)
 
         dicts = [{**c.to_dict(), "render": "none", "pct": 0, "file": None, "layout": None, "error": "",
@@ -472,7 +472,7 @@ class Manager:
         key = self.store.settings().get("groq_key")
         if key and words:
             try:
-                written = write_post_text(clips, words, make_llm("groq", api_key=key), platform="shorts", only=idxs, log=log)
+                written = write_post_text(clips, words, make_llm("groq", api_key=key), platform="shorts", only=idxs, log=log, context=p.get("title", ""))
             except Exception as e:  # noqa: BLE001
                 log(f"  (no AI description for the notes: {e})")
         posts = {}
@@ -481,11 +481,13 @@ class Manager:
             if i in written:
                 posts[i] = {**written[i], "ai": True, "platform": "shorts"}
             else:
-                posts[i] = {**rule_based_post(c.title, c.hook, clip_text(words, c.start, c.end), "shorts"), "ai": False, "platform": "shorts"}
+                posts[i] = {**rule_based_post(c.title, c.hook, clip_text(words, c.start, c.end), "shorts", p.get("title", "")), "ai": False, "platform": "shorts"}
 
         def apply(q):
             for i, post in posts.items():
                 if i < len(q["clips"]) and not (q["clips"][i].get("post") or {}).get("description"):
+                    if post.get("title"):
+                        post["for_title"] = q["clips"][i].get("title", "")           # so a later rename of the clip wins
                     q["clips"][i]["post"] = post
         self.store.update(pid, apply)
 

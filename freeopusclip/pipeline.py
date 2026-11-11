@@ -14,7 +14,7 @@ from .highlights import Clip, build_units, fmt_ts, find_highlights
 from .llm import LLMError, make_llm
 from .media import ffmpeg_has_filter, probe, require_ffmpeg
 from .render import RenderOptions, render_clip
-from .transcribe import transcribe
+from .transcribe import speech_hints, transcribe
 
 
 class Cancelled(Exception):
@@ -41,7 +41,7 @@ def analyze(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
             find: str = "", whisper_model: str = "small", language: str | None = None,
             device: str = "auto", llm_provider: str = "ollama", llm_model: str | None = None,
             llm_base_url: str | None = None, llm_api_key: str | None = None,
-            redo: bool = False, pick: str = "auto", log=print, progress=None):
+            redo: bool = False, pick: str = "auto", vocabulary: str = "", log=print, progress=None):
     """Transcribe the video and pick the best clips. Returns (video_info, words, clips).
 
     progress(stage, fraction, message) is called with stage 'transcribe' or 'highlights'.
@@ -53,22 +53,24 @@ def analyze(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
     out.mkdir(parents=True, exist_ok=True)
     stat = Path(video).stat()
     source_key = {"size": stat.st_size, "mtime": int(stat.st_mtime)}
+    typed = re.sub(r"\s+", " ", str(vocabulary or "")).strip()          # only the names YOU typed decide whether to listen again
+    hints = speech_hints(vocabulary, Path(video).stem)       # names you typed + the video's name, so "Lucia" isn't heard as "you see her"
     log(f"Video: {Path(video).name}  {info.width}x{info.height}  {fmt_ts(info.duration)}")
 
     # 1. transcript (cached: it's the slow part)
     t_path = out / "transcript.json"
     cached = None if redo else _load_json(t_path)
     if cached and cached.get("source") == source_key and cached.get("model") == whisper_model \
-            and cached.get("requested_language") == language:
+            and cached.get("requested_language") == language and cached.get("vocabulary", "") == typed:
         log("Using cached transcript.json")
         _emit(progress, "transcribe", 1.0, "Using the saved transcript")
         transcript = cached
     else:
         _emit(progress, "transcribe", 0.0, "Listening to the video (first run downloads the speech model)")
         transcript = transcribe(
-            video, whisper_model, language, device, log,
+            video, whisper_model, language, device, log, hints=hints,
             on_progress=lambda f: _emit(progress, "transcribe", f, "Turning speech into text"))
-        transcript.update(source=source_key, requested_language=language)
+        transcript.update(source=source_key, requested_language=language, vocabulary=typed)
         t_path.write_text(json.dumps(transcript, ensure_ascii=False), encoding="utf-8")
     words = transcript["words"]
     if not words and pick == "text":
@@ -211,11 +213,11 @@ def process(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
             font: str = "Arial", hook: bool = True, dry_run: bool = False, redo: bool = False,
             tighten: str = "off", normalize: bool = False, music: str | None = None,
             music_volume: int = 20, zoom: str = "off", both_layouts: bool = False, pick: str = "auto", backdrop: str = "black",
-            grade: str = "off", fade: str = "off", log=print) -> list[dict]:
+            grade: str = "off", fade: str = "off", vocabulary: str = "", log=print) -> list[dict]:
     info, words, clips = analyze(
         video, out_dir, n=n, min_s=min_s, max_s=max_s, find=find, whisper_model=whisper_model,
         language=language, device=device, llm_provider=llm_provider, llm_model=llm_model,
-        llm_base_url=llm_base_url, llm_api_key=llm_api_key, redo=redo, pick=pick, log=log)
+        llm_base_url=llm_base_url, llm_api_key=llm_api_key, redo=redo, pick=pick, vocabulary=vocabulary, log=log)
     out = Path(out_dir)
     if dry_run:
         log(f"\nDry run: wrote {out / 'highlights.json'}. Remove --dry-run to render.")

@@ -380,6 +380,9 @@ function homeView() {
       (state.looks || []).length ? selectField('Start from a saved look', [['', 'None (use the settings here)'], ...state.looks.map((n) => [n, n])], o.look || '', (v) => { o.look = v; }, 'Your captions, logo, progress bar and audio settings.') : null,
       selectField('Export quality', RESES, o.res, (v) => { o.res = v; }),
       selectField('Speech recognition', [['tiny', 'Fastest (less accurate)'], ['base', 'Fast (good for laptops)'], ['small', 'Balanced'], ['medium', 'Best accuracy (slow)']], o.whisper, (v) => { o.whisper = v; }),
+      h('div', { class: 'field wide' }, h('label', {}, 'Names and words to expect'),
+        (() => { const i = h('input', { type: 'text', maxlength: 300, value: o.vocabulary || '', placeholder: 'e.g. Lucia, Jason, Vice City, Leonida, Rockstar, GTA VI', 'aria-label': 'Names and words to expect' }); i.addEventListener('input', () => { o.vocabulary = i.value; }); return i; })(),
+        h('div', { class: 'hint' }, 'Names and unusual words the video says, so the captions spell them right. Separate with commas. Remembered for next time.')),
       selectField('Spoken language', [['', 'Auto-detect'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['pt', 'Portuguese'], ['it', 'Italian'], ['nl', 'Dutch'], ['pl', 'Polish'], ['ru', 'Russian'], ['tr', 'Turkish'], ['ar', 'Arabic'], ['hi', 'Hindi'], ['ja', 'Japanese'], ['ko', 'Korean'], ['zh', 'Chinese']], o.language, (v) => { o.language = v; }),
       h('div', { class: 'field wide', style: { display: 'flex', gap: '28px', flexWrap: 'wrap' } },
         toggle('Show a hook title at the start', o.hook, (v) => { o.hook = v; }),
@@ -531,6 +534,7 @@ function projectView(pid) {
 
   function postAllDialog() {
     const sel = h('select', { 'aria-label': 'Platform' }, POST_PLATFORMS.map(([v, t]) => h('option', { value: v }, t)));
+    sel.value = 'shorts';
     const m = openModal(h('div', {},
       h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'Post text for every clip'), h('div', { class: 'hint' }, 'A short description and hashtags for each clip, ready to copy into the app you post to. You can edit each one under the clip afterwards.')),
         h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))),
@@ -1032,19 +1036,25 @@ function projectView(pid) {
     capEdit.addEventListener('toggle', () => { if (capEdit.open && !capLoaded) { capLoaded = true; loadCaps(); } });
     // description + hashtags to paste when posting
     const postSel = h('select', { 'aria-label': 'Platform' }, POST_PLATFORMS.map(([v, t]) => h('option', { value: v }, t)));
+    postSel.value = 'shorts';
+    const postTitle = h('input', { type: 'text', maxlength: 100, 'aria-label': 'Title', placeholder: 'Title (YouTube Shorts)' });
     const postDesc = h('textarea', { class: 'multi', rows: 4, maxlength: 1500, 'aria-label': 'Post description', spellcheck: 'true', placeholder: 'Press "Write" and a description appears here.' });
     const postTags = h('input', { type: 'text', 'aria-label': 'Hashtags', placeholder: '#hashtags' });
+    const postKw = h('textarea', { class: 'multi', rows: 3, 'aria-label': 'YouTube tags', spellcheck: 'false', placeholder: 'Tags for YouTube Studio, separated by commas (Shorts only)' });
     const postHint = h('div', { class: 'hint' });
-    const postAll = () => [postDesc.value.trim(), postTags.value.trim()].filter(Boolean).join('\n\n');
+    const isShorts = () => postSel.value === 'shorts';
+    const showShorts = () => { postTitle.style.display = postKw.style.display = isShorts() ? '' : 'none'; };
+    postSel.addEventListener('change', showShorts);
+    const postAll = () => [isShorts() ? postTitle.value.trim() : '', postDesc.value.trim(), postTags.value.trim()].filter(Boolean).join('\n\n');
     const savePost = async () => {
       try {
-        p.clips[idx] = await api('POST', `/api/projects/${pid}/clips/${idx}/post`, { description: postDesc.value, hashtags: postTags.value, platform: postSel.value });
+        p.clips[idx] = await api('POST', `/api/projects/${pid}/clips/${idx}/post`, { title: postTitle.value, description: postDesc.value, hashtags: postTags.value, tags: postKw.value, platform: postSel.value });
         update(); toast('Saved.');
       } catch (err) { toast(err.message, true); }
     };
     const postBox = h('details', { class: 'why post' }, h('summary', {}, 'Post text'),
-      h('div', { class: 'field', style: { margin: '8px 0' } }, postSel), postDesc,
-      h('div', { style: { marginTop: '8px' } }, postTags), postHint,
+      h('div', { class: 'field', style: { margin: '8px 0' } }, postSel), postTitle, postDesc,
+      h('div', { style: { marginTop: '8px' } }, postTags), h('div', { style: { marginTop: '8px' } }, postKw), postHint,
       h('div', { style: { display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' } },
         h('button', { class: 'btn small primary', onclick: () => writePosts([idx], postSel.value) }, icon('sparkle', 14), 'Write'),
         h('button', { class: 'btn small', onclick: async () => {
@@ -1052,6 +1062,10 @@ function projectView(pid) {
           if (!text) return toast('Nothing to copy yet. Press Write first.', true);
           toast(await copyText(text) ? 'Copied. Paste it into your post.' : 'Could not copy. Select the text and copy it by hand.', false);
         } }, icon('copy', 14), 'Copy'),
+        h('button', { class: 'btn small', onclick: async () => {
+          if (!postKw.value.trim()) return toast('No tags yet. Press Write first.', true);
+          toast(await copyText(postKw.value.trim()) ? 'Tags copied. Paste them into the Tags box in YouTube Studio.' : 'Could not copy the tags.', false);
+        } }, icon('copy', 14), 'Copy tags'),
         h('button', { class: 'btn small ghost', onclick: savePost }, icon('check', 14), 'Save my edits')));
     // caption files and the cover image
     const extraLinks = h('div', { class: 'links' });
@@ -1173,7 +1187,9 @@ function projectView(pid) {
       if (postKey !== pkey) {
         postKey = pkey;
         setVal(postDesc, post.description || ''); setVal(postTags, (post.hashtags || []).join(' '));
+        setVal(postTitle, post.title || ''); setVal(postKw, (post.tags || []).join(', '));
         if (post.platform && document.activeElement !== postSel) postSel.value = post.platform;
+        showShorts();
         postHint.textContent = !c.post ? '' : post.edited ? 'Your edited version.' : post.ai ? 'Written by the AI. Check it before you post.' : 'Basic version made from the clip words. Add a Groq key in Settings for better ones.';
       }
 

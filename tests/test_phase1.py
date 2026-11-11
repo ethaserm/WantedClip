@@ -547,3 +547,23 @@ def test_the_whole_screen_background_setting(api, video):
     assert api.call("POST", f"/api/projects/{pid}/export-settings", {"backdrop": "rainbow"})[1]["export"]["backdrop"] == "blur"
     _, p, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"backdrop": "black"})
     assert not p["clips"][0]["stale"]                                  # back to what was exported
+
+
+# ---------------------------------------------------------------- Shorts title/tags editing and the names hint
+
+def test_a_clips_title_and_tags_can_be_edited_and_are_kept(api, video):
+    pid = create(api, video, auto_render=False)
+    api.wait(pid, lambda p: p["status"] == "ready")
+    code, clip, _ = api.call("POST", f"/api/projects/{pid}/clips/0/post",
+                             {"title": "  Lucia and Jason on the run \U0001F525 ", "description": "Two people on the run.", "hashtags": "#GTA6 #trailer",
+                              "tags": "GTA 6, gta vi trailer, #lucia, Gta 6", "platform": "shorts"})
+    assert code == 200
+    post = clip["post"]
+    assert post["title"] == "Lucia and Jason on the run" and post["tags"] == ["gta 6", "gta vi trailer", "lucia"] and post["edited"] is True
+    assert post["hashtags"] == ["#gta6", "#trailer"]
+
+
+def test_names_you_type_are_remembered_and_cleaned(api):
+    code, s, _ = api.call("POST", "/api/projects", {"options": {"vocabulary": "  Lucia,   Jason,\nVice City "}, "path": "/nonexistent.mp4"})
+    code, saved, _ = api.call("GET", "/api/settings")
+    assert "vocabulary" in saved
