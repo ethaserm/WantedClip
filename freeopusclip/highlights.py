@@ -275,6 +275,19 @@ def pick_top(clips: list[Clip], n: int, max_overlap: float = 0.25) -> list[Clip]
     return chosen
 
 
+def calibrate(chosen: list[Clip], pool: list[Clip]) -> list[Clip]:
+    """Turn raw picker scores into a rating that means something: how this clip compares with everything that was
+    considered. The best moment of a video lands around 90+, an average candidate around 60, so ratings no longer
+    bunch up at 45-55 (heuristic) or 85-95 (AI). The order of the clips never changes."""
+    raws = sorted(c.score for c in pool) or [0.0]
+    for c in chosen:
+        below = sum(1 for r in raws if r < c.score) + 0.5 * sum(1 for r in raws if r == c.score)
+        pct = below / len(raws)
+        c.scores = {**c.scores, "raw": round(c.score)}
+        c.score = round(max(1.0, min(99.0, 42 + 52 * (0.7 * pct + 0.3 * c.score / 100.0))), 1)
+    return chosen
+
+
 def energy_of(loud: list[float], start: float, end: float) -> float:
     """How loud a stretch is compared with the whole video, from 0 (quiet) to 1 (the loudest parts)."""
     sec = [x for x in loud[int(start):int(end) + 1]]
@@ -336,8 +349,9 @@ def find_highlights(words: list[dict], duration: float, n: int = 5, min_s: float
             on_progress(1.0)
         found = screen_and_boost(found, units, regions, loud, log)
         if found:
-            return pick_top(found, n)
+            return calibrate(pick_top(found, n), found)
         log("  LLM gave no usable clips" + (f" ({failures} errors)" if failures else "")
             + "; falling back to the heuristic scorer.")
 
-    return pick_top(screen_and_boost(heuristic_clips(units, total, min_s, max_s), units, regions, loud, log), n)
+    pool = screen_and_boost(heuristic_clips(units, total, min_s, max_s), units, regions, loud, log)
+    return calibrate(pick_top(pool, n), pool)

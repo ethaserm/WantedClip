@@ -11,7 +11,7 @@ import subprocess
 
 import numpy as np
 
-from .highlights import Clip, build_units, fmt_ts, pick_top
+from .highlights import Clip, build_units, calibrate, fmt_ts, pick_top
 
 SILENT_DB = -90.0
 SNAP = 2.0           # a clip starts on a cut if there is one within this many seconds of the best start
@@ -238,4 +238,4 @@ def find_action_clips(video: str, duration: float, n: int, min_s: float, max_s: 
                           scores={"action": round(100 * w["score"])}, scorer="action"))
     if on_progress:
         on_progress(1.0)
-    return pick_top(clips, n)
+    return calibrate(pick_top(clips, n), clips)
