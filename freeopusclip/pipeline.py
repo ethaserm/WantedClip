@@ -86,7 +86,7 @@ def analyze(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
     use_action = resolve_pick(pick, words, info.duration or transcript.get("duration", 0))
     if use_action:
         log("Picking moments by fast cuts and loud sound (little of this video is talking).")
-    params = {"n": n, "min_s": min_s, "max_s": max_s, "find": find,
+    params = {"n": n, "min_s": min_s, "max_s": max_s, "find": find, "picker": 2,      # picker 2: skips sponsor reads, favours energy
               "scorer": "action" if use_action else (llm.name if llm else "heuristic"), "whisper": whisper_model}
     h_path = out / "highlights.json"
     saved = None if redo else _load_json(h_path)
@@ -105,8 +105,10 @@ def analyze(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
         _emit(progress, "highlights", 0.0,
               "Asking the AI for the best moments" if llm else "Scoring the best moments")
         if clips is None:
+            from .action import safe_loudness
+            total_s = info.duration or transcript.get("duration", 0)
             clips = find_highlights(
-                words, info.duration or transcript.get("duration", 0), n, min_s, max_s, llm, find,
+                words, total_s, n, min_s, max_s, llm, find, loud=safe_loudness(video, total_s),
                 log=log, on_progress=lambda f: _emit(progress, "highlights", f, "Asking the AI for the best moments"))
         h_path.write_text(json.dumps({"params": params, "clips": [c.to_dict() for c in clips]},
                                      indent=2, ensure_ascii=False), encoding="utf-8")

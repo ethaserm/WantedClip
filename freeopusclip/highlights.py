@@ -14,6 +14,7 @@ import math
 import re
 from dataclasses import asdict, dataclass, field
 
+from .ads import ad_regions, has_cta, is_ad
 from .llm import LLMError
 from .titles import HOOK_WORDS, make_hook, make_title
 
@@ -134,7 +135,9 @@ Pick up to {k} clips. Rules:
 - Each clip must last between {min_s} and {max_s} seconds (use the mm:ss times to judge).
 - It should open with a strong hook (a bold claim, surprising fact, question, or the start of a story) and must not begin mid-thought.
 - It should end on a satisfying payoff or conclusion, and make sense without any other context.
-- Skip intros, outros, sponsor reads, small talk and filler.
+- Skip intros, outros, small talk and filler.
+- NEVER pick a sponsor read or advertisement (anything selling a product, app or service, "use code", "link in the description", "free trial", "% off", lines marked [SPONSOR]) or a request to like, subscribe or follow.
+- Prefer moments with real stakes, surprise, a reveal, conflict, emotion or a funny reaction over explanations.
 - Clips must not overlap.{focus}
 
 Score each clip from 0 to 100 on: hook (how strongly it grabs attention in the first 3 seconds), flow (coherent, well-paced, complete thought), value (insight, entertainment or emotion), trend (shareability and relevance to current topics).
@@ -182,8 +185,10 @@ def _as_int(value) -> int | None:
 
 
 def _llm_window(llm, window: list[dict], units: list[dict], total: float, k: int,
-                min_s: float, max_s: float, focus: str) -> list[Clip]:
-    transcript = "\n".join(f"[{u['id']}|{fmt_ts(u['s'])}] {u['text']}" for u in window)
+                min_s: float, max_s: float, focus: str, regions=()) -> list[Clip]:
+    def mark(u):
+        return "[SPONSOR] " if any(a <= u["s"] <= b for a, b in regions) else ""
+    transcript = "\n".join(f"[{u['id']}|{fmt_ts(u['s'])}] {mark(u)}{u['text']}" for u in window)
     focus_text = f"\n- Prioritise moments about: {focus}" if focus else ""
     user = USER_TEMPLATE.format(k=k, min_s=int(min_s), max_s=int(max_s), focus=focus_text,
                                 transcript=transcript)
@@ -270,17 +275,52 @@ def pick_top(clips: list[Clip], n: int, max_overlap: float = 0.25) -> list[Clip]
     return chosen
 
 
+def energy_of(loud: list[float], start: float, end: float) -> float:
+    """How loud a stretch is compared with the whole video, from 0 (quiet) to 1 (the loudest parts)."""
+    sec = [x for x in loud[int(start):int(end) + 1]]
+    if len(loud) < 10 or not sec:
+        return 0.5
+    ranked = sorted(loud)
+    lo, hi = ranked[int(0.10 * (len(ranked) - 1))], ranked[int(0.95 * (len(ranked) - 1))]
+    if hi - lo < 1e-6:
+        return 0.5
+    return max(0.0, min(1.0, (sum(sec) / len(sec) - lo) / (hi - lo)))
+
+
+def screen_and_boost(clips: list[Clip], units: list[dict], regions, loud: list[float] | None, log=print) -> list[Clip]:
+    """Drop clips that sit in a sponsor read or ask for subscribes; nudge loud, energetic moments up (up to +12 points)."""
+    kept: list[Clip] = []
+    dropped = 0
+    for c in clips:
+        if is_ad(regions, c.start, c.end) or has_cta(units, c.start, c.end):
+            dropped += 1
+            continue
+        if loud:
+            e = energy_of(loud, c.start, c.end)
+            c.score = round(min(100.0, 0.88 * c.score + 12 * e), 1)
+            c.scores = {**c.scores, "energy": round(100 * e)}
+            if e >= 0.75 and "loud" not in c.reason.lower():
+                c.reason = (c.reason + " Loud, energetic stretch.").strip()
+        kept.append(c)
+    if dropped:
+        log(f"  skipped {dropped} candidate(s) that were sponsor reads or subscribe requests")
+    return kept
+
+
 def find_highlights(words: list[dict], duration: float, n: int = 5, min_s: float = 20,
                     max_s: float = 60, llm=None, focus: str = "", window_s: float = 480,
-                    overlap_s: float = 45, log=print, on_progress=None) -> list[Clip]:
+                    overlap_s: float = 45, log=print, on_progress=None, loud: list[float] | None = None) -> list[Clip]:
     if not words:
         return []
     units = build_units(words)
     total = duration or units[-1]["e"]
+    regions = ad_regions(units)
+    if regions:
+        log(f"  found {len(regions)} sponsor read(s) to avoid: " + ", ".join(f"{fmt_ts(a)}-{fmt_ts(b)}" for a, b in regions))
 
     if llm is not None:
         windows = make_windows(units, window_s, overlap_s)
-        per_window = max(2, min(6, math.ceil(2 * n / len(windows))))
+        per_window = max(3, min(7, math.ceil(2 * n / len(windows)) + 1))      # a little extra: some picks may be thrown out
         found: list[Clip] = []
         failures = 0
         for i, win in enumerate(windows, 1):
@@ -288,15 +328,16 @@ def find_highlights(words: list[dict], duration: float, n: int = 5, min_s: float
                 on_progress((i - 1) / len(windows))
             log(f"  asking {llm.name} about part {i}/{len(windows)}...")
             try:
-                found += _llm_window(llm, win, units, total, per_window, min_s, max_s, focus)
+                found += _llm_window(llm, win, units, total, per_window, min_s, max_s, focus, regions)
             except LLMError as e:
                 failures += 1
                 log(f"  ! LLM problem on part {i}: {e}")
         if on_progress:
             on_progress(1.0)
+        found = screen_and_boost(found, units, regions, loud, log)
         if found:
             return pick_top(found, n)
         log("  LLM gave no usable clips" + (f" ({failures} errors)" if failures else "")
             + "; falling back to the heuristic scorer.")
 
-    return pick_top(heuristic_clips(units, total, min_s, max_s), n)
+    return pick_top(screen_and_boost(heuristic_clips(units, total, min_s, max_s), units, regions, loud, log), n)

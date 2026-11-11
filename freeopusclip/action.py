@@ -59,6 +59,15 @@ def loudness_per_second(video: str, duration: float) -> list[float]:
     return (out + [SILENT_DB] * n)[:max(n, len(out))] if n else out
 
 
+def safe_loudness(video: str, duration: float) -> list[float] | None:
+    """loudness_per_second, or None if the sound can't be read (a missing sound track must never stop a job)."""
+    try:
+        out = loudness_per_second(video, duration)
+        return out if len(out) >= 10 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 # ---------------------------------------------------------------------------- scoring
 
 def _ranks(values: list[float]) -> np.ndarray:

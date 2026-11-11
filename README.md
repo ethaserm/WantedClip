@@ -49,6 +49,7 @@ What you can do in it:
 - **Post text:** a short description and hashtags for TikTok, Instagram Reels or YouTube Shorts, one click to copy.
   Uses the AI if you have one, and a simple built-in version if you don't.
 - **Whole screen on black, title on top** (Framing → that option, or `--reframe letterbox` on the command line): the whole picture, uncropped, in the middle of a black canvas, with the clip's hook text as a white title above it for the whole clip. Good for gameplay and trailers. Colours and position can still be changed in Design.
+- **Smarter picks:** sponsor reads and ads ("sponsored by", "use code", "link in the description", free trials...) and "like and subscribe" lines are never picked, whichever scorer is used. Loud, energetic moments get a boost. If the AI picks an ad anyway, it is thrown out.
 - **Colour look and fade:** give every clip a colour look (vivid, punchy, cinematic, warm, cool, vintage, black and white) and fade it in from black and out at the end, picture and sound (`--grade` and `--fade` on the command line).
 - **Disguise mode:** Settings has a switch that makes the whole app look like a plain study-notes page, with everything renamed. It only changes the look, is remembered in that browser, and Alt+Shift+D switches it from anywhere.
 - **Background for the whole-screen layout:** choose **Black** or **Blurred picture** (`--backdrop black|blur` on the command line). Blurred keeps the whole picture in the middle with a dimmed, blurred copy filling the space above and below, and the title still on top.

@@ -269,8 +269,12 @@ class Manager:
         if p.get("source") and pipeline.resolve_pick(s.get("pick", "auto"), words, p.get("duration") or 0):
             from ..action import find_action_clips      # a video with little talking: look for more exciting moments
             finder = lambda want: find_action_clips(p["source"], p.get("duration") or 0, want, s["min_s"], s["max_s"], words, log=log)  # noqa: E731
+        loud = None
+        if p.get("source") and Path(p["source"]).is_file():
+            from ..action import safe_loudness
+            loud = safe_loudness(p["source"], p.get("duration") or 0)
         found = moments.more_clips(words, [Clip.from_dict(c) for c in p["clips"]], p.get("duration") or 0,
-                                   arg["n"], s["min_s"], s["max_s"], llm, arg["find"], log, progress, finder=finder)
+                                   arg["n"], s["min_s"], s["max_s"], llm, arg["find"], log, progress, finder=finder, loud=loud)
         if ev.is_set():
             raise Cancelled()
         for c in found:
