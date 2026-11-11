@@ -31,11 +31,11 @@ def test_descriptions_lose_emoji_and_hashtags_and_stay_short():
 @pytest.mark.parametrize("platform", list(PLATFORMS))
 def test_rule_based_post_works_without_any_ai(platform):
     post = rule_based_post("The money secret nobody tells you", "Nobody tells you this about money", TEXT, platform)
-    assert post["description"].startswith("Nobody tells you this about money")
-    assert PLATFORMS[platform]["cta"] in post["description"]
+    lead = "The money secret nobody tells you" if platform == "shorts" else "Nobody tells you this about money"
+    assert post["description"].startswith(lead)
+    assert (PLATFORMS[platform]["cta"] in post["description"]) or (platform == "shorts" and "Subscribe for more" in post["description"])
     assert 1 <= len(post["hashtags"]) <= PLATFORMS[platform]["tags"] and all(t.startswith("#") for t in post["hashtags"])
     assert ("#shorts" in post["hashtags"]) == (platform == "shorts")
-    assert "Here is the secret nobody tells you about money" in post["description"] or True
 
 
 def test_rule_based_post_copes_with_nothing_to_work_with():
@@ -144,3 +144,14 @@ def test_the_notes_file_carries_the_shorts_title_and_tags(tmp_path):
     assert "TITLE: Lucia and Jason on the run" in text and "TAGS: gta 6, gta vi trailer, rockstar games" in text and "HASHTAGS: #gta6 #shorts" in text
     plain = {"title": "just the clip title", "start": 0, "end": 10, "post": {"description": "d", "hashtags": ["#a", "#b"]}}
     assert "TAGS: a, b" in notes.entry_for(plain, "x.mp4")[1] and "TITLE: just the clip title" in notes.entry_for(plain, "x.mp4")[1]
+
+
+def test_the_no_ai_shorts_description_is_about_the_video_and_never_quotes_dialogue():
+    text = "Do you see her? No Lucia. Get the money. We have to go now."
+    post = rule_based_post("Cops unite guns arrive", "Do you see her?", text, "shorts", "Grand Theft Auto VI Trailer 2 | Rockstar Games [4K]", "gta 6, gta vi")
+    d = post["description"]
+    assert post["title"] == "GTA VI Trailer 2: Cops unite guns arrive" and d.startswith(post["title"])
+    assert "This clip is from GTA VI Trailer 2. The full video is on the channel." in d
+    assert "GTA 6" in d and "subscribe" in d.lower() or "follow the channel" in d.lower()
+    assert "Do you see her" not in d and "Lucia" not in d                       # the spoken lines are not the description
+    assert "gta vi trailer 2" in post["tags"] and post["tags"][0] == "shorts"

@@ -93,6 +93,32 @@ def clean_description(text, max_chars: int = 600) -> str:
     return t[:max_chars].rstrip()
 
 
+def post_title_of(title: str, hook: str, lead: str, context: str) -> str:
+    from .titles import video_label
+    name_words = re.findall(r"[A-Za-z0-9]+", video_label(context) or "")
+    t = (title or hook or lead or "").strip()
+    return f"{' '.join(name_words[:6])}: {t}" if name_words and t and not t.lower().startswith(" ".join(name_words[:2]).lower()) else t
+
+
+SHORTS_CTAS = ("Subscribe for more {topic} clips.", "Like and subscribe for more {topic}.",
+               "Follow the channel for more {topic} news, trailers and clips.")
+
+
+def _shorts_description(head: str, context: str, base_tags, clip_title: str) -> str:
+    """No-AI description for a Short: what video it is from and where the full video is, then a subscribe line.
+    It never copies spoken lines (a trailer's dialogue makes a terrible description)."""
+    from .titles import video_label
+    label = video_label(context)
+    tags = re.split(r"[,\n]+", base_tags) if isinstance(base_tags, str) else list(base_tags or [])
+    topic = next((t.strip() for t in tags if t.strip()), "")
+    topic = (topic.upper() if len(topic) <= 6 else topic.title()) if topic else ""
+    cta = (SHORTS_CTAS[sum(map(ord, clip_title or head)) % len(SHORTS_CTAS)].format(topic=topic) if topic
+           else "Subscribe for more clips like this.")
+    middle = (f"This clip is from {label}. The full video is on the channel." if label
+              else "A short clip, cut for YouTube Shorts. The full video is on the channel.")
+    return "\n\n".join(clean_description(p, 300) for p in (head, middle, cta) if p)
+
+
 def rule_based_post(title: str, hook: str, text: str, platform: str = "tiktok", context: str = "", base_tags="") -> dict:
     """A simple description and hashtags built from the clip's own words (no AI). For Shorts it also gives a title and tags."""
     plat = PLATFORMS.get(platform, PLATFORMS["tiktok"])
@@ -107,11 +133,13 @@ def rule_based_post(title: str, hook: str, text: str, platform: str = "tiktok", 
     post = {"description": "\n\n".join(clean_description(p, 300) for p in parts),
             "hashtags": clean_hashtags(tags, plat["tags"])}
     if platform == "shorts":
-        name_words = [w for w in re.findall(r"[A-Za-z0-9]+", context)]
+        post["description"] = _shorts_description(post_title_of(title, hook, lead, context), context, base_tags, title)
+        from .titles import video_label
+        name_words = [w for w in re.findall(r"[A-Za-z0-9]+", video_label(context) or context)]
         phrases = [" ".join(name_words)] if name_words else []
         phrases += [" ".join(name_words[:n]) for n in (2, 3) if len(name_words) >= n]
         ai_like = phrases[:2] + ["youtube shorts"] + keywords(text, 6) + keywords(title or "", 3)
-        post["title"] = clean_title(f"{' '.join(name_words[:5])}: {title}" if name_words and title and not title.lower().startswith(" ".join(name_words[:2]).lower()) else (title or hook or lead))
+        post["title"] = clean_title(post_title_of(title, hook, lead, context))
         post["tags"] = merge_tags(base_tags, ai_like, plat["keywords"])
     return post
 
@@ -131,7 +159,7 @@ Reply with ONLY this JSON:
 
 SHORTS_PROMPT = """{context}For each clip below write the details for a YouTube Short:
 - "title": at most 70 characters, specific and clear. It must be relevant to the video the clip comes from: start with that video's short name or subject (for example "GTA 6 Trailer 2: Cops unite, guns arrive"), then say what happens in the clip. No quotes, no emoji, no hashtags, no clickbait lies.
-- "description": three or four short, natural sentences. First say which video this clip is from and what is happening in it, then what is in the clip and why it is worth watching, then end with ONE short call to action in your own words (for example asking people to subscribe for more, to like if they want more, or to say what they think in the comments). Vary the call to action. No emoji, no hashtags. Use only what the clip really says or what the video name tells you: never invent facts, dates or leaks.
+- "description": three or four short, natural sentences. Never paste lines of dialogue as the description: if the clip has little or no speech, describe it from the video name and what the title says. First say which video this clip is from and what is happening in it, then what is in the clip and why it is worth watching, then end with ONE short call to action in your own words (for example asking people to subscribe for more, to like if they want more, or to say what they think in the comments). Vary the call to action. No emoji, no hashtags. Use only what the clip really says or what the video name tells you: never invent facts, dates or leaks.
 - "hashtags": exactly {n} relevant hashtags, lowercase, no spaces, each starting with #.
 - "tags": {k} YouTube tags: lowercase keywords and short phrases people search for (the game or film, characters, the type of scene, related terms), no # signs, no commas inside a tag. Do not add "shorts".
 
