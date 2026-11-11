@@ -59,6 +59,47 @@ def loudness_per_second(video: str, duration: float) -> list[float]:
     return (out + [SILENT_DB] * n)[:max(n, len(out))] if n else out
 
 
+def motion_per_second(video: str, duration: float) -> list[float]:
+    """How much the picture moves each second (0 = still, higher = more movement).
+
+    Reads a tiny grey copy of the video at 4 frames a second and measures how much each frame differs from the
+    last. Hard cuts are ignored (they would look like huge movement) so only real motion counts: a car chase,
+    a shoot-out or a fast camera sweep scores high, a parked car or a menu scores low."""
+    w, h, fps = 64, 36, 4
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(video), "-an", "-vf", f"fps={fps},scale={w}:{h},format=gray",
+           "-f", "rawvideo", "-"]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    size, diffs, prev = w * h, [], None
+    try:
+        while True:
+            buf = proc.stdout.read(size)
+            if len(buf) < size:
+                break
+            cur = np.frombuffer(buf, dtype=np.uint8).astype(np.float32)
+            if prev is not None:
+                diffs.append(float(np.abs(cur - prev).mean()))
+            prev = cur
+    finally:
+        proc.stdout.close()
+        proc.wait()
+    if not diffs:
+        return []
+    d = np.asarray(diffs)
+    d = np.minimum(d, max(1.0, float(np.percentile(d, 92))))          # a cut is one giant frame difference: cap it
+    n = max(int(duration), len(d) // fps)
+    out = [float(d[i * fps:(i + 1) * fps].mean()) if i * fps < len(d) else 0.0 for i in range(n)]
+    return out
+
+
+def safe_motion(video: str, duration: float) -> list[float] | None:
+    """motion_per_second, or None if it can't be read (never stops a job)."""
+    try:
+        out = motion_per_second(video, duration)
+        return out if len(out) >= 10 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def safe_loudness(video: str, duration: float) -> list[float] | None:
     """loudness_per_second, or None if the sound can't be read (a missing sound track must never stop a job)."""
     try:
@@ -75,11 +116,14 @@ def _ranks(values: list[float]) -> np.ndarray:
     a = np.asarray(values, dtype=np.float64)
     if a.size < 2:
         return np.zeros(a.size)
-    order = a.argsort(kind="stable").argsort(kind="stable")
-    return order / (a.size - 1)
+    order = a.argsort(kind="stable").argsort(kind="stable").astype(np.float64)
+    _, inverse, counts = np.unique(a, return_inverse=True, return_counts=True)
+    sums = np.bincount(inverse.ravel(), weights=order)
+    return (sums / counts)[inverse.ravel()] / (a.size - 1)          # equal values share one place (ties are not "later = better")
 
 
-def best_windows(loud: list[float], cuts: list[float], duration: float, min_s: float, max_s: float) -> list[dict]:
+def best_windows(loud: list[float], cuts: list[float], duration: float, min_s: float, max_s: float,
+                 motion: list[float] | None = None) -> list[dict]:
     """Every possible clip start with an 'excitement' score from 0 to 1 (see the module notes)."""
     n = int(min(duration, len(loud)))
     length = int(round(min(max_s, max(min_s, (min_s + max_s) / 2))))
@@ -93,22 +137,32 @@ def best_windows(loud: list[float], cuts: list[float], duration: float, min_s: f
         if 0 <= int(c) < n:
             per_second_cuts[int(c)] += 1
     starts = list(range(0, max(1, n - length + 1)))
-    mean_loud, peak, cut_rate, rise = [], [], [], []
+    move_rank = _ranks(motion[:n] + [0.0] * max(0, n - len(motion))) if motion else None
+    mean_loud, peak, cut_rate, rise, mean_move = [], [], [], [], []
     for s in starts:
         seg = loud_rank[s:s + length]
         mean_loud.append(float(seg.mean()))
         peak.append(float(seg.max()))
         cut_rate.append(float(per_second_cuts[s:s + length].sum()) / length)
+        mean_move.append(float(move_rank[s:s + length].mean()) if move_rank is not None else 0.0)
         h = max(1, len(seg) // 2)
         rise.append(float(seg[h:].mean() - seg[:h].mean()) if len(seg) > 1 else 0.0)
-    r_loud, r_cuts = _ranks(mean_loud), _ranks(cut_rate)
+    r_loud, r_cuts, r_move = _ranks(mean_loud), _ranks(cut_rate), _ranks(mean_move)
+    if move_rank is None:
+        weights = (0.40, 0.15, 0.35, 0.0, 0.10)
+    elif not any(cut_rate):                              # one long shot (gameplay): the picture's movement says it all
+        weights = (0.30, 0.10, 0.0, 0.50, 0.10)
+    else:
+        weights = (0.30, 0.10, 0.20, 0.30, 0.10)
+    w_loud, w_peak, w_cuts, w_move, w_rise = weights
     out = []
     for i, s in enumerate(starts):
-        score = 0.40 * r_loud[i] + 0.15 * peak[i] + 0.35 * r_cuts[i] + 0.10 * float(np.clip(rise[i] * 2, -0.5, 1))
-        if mean_loud[i] < 0.15:                          # nearly silent: not an exciting moment
+        score = (w_loud * r_loud[i] + w_peak * peak[i] + w_cuts * r_cuts[i] + w_move * r_move[i]
+                 + w_rise * float(np.clip(rise[i] * 2, -0.5, 1)))
+        if mean_loud[i] < 0.15 and not (move_rank is not None and mean_move[i] > 0.7):   # silent and still: not exciting
             score *= 0.4
         out.append({"start": float(s), "end": float(s + length), "score": float(max(0.0, min(1.0, score))),
-                    "cuts": int(round(cut_rate[i] * length)), "loud": mean_loud[i]})
+                    "cuts": int(round(cut_rate[i] * length)), "loud": mean_loud[i], "move": mean_move[i]})
     return out
 
 
@@ -135,8 +189,19 @@ def trim_dead_air(start: float, end: float, loud: list[float], cuts: list[float]
     return start, end
 
 
+def _reason(w: dict, secs: float) -> str:
+    bits = []
+    if w.get("move", 0) > 0.7:
+        bits.append("lots of movement on screen")
+    if w["cuts"]:
+        bits.append(f"{w['cuts']} shot changes in {secs:.0f} s")
+    if w["loud"] > 0.7:
+        bits.append("a loud stretch")
+    return ("Picked for " + ", ".join(bits) + ".") if bits else "One of the livelier stretches of the video."
+
+
 def find_action_clips(video: str, duration: float, n: int, min_s: float, max_s: float, words: list[dict] | None = None,
-                      log=print, on_progress=None, cuts: list[float] | None = None, loud: list[float] | None = None) -> list[Clip]:
+                      log=print, on_progress=None, cuts: list[float] | None = None, loud: list[float] | None = None, motion: list[float] | None = None) -> list[Clip]:
     """The n most exciting, non-overlapping clips by cuts and loudness."""
     if on_progress:
         on_progress(0.05)
@@ -147,10 +212,15 @@ def find_action_clips(video: str, duration: float, n: int, min_s: float, max_s: 
     log("  listening to how loud it gets...")
     loud = loudness_per_second(video, duration) if loud is None else loud
     if on_progress:
-        on_progress(0.9)
+        on_progress(0.75)
+    if motion is None:
+        log("  watching how much the picture moves...")
+        motion = safe_motion(video, duration)
+    if on_progress:
+        on_progress(0.95)
     words = words or []
     clips: list[Clip] = []
-    for w in best_windows(loud, cuts, duration, min_s, max_s):
+    for w in best_windows(loud, cuts, duration, min_s, max_s, motion):
         start = _snap(w["start"], cuts)
         end = min(duration or w["end"], start + (w["end"] - w["start"]))
         start, end = trim_dead_air(start, end, loud, cuts, min_s)
@@ -164,7 +234,7 @@ def find_action_clips(video: str, duration: float, n: int, min_s: float, max_s: 
             title, hook = make_title(texts), make_hook(texts)
         title = title or f"Action at {fmt_ts(start)}"
         clips.append(Clip(start=start, end=end, score=round(20 + 80 * w["score"], 1), title=title, hook=hook,
-                          reason=f"{w['cuts']} shot changes in {end - start:.0f} s and a loud stretch of the video.",
+                          reason=_reason(w, end - start),
                           scores={"action": round(100 * w["score"])}, scorer="action"))
     if on_progress:
         on_progress(1.0)

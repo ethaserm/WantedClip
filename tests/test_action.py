@@ -98,6 +98,26 @@ def test_it_finds_the_exciting_stretch_in_a_real_video(tmp_path):
     assert len(clips) == 1 and 27 <= clips[0].start <= 33 and clips[0].end <= 46 and clips[0].scorer == "action"
 
 
+def test_movement_on_screen_picks_the_chase_in_one_long_shot():
+    loud = [-30.0] * 90                                  # same loudness everywhere, and no cuts at all (gameplay)
+    motion = [0.5] * 40 + [9.0] * 14 + [0.5] * 36        # a chase from 40 s to 54 s
+    wins = action.best_windows(loud, [], 90, 10, 14, motion)
+    best = max(wins, key=lambda w: w["score"])
+    assert 36 <= best["start"] <= 44 and best["move"] > 0.8
+    assert "movement" in action._reason(best, 12)
+
+
+@needs_ffmpeg
+def test_motion_is_read_from_a_real_video_and_cuts_do_not_count(tmp_path):
+    out = tmp_path / "move.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x203040:s=320x180:r=15:d=15",
+                    "-f", "lavfi", "-i", "testsrc2=s=320x180:r=15:d=15", "-f", "lavfi", "-i", "color=c=0x203040:s=320x180:r=15:d=15",
+                    "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]", "-map", "[v]", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", str(out)], check=True)
+    m = action.motion_per_second(str(out), 45)
+    assert 43 <= len(m) <= 46 and np.mean(m[18:28]) > 3 * max(0.05, np.mean(m[3:12])) and np.mean(m[33:43]) < np.mean(m[18:28]) / 3
+
+
 # ---------------------------------------------------------------- through the app and the pipeline
 
 from test_gui import api, create  # noqa: E402,F401  (the app fixture lives in test_gui.py)
