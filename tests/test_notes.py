@@ -225,3 +225,15 @@ def test_a_clip_without_speech_still_gets_the_ai_and_template_text_is_upgraded_b
     seen.clear()
     manager.write_notes(pid, generate=True)
     assert not seen and store.get(pid)["clips"][0]["post"]["description"] == "My own words."          # the owner's edit is never replaced
+
+
+def test_the_notes_say_which_format_and_what_kind_of_source_a_clip_is():
+    assert notes.format_of("action") == "cropped" and notes.format_of("face") == "cropped" and notes.format_of("center") == "cropped"
+    assert notes.format_of("letterbox") == "whole screen" and notes.format_of("fit") == "blurred fit" and notes.format_of(None) == ""
+    assert notes.source_type_of("Grand Theft Auto VI Trailer 2") == "trailer" and notes.source_type_of("GTA VI An Extended Look") == "trailer"
+    assert notes.source_type_of("GTA 5 police chase gameplay") == "gameplay" and notes.source_type_of("") == ""
+    clip = dict(_clip(), layout="letterbox")
+    _, text = notes.entry_for(clip, "a.mp4", "GTA 5 police chase gameplay")
+    assert "FORMAT: whole screen" in text and "SOURCE TYPE: gameplay" in text
+    _, old = notes.entry_for(_clip(), "b.mp4")                                         # clips exported before this change: no lines
+    assert "FORMAT:" not in old and "SOURCE TYPE:" not in old

@@ -19,7 +19,8 @@ def _one_line(text) -> str:
 
 
 def block(file_name: str, title: str, description: str, hashtags: list[str], hook: str = "",
-          source: str = "", start: str = "", end: str = "", tags: list[str] | None = None) -> str:
+          source: str = "", start: str = "", end: str = "", tags: list[str] | None = None,
+          layout: str = "", source_type: str = "") -> str:
     """The text for one clip."""
     hashes = [str(t) for t in hashtags or [] if str(t).strip()]
     plain = [t.lstrip("#") for t in hashes]
@@ -37,6 +38,10 @@ def block(file_name: str, title: str, description: str, hashtags: list[str], hoo
         lines.append(f"SOURCE VIDEO: {_one_line(source)}")
     if start or end:
         lines.append(f"CLIP TIMES: {start} to {end}")
+    if layout:
+        lines.append(f"FORMAT: {layout}")
+    if source_type:
+        lines.append(f"SOURCE TYPE: {source_type}")
     return "\n".join(lines)
 
 
@@ -78,6 +83,20 @@ def write(folder: Path, entries: list[tuple[str, str]]) -> Path:
     return path
 
 
+LAYOUT_NAMES = {"face": "cropped", "action": "cropped", "center": "cropped", "letterbox": "whole screen", "fit": "blurred fit"}
+TRAILER_WORDS = re.compile(r"trailer|teaser|extended look|launch|reveal|announcement|official", re.I)
+
+
+def format_of(layout) -> str:
+    """The plain format name for the layout an exported clip used ("cropped", "whole screen" or "blurred fit")."""
+    return LAYOUT_NAMES.get(str(layout or ""), "")
+
+
+def source_type_of(source: str) -> str:
+    """"trailer" when the source video's name looks like a trailer or official release, otherwise "gameplay"."""
+    return ("trailer" if TRAILER_WORDS.search(source or "") else "gameplay") if source else ""
+
+
 def entry_for(clip: dict, file_name: str, source: str = "") -> tuple[str, str]:
     """(file name, block) for one project clip dict that has been exported."""
     post = clip.get("post") or {}
@@ -86,5 +105,6 @@ def entry_for(clip: dict, file_name: str, source: str = "") -> tuple[str, str]:
     own = post.get("title") if post.get("title") and (post.get("title_locked") or post.get("for_title") in (None, clip.get("title"))) else ""
     text = block(file_name, own or clip.get("title") or clip.get("hook") or Path(file_name).stem,
                  post.get("description", ""), post.get("hashtags", []), hook=clip.get("hook", ""), source=source,
-                 start=fmt(clip.get("start", 0)), end=fmt(clip.get("end", 0)), tags=post.get("tags"))
+                 start=fmt(clip.get("start", 0)), end=fmt(clip.get("end", 0)), tags=post.get("tags"),
+                 layout=format_of(clip.get("layout")), source_type=source_type_of(source))
     return file_name, text
