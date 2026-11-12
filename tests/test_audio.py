@@ -126,3 +126,56 @@ def test_a_missing_music_file_is_ignored_not_fatal(tmp_path):
     talk = _make(tmp_path, "t.mp4", 300, "volume=0.4")
     out = _render(tmp_path, talk, "ghost", music=str(tmp_path / "gone.mp3"))
     assert probe(str(out)).has_audio
+
+
+# ---------------------------------------------------------------- the video's own sound: keep, turn down, or remove
+
+def test_the_original_sound_can_be_turned_down_or_removed():
+    p = [(0.0, 10.0)]
+    low = _audio_graph(p, 0.0, False, True, False, None, 10.0, "low")
+    assert "volume=0.3[splo]" in low and low.endswith("[aout]")
+    low_music = _audio_graph(p, 0.0, False, True, False, 20, 10.0, "low")
+    assert "volume=0.3" in low_music and "sidechaincompress" in low_music
+    own = _audio_graph(p, 0.0, False, True, False, 20, 10.0, "off")                    # only the music is left
+    assert "[1:a:0]" not in own and "[2:a:0]volume=0.900" in own and "sidechaincompress" not in own and own.endswith("[aout]")
+    assert _audio_graph(p, 0.0, False, True, True, None, 10.0, "off") is None            # off with no music: no sound graph at all
+    assert _audio_graph(p, 0.0, False, True, False, None, 10.0, "keep") is None          # the default is unchanged
+
+
+def _ffmpeg_ok():
+    import shutil
+    return shutil.which("ffmpeg") is not None
+
+
+@pytest.mark.skipif(not _ffmpeg_ok(), reason="ffmpeg not installed")
+def test_a_clip_with_the_sound_removed_has_only_my_music_or_none(tmp_path):
+    import subprocess
+    from freeopusclip.highlights import Clip
+    from freeopusclip.media import probe
+    from freeopusclip.render import RenderOptions, render_clip
+    video, music = tmp_path / "v.mp4", tmp_path / "m.wav"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x203040:size=320x180:rate=30:duration=6", "-f", "lavfi", "-i",
+                    "sine=frequency=1000:duration=6", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(video)], check=True)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=200:duration=10", str(music)], check=True)
+    work = tmp_path / "w"
+    work.mkdir()
+
+    def render(name, **kw):
+        out = tmp_path / f"{name}.mp4"
+        render_clip(str(video), probe(str(video)), Clip(0.0, 6.0, 50), [], out, work,
+                    RenderOptions(size=(180, 320), reframe="center", hook=False, caption_style="none", **kw), None, name)
+        return out
+
+    def stats(path):
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], capture_output=True).stdout
+        import numpy as np
+        a = np.frombuffer(raw, dtype=np.int16).astype(float) / 32768 if raw else np.zeros(1)
+        spec = np.abs(np.fft.rfft(a[:8000])) if a.size >= 8000 else np.zeros(2)
+        return float(np.sqrt(np.mean(a * a))), (int(spec.argmax()) if spec.any() else 0)
+    silent = render("silent", sound="off")
+    assert stats(silent)[0] < 0.001 and probe(str(silent)).duration > 5.5                     # no sound at all, picture intact
+    mine = render("mine", sound="off", music=str(music), music_volume=20)
+    rms, peak_hz = stats(mine)
+    assert rms > 0.05 and 190 <= peak_hz <= 210                                                   # only my 200 Hz music, no 1000 Hz from the video
+    kept = render("kept", music=str(music), music_volume=20)
+    assert 990 <= stats(kept)[1] <= 1010                                                          # the default still keeps the video's own sound

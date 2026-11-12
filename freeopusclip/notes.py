@@ -20,7 +20,7 @@ def _one_line(text) -> str:
 
 def block(file_name: str, title: str, description: str, hashtags: list[str], hook: str = "",
           source: str = "", start: str = "", end: str = "", tags: list[str] | None = None,
-          layout: str = "", source_type: str = "") -> str:
+          layout: str = "", source_type: str = "", recipe: str = "") -> str:
     """The text for one clip."""
     hashes = [str(t) for t in hashtags or [] if str(t).strip()]
     plain = [t.lstrip("#") for t in hashes]
@@ -42,6 +42,8 @@ def block(file_name: str, title: str, description: str, hashtags: list[str], hoo
         lines.append(f"FORMAT: {layout}")
     if source_type:
         lines.append(f"SOURCE TYPE: {source_type}")
+    if recipe:
+        lines.append(f"RECIPE: {recipe}")
     return "\n".join(lines)
 
 
@@ -97,7 +99,20 @@ def source_type_of(source: str) -> str:
     return ("trailer" if TRAILER_WORDS.search(source or "") else "gameplay") if source else ""
 
 
-def entry_for(clip: dict, file_name: str, source: str = "") -> tuple[str, str]:
+def recipe_of(clip: dict, export: dict | None) -> str:
+    """Everything that was different about how this clip was made, in one line (so results can be compared by recipe)."""
+    e = export or {}
+    if not e:
+        return ""
+    secs = max(0, int(round(float(clip.get("end", 0)) - float(clip.get("start", 0)))))
+    music = "own music" if e.get("music") else "no music"
+    bits = [f"length {secs}s", f"framing {clip.get('reframe') or e.get('reframe', '')}", f"zoom {e.get('zoom', 'off')}",
+            f"captions {e.get('caption_style', '')}", f"look {e.get('grade', 'off')}", f"title {e.get('title_mode', 'hook')}",
+            f"ending {e.get('ending', 'off')}", f"original sound {e.get('sound', 'keep')}", music]
+    return "; ".join(b for b in bits if not b.endswith(" "))
+
+
+def entry_for(clip: dict, file_name: str, source: str = "", export: dict | None = None) -> tuple[str, str]:
     """(file name, block) for one project clip dict that has been exported."""
     post = clip.get("post") or {}
     fmt = lambda s: f"{int(s) // 60}:{int(s) % 60:02d}"  # noqa: E731
@@ -106,5 +121,5 @@ def entry_for(clip: dict, file_name: str, source: str = "") -> tuple[str, str]:
     text = block(file_name, own or clip.get("title") or clip.get("hook") or Path(file_name).stem,
                  post.get("description", ""), post.get("hashtags", []), hook=clip.get("hook", ""), source=source,
                  start=fmt(clip.get("start", 0)), end=fmt(clip.get("end", 0)), tags=post.get("tags"),
-                 layout=format_of(clip.get("layout")), source_type=source_type_of(source))
+                 layout=format_of(clip.get("layout")), source_type=source_type_of(source), recipe=recipe_of(clip, export))
     return file_name, text

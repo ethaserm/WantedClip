@@ -72,6 +72,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="subtle = slow push-in, dynamic = punch in on alternate sentences")
     p.add_argument("--grade", default="off", choices=["off", "vivid", "punchy", "cinematic", "warm", "cool", "vintage", "bw"],
                    help="a colour look for the clips")
+    p.add_argument("--sound", default="keep", choices=["keep", "low", "off"],
+                   help="the video's own sound: keep it, turn it down, or remove it (use with --music for your own music only)")
     p.add_argument("--ending", default="off", choices=["off", "card", "loop", "both"],
                    help="how each clip ends: an end card with text, a blend back into the first frame (loops), or both")
     p.add_argument("--title-text", default="", help="words shown at the top for the whole clip instead of the hook line (e.g. the video's name)")
@@ -106,5 +108,5 @@ def main(argv: list[str] | None = None) -> None:
         llm_api_key=args.llm_api_key, reframe=args.reframe, size=args.size,
         caption_style=args.caption_style, font=args.font, hook=not args.no_hook,
         dry_run=args.dry_run, redo=args.redo, tighten=args.tighten,
-        normalize=args.normalize, music=args.music, music_volume=args.music_volume, zoom=args.zoom, both_layouts=args.both_layouts, pick=args.pick, backdrop=args.backdrop, grade=args.grade, fade=args.fade, vocabulary=args.vocab, ending=args.ending, end_text=args.end_text, title_text=args.title_text,
+        normalize=args.normalize, music=args.music, music_volume=args.music_volume, zoom=args.zoom, both_layouts=args.both_layouts, pick=args.pick, backdrop=args.backdrop, grade=args.grade, fade=args.fade, vocabulary=args.vocab, ending=args.ending, end_text=args.end_text, title_text=args.title_text, sound=args.sound,
     )

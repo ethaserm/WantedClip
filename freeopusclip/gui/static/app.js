@@ -244,6 +244,7 @@ const REFRAMES = [['auto', 'Auto (follow the face)'], ['face', 'Always follow th
 const BACKDROPS = [['black', 'Black'], ['blur', 'Blurred picture']];
 const GRADES = [['off', 'Original colours'], ['vivid', 'Vivid'], ['punchy', 'Punchy (contrast and sharper)'], ['cinematic', 'Cinematic'], ['warm', 'Warm'], ['cool', 'Cool'], ['vintage', 'Vintage'], ['bw', 'Black and white']];
 const TITLE_MODES = [['video', 'The video\'s name, all clip (like "GTA VI Trailer 1")'], ['hook', 'A hook line, first 3 seconds']];
+const SOUNDS = [['keep', 'Keep the video\'s sound'], ['low', 'Turn it down (30%)'], ['off', 'Remove it (use my own music)']];
 const ENDINGS = [['off', 'Just stop'], ['card', 'End card with text'], ['loop', 'Loop back to the start'], ['both', 'End card and loop']];
 const FADES = [['off', 'Off'], ['on', 'Fade in and out']];
 const ZOOMS = [['off', 'Off'], ['subtle', 'Slow push-in'], ['dynamic', 'Punch in on sentences']];
@@ -389,6 +390,7 @@ function homeView() {
       selectField('Zoom', ZOOMS, o.zoom || 'off', (v) => { o.zoom = v; }, 'A slow push-in, or a punch-in that changes with each sentence.'),
       selectField('Colour look', GRADES, o.grade || 'off', (v) => { o.grade = v; }, 'Changes the colours of the whole clip.'),
       selectField('Title on screen', TITLE_MODES, o.title_mode || 'video', (v) => { o.title_mode = v; }, 'What is written at the top of the clip. The video\'s name is taken from the video\'s title and stays for the whole clip.'),
+      selectField('Original sound', SOUNDS, o.sound || 'keep', (v) => { o.sound = v; }, 'Remove it and choose your own music (in the music row of a project) so no licensed music from the video stays in your clip.'),
       selectField('Ending', ENDINGS, o.ending || 'both', (v) => { o.ending = v; }, 'An end card with text over the last two seconds, and/or the last moment blending back into the first so the clip loops.'),
       h('div', { class: 'field wide' }, h('label', {}, 'End card text'),
         (() => { const i = h('input', { type: 'text', maxlength: 60, value: o.end_text == null ? 'Full trailer on the channel' : o.end_text, placeholder: 'Full trailer on the channel', 'aria-label': 'End card text' }); i.addEventListener('input', () => { o.end_text = i.value; }); return i; })(),
@@ -679,6 +681,7 @@ function projectView(pid) {
           picker('Fade', FADES, e.fade || 'off', 'fade'),
           picker('Title on screen', TITLE_MODES, e.title_mode || 'hook', 'title_mode'),
           picker('Ending', ENDINGS, e.ending || 'off', 'ending'),
+          picker('Original sound', SOUNDS, e.sound || 'keep', 'sound'),
           h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'End card text'),
             (() => { const i = h('input', { type: 'text', maxlength: 60, value: e.end_text || '', placeholder: 'Full trailer on the channel', 'aria-label': 'End card text', style: { minWidth: '190px' } });
               i.addEventListener('change', () => post({ end_text: i.value })); return i; })()),

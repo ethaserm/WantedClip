@@ -38,6 +38,7 @@ class RenderOptions:
     fade: str = "off"              # on = fade in from black and out to black
     ending: str = "off"            # off | card | loop | both: end card text and/or blend back into the first frame
     end_text: str = ""             # the words of the end card
+    sound: str = "keep"            # keep | low | off: what happens to the video's own sound (off + music = only your music)
     title_text: str = ""           # shown for the whole clip in place of the hook line (e.g. the video's name)
 
 
@@ -129,14 +130,16 @@ def _with_audio_fade(graph: str | None, has_audio: bool, fade: bool, dur: float)
 
 
 def _audio_graph(pieces: list[tuple[float, float]], clip_start: float, tightened: bool, has_audio: bool,
-                 normalize: bool, music_volume: int | None, dur: float) -> str | None:
+                 normalize: bool, music_volume: int | None, dur: float, sound: str = "keep") -> str | None:
     """The ffmpeg filter graph for the sound (ending in [aout]), or None when it can be used as it is.
 
     Input 1 is the source video (limited to this clip), input 2 the music track if there is one.
     Pieces are joined with tiny fades so cuts don't click; music is ducked while someone speaks."""
     parts: list[str] = []
     speech = None
-    if has_audio and (tightened or normalize or music_volume is not None):
+    if sound == "off":                      # the video's own sound is dropped: only the music (if any) is left
+        has_audio = False
+    if has_audio and (tightened or normalize or music_volume is not None or sound == "low"):
         if tightened:
             n = len(pieces)
             if n > 1:
@@ -154,9 +157,13 @@ def _audio_graph(pieces: list[tuple[float, float]], clip_start: float, tightened
         if normalize:   # loudnorm works at 192 kHz internally, so bring it back to 48 kHz afterwards
             parts.append("[sp0]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[sp1]")
             speech = "sp1"
+        if sound == "low":
+            parts.append(f"[{speech}]volume=0.3[splo]")
+            speech = "splo"
     if music_volume is not None:
         fade = max(0.05, min(1.5, dur / 4))
-        parts.append(f"[2:a:0]volume={music_volume / 100:.3f},atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
+        level = 0.9 if sound == "off" else music_volume / 100       # on its own the music is the whole sound: not the quiet "under the voice" level
+        parts.append(f"[2:a:0]volume={level:.3f},atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
                      f"afade=t=in:d={fade:.2f},afade=t=out:st={max(0.0, dur - fade):.3f}:d={fade:.2f}[mus]")
         if speech:
             parts.append(f"[{speech}]asplit=2[spa][spb]")
@@ -243,13 +250,14 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
     music = opts.music if opts.music and Path(opts.music).is_file() else None
     if music:
         enc_cmd += ["-stream_loop", "-1", "-i", str(Path(music).resolve())]
+    sound_off = opts.sound == "off"
     graph = _audio_graph(pieces, clip.start, tightened, info.has_audio, opts.normalize,
-                         opts.music_volume if music else None, dur)
-    graph = _with_audio_fade(graph, info.has_audio, opts.fade == "on", dur)
+                         opts.music_volume if music else None, dur, opts.sound)
+    graph = _with_audio_fade(graph, (info.has_audio and not sound_off) or bool(music), opts.fade == "on", dur)
     if graph:
         enc_cmd += ["-filter_complex", graph, "-map", "0:v:0", "-map", "[aout]"]
-    elif tightened and not info.has_audio:
-        enc_cmd += ["-map", "0:v:0"]
+    elif sound_off or (tightened and not info.has_audio):
+        enc_cmd += ["-map", "0:v:0"]                  # no sound at all (the original is off and there is no music)
     else:
         enc_cmd += ["-map", "0:v:0", "-map", "1:a:0?"]
     vf = _finish_filters(opts.grade, opts.fade == "on", dur, vf, fade_out=not use_loop)

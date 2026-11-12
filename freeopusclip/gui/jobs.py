@@ -451,12 +451,12 @@ class Manager:
             out = self.store.dir(pid)
             title = p.get("title", "")
             clips = p.get("clips", [])
-            notes.write(out, [notes.entry_for(clips[i], clips[i]["file"], title) for i, _ in done if i < len(clips)])
+            notes.write(out, [notes.entry_for(clips[i], clips[i]["file"], title, p.get("export")) for i, _ in done if i < len(clips)])
             by_folder: dict[Path, list[tuple[str, str]]] = {}
             for i, _ in done:
                 saved = clips[i].get("saved_to") if i < len(clips) else ""
                 if saved and Path(saved).is_file():
-                    by_folder.setdefault(Path(saved).parent, []).append(notes.entry_for(clips[i], Path(saved).name, title))
+                    by_folder.setdefault(Path(saved).parent, []).append(notes.entry_for(clips[i], Path(saved).name, title, p.get("export")))
             for folder, entries in by_folder.items():
                 notes.write(folder, entries)
         except Exception as e:  # noqa: BLE001  (the notes are a bonus: an export must never fail because of them)
@@ -570,7 +570,7 @@ class Manager:
                     zoom=exp.get("zoom", "off"), backdrop=exp.get("backdrop", "black"),
                     grade=exp.get("grade", "off"), fade=exp.get("fade", "off"),
                     ending=exp.get("ending", "off"), end_text=exp.get("end_text", ""),
-                    title_text=screen_title(exp, p.get("title", "")))[0]
+                    title_text=screen_title(exp, p.get("title", "")), sound=exp.get("sound", "keep"))[0]
             except Cancelled:
                 raise
             except (Exception, SystemExit) as e:  # noqa: BLE001 - one bad clip shouldn't stop the rest

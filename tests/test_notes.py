@@ -237,3 +237,13 @@ def test_the_notes_say_which_format_and_what_kind_of_source_a_clip_is():
     assert "FORMAT: whole screen" in text and "SOURCE TYPE: gameplay" in text
     _, old = notes.entry_for(_clip(), "b.mp4")                                         # clips exported before this change: no lines
     assert "FORMAT:" not in old and "SOURCE TYPE:" not in old
+
+
+def test_the_notes_carry_a_one_line_recipe_so_results_can_be_compared():
+    export = {"reframe": "auto", "zoom": "dynamic", "caption_style": "green", "grade": "vivid", "title_mode": "video", "ending": "both", "sound": "off", "music": True}
+    clip = dict(_clip(), layout="action", reframe="action", start=10, end=33)
+    _, text = notes.entry_for(clip, "a.mp4", "GTA 5 police chase gameplay", export)
+    line = [ln for ln in text.splitlines() if ln.startswith("RECIPE:")][0]
+    for piece in ("length 23s", "framing action", "zoom dynamic", "captions green", "look vivid", "title video", "ending both", "original sound off", "own music"):
+        assert piece in line
+    assert "RECIPE:" not in notes.entry_for(clip, "b.mp4", "x")[1]                            # no export info: no recipe line
