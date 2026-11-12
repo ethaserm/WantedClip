@@ -37,7 +37,7 @@ from ..captions import CAPTION_FONTS, SIZE_SCALE, STYLES, clean_design
 from ..presets import output_size
 from ..preview import render_preview
 from .. import notes
-from ..posttext import PLATFORMS, clean_description, clean_hashtags, clean_tags, clean_title, rule_based_post, write_post_text
+from ..posttext import PLATFORMS, clean_description, clean_hashtags, clean_tags, clean_title, rule_based_post, write_post_text_with_fallbacks, FALLBACK_MODELS
 from ..titles import clip_text, make_hook, make_title, polish_text
 from ..transcript_edit import in_range, merge_override, retime_words, words_text
 from ..moments import moment_around, search_words
@@ -1082,7 +1082,11 @@ class Handler(BaseHTTPRequestHandler):
         ai_error = ""
         try:
             llm = self.app.writing_llm()
-            written = write_post_text(clips, words, llm, platform=platform, only=idxs, context=p.get("title", ""), base_tags=self.app.store.settings().get("base_tags", ""))
+            key = self.app.store.settings().get("groq_key")
+            make = (lambda model: make_llm("groq", model=model, api_key=key)) if key else (lambda model: llm)
+            written = write_post_text_with_fallbacks(clips, words, make, platform=platform, only=idxs, context=p.get("title", ""),
+                                                     base_tags=self.app.store.settings().get("base_tags", ""),
+                                                     models=FALLBACK_MODELS if key else (None,))
         except LLMError as e:
             ai_error = str(e)
         posts = {}

@@ -155,3 +155,44 @@ def test_the_no_ai_shorts_description_is_about_the_video_and_never_quotes_dialog
     assert "GTA 6" in d and "subscribe" in d.lower() or "follow the channel" in d.lower()
     assert "Do you see her" not in d and "Lucia" not in d                       # the spoken lines are not the description
     assert "gta vi trailer 2" in post["tags"] and post["tags"][0] == "shorts"
+
+
+# ---------------------------------------------------------------- the AI every time
+
+from freeopusclip.posttext import write_post_text_with_fallbacks  # noqa: E402
+
+
+def test_a_clip_with_no_speech_is_still_sent_to_the_ai_with_its_title_and_the_video_name():
+    sent = []
+
+    class LLM:
+        def complete_json(self, system, user):
+            sent.append(user)
+            return {"clips": [{"id": 0, "title": "GTA VI Trailer 1: Team returns united", "description": "A clip from GTA VI Trailer 1 where the team returns. Subscribe for more.",
+                               "hashtags": ["#gta6"], "tags": ["gta 6 trailer 1"]}]}
+    clips = [Clip(10.0, 30.0, 50.0, title="Team returns united")]
+    got = write_post_text_with_fallbacks(clips, [], lambda model: LLM(), platform="shorts", context="Grand Theft Auto VI Trailer 1")
+    assert got[0]["description"].startswith("A clip from GTA VI Trailer 1")
+    assert "clip title: Team returns united" in sent[0] and "little or no speech" in sent[0] and "Grand Theft Auto VI Trailer 1" in sent[0]
+
+
+def test_a_failing_model_is_replaced_by_the_next_one_and_only_the_missing_clips_are_retried():
+    calls = []
+
+    def make(model):
+        class LLM:
+            def complete_json(self, system, user):
+                calls.append((model, user))
+                if model is None:
+                    raise LLMError("rate limited")
+                if model == "openai/gpt-oss-20b":                   # writes only clip 0
+                    return {"clips": [{"id": 0, "title": "t0", "description": "Description for clip zero here.", "hashtags": [], "tags": []}]}
+                return {"clips": [{"id": 1, "title": "t1", "description": "Description for clip one here.", "hashtags": [], "tags": []}]}
+        return LLM()
+    clips = [Clip(0.0, 20.0, 50.0, title="a"), Clip(30.0, 50.0, 50.0, title="b")]
+    got = write_post_text_with_fallbacks(clips, [], make, platform="shorts", log=lambda *_: None)
+    assert set(got) == {0, 1} and [m for m, _ in calls] == [None, "openai/gpt-oss-20b", "qwen/qwen3-32b"]
+    assert "[0]" not in calls[2][1] and "[1]" in calls[2][1]            # the last model was asked only about the clip still missing
+    with pytest.raises(LLMError):
+        write_post_text_with_fallbacks(clips, [], lambda model: type("L", (), {"complete_json": lambda s, a, b: (_ for _ in ()).throw(LLMError("down"))})(),
+                                       platform="shorts", log=lambda *_: None)

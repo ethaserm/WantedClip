@@ -15,7 +15,7 @@ from .. import pipeline
 from ..highlights import Clip
 from ..llm import LLMError, make_llm
 from .. import notes
-from ..posttext import rule_based_post, write_post_text
+from ..posttext import write_post_text_with_fallbacks, rule_based_post, write_post_text
 from ..titles import clip_text, polish_text
 from .. import moments
 from ..media import make_thumb, probe
@@ -310,7 +310,7 @@ class Manager:
         last = None
         for model in (None, "openai/gpt-oss-20b", "qwen/qwen3-32b"):      # free-tier model names change: try a few
             try:
-                done = polish_text(clips, words, make_llm("groq", model, api_key=key), only=todo, log=log, context=p.get("title", ""))
+                done = polish_text(clips, words, make_llm("groq", model=model, api_key=key), only=todo, log=log, context=p.get("title", ""))
                 log(f"The AI wrote titles for {done} clip(s).")
                 return
             except Exception as e:  # noqa: BLE001
@@ -443,7 +443,10 @@ class Manager:
             if not done:
                 return
             if generate:
-                self._fill_posts(pid, p, [i for i, c in done if not (c.get("post") or {}).get("description")], log)
+                ai_on = bool(self.store.settings().get("groq_key"))
+                need = [i for i, c in done if not (c.get("post") or {}).get("description")
+                        or (ai_on and not (c.get("post") or {}).get("ai") and not (c.get("post") or {}).get("edited"))]   # upgrade template text
+                self._fill_posts(pid, p, need, log)
                 p = self.store.get(pid) or p
             out = self.store.dir(pid)
             title = p.get("title", "")
@@ -470,9 +473,11 @@ class Manager:
         clips = [Clip.from_dict(c) for c in p["clips"]]
         written: dict[int, dict] = {}
         key = self.store.settings().get("groq_key")
-        if key and words:
+        if key:                                    # the AI writes every description, even when the clip has no speech
             try:
-                written = write_post_text(clips, words, make_llm("groq", api_key=key), platform="shorts", only=idxs, log=log, context=p.get("title", ""), base_tags=self.store.settings().get("base_tags", ""))
+                written = write_post_text_with_fallbacks(
+                    clips, words, lambda model: make_llm("groq", model=model, api_key=key), platform="shorts", only=idxs, log=log,
+                    context=p.get("title", ""), base_tags=self.store.settings().get("base_tags", ""))
             except Exception as e:  # noqa: BLE001
                 log(f"  (no AI description for the notes: {e})")
         posts = {}
@@ -485,7 +490,8 @@ class Manager:
 
         def apply(q):
             for i, post in posts.items():
-                if i < len(q["clips"]) and not (q["clips"][i].get("post") or {}).get("description"):
+                old = (q["clips"][i].get("post") or {}) if i < len(q["clips"]) else {}
+                if i < len(q["clips"]) and not old.get("edited") and (not old.get("description") or (post.get("ai") and not old.get("ai"))):
                     if post.get("title"):
                         post["for_title"] = q["clips"][i].get("title", "")           # so a later rename of the clip wins
                     q["clips"][i]["post"] = post

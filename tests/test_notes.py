@@ -115,13 +115,13 @@ def test_ai_text_is_used_when_a_groq_key_is_saved(tmp_path, monkeypatch):
     store, manager = _manager(tmp_path, groq="gsk_test")
     pid, out = _project(store, manager, tmp_path)
     monkeypatch.setattr(jobs_mod, "make_llm", lambda *a, **k: object())
-    monkeypatch.setattr(jobs_mod, "write_post_text", lambda clips, words, llm, platform, only, log, context="", base_tags="": {
+    monkeypatch.setattr(jobs_mod, "write_post_text_with_fallbacks", lambda clips, words, make, platform, only, log, context="", base_tags="": {
         i: {"description": "AI wrote this description for the clip.", "hashtags": ["#gta6", "#trailer"]} for i in only})
     manager.write_notes(pid, generate=True)
     text = (out / notes.NOTES_NAME).read_text(encoding="utf-8")
     assert "AI wrote this description" in text and "HASHTAGS: #gta6 #trailer" in text
     assert store.get(pid)["clips"][0]["post"]["ai"] is True
-    monkeypatch.setattr(jobs_mod, "write_post_text", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("rate limited")))
+    monkeypatch.setattr(jobs_mod, "write_post_text_with_fallbacks", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("rate limited")))
     store.update(pid, lambda q: q["clips"][0].pop("post"))
     manager.write_notes(pid, generate=True)                                # the AI failing falls back to the simple version
     assert store.get(pid)["clips"][0]["post"]["ai"] is False
@@ -204,3 +204,24 @@ def test_the_title_prompt_includes_the_video_name():
     assert "The whole video is called: GTA 6 Trailer 2" in sent[0] and clips[0].title == "Cops unite guns arrive"
     titles.polish_text(clips, [{"w": "hello", "s": 1.0, "e": 1.5}], LLM())
     assert "whole video is called" not in sent[1]
+
+
+def test_a_clip_without_speech_still_gets_the_ai_and_template_text_is_upgraded_but_edits_are_kept(tmp_path, monkeypatch):
+    store, manager = _manager(tmp_path, groq="gsk_test")
+    pid, out = _project(store, manager, tmp_path)
+    store.update(pid, lambda q: q["clips"][0].update(post={"description": "Template description for the clip.", "hashtags": [], "ai": False, "platform": "shorts"}))
+    (store.dir(pid) / "transcript.json").write_text(json.dumps({"words": []}), encoding="utf-8")        # a trailer: nobody speaks
+    seen = {}
+
+    def fake(clips, words, make, platform, only, log, context="", base_tags=""):
+        seen["words"], seen["only"] = words, list(only)
+        return {i: {"description": "AI wrote this description for the clip.", "hashtags": ["#gta6"]} for i in only}
+    monkeypatch.setattr(jobs_mod, "make_llm", lambda *a, **k: object())
+    monkeypatch.setattr(jobs_mod, "write_post_text_with_fallbacks", fake)
+    manager.write_notes(pid, generate=True)
+    assert seen == {"words": [], "only": [0]}
+    assert store.get(pid)["clips"][0]["post"]["ai"] is True and "AI wrote this description" in (out / notes.NOTES_NAME).read_text(encoding="utf-8")
+    store.update(pid, lambda q: q["clips"][0].update(post={"description": "My own words.", "hashtags": [], "ai": False, "edited": True, "platform": "shorts"}))
+    seen.clear()
+    manager.write_notes(pid, generate=True)
+    assert not seen and store.get(pid)["clips"][0]["post"]["description"] == "My own words."          # the owner's edit is never replaced

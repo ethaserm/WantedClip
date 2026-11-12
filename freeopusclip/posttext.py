@@ -150,7 +150,7 @@ PROMPT = """For each clip below write a post for {platform}:
 - "description": one to three short, natural sentences that make people want to watch. No emoji, no hashtags. Use only what the clip really says: never invent facts or exaggerate.
 - "hashtags": exactly {n} relevant hashtags, lowercase, no spaces, each starting with #. Mix specific topic tags with one or two broader ones.
 
-Clips (what is said in each):
+Clips (the clip title and what is said in each):
 {clips}
 
 Reply with ONLY this JSON:
@@ -163,11 +163,42 @@ SHORTS_PROMPT = """{context}For each clip below write the details for a YouTube 
 - "hashtags": exactly {n} relevant hashtags, lowercase, no spaces, each starting with #.
 - "tags": {k} YouTube tags: lowercase keywords and short phrases people search for (the game or film, characters, the type of scene, related terms), no # signs, no commas inside a tag. Do not add "shorts".
 
-Clips (what is said in each):
+Clips (the clip title and what is said in each):
 {clips}
 
 Reply with ONLY this JSON:
 {{"clips": [{{"id": 0, "title": "...", "description": "...", "hashtags": ["#example"], "tags": ["example tag"]}}]}}"""
+
+
+def _listing_row(i: int, clip, words: list[dict]) -> str:
+    said = clip_text(words, clip.start, clip.end)[:900].strip()
+    title = (getattr(clip, "title", "") or "").strip()
+    return f"[{i}] clip title: {title or '(none)'} | said: {said or '(little or no speech: describe it from the video name and the clip title)'}"
+
+
+FALLBACK_MODELS = (None, "openai/gpt-oss-20b", "qwen/qwen3-32b")    # free-tier model names change: try a few
+
+
+def write_post_text_with_fallbacks(clips, words, make, platform: str = "shorts", only=None, log=print,
+                                   context: str = "", base_tags="", models=FALLBACK_MODELS) -> dict[int, dict]:
+    """write_post_text, but a clip the AI skipped or failed on is retried with the next model. make(model) -> an LLM.
+    Raises LLMError only if no model wrote anything at all."""
+    indexes = list(range(len(clips))) if only is None else [i for i in only if 0 <= i < len(clips)]
+    results: dict[int, dict] = {}
+    last: Exception | None = None
+    for model in models:
+        todo = [i for i in indexes if i not in results]
+        if not todo:
+            break
+        try:
+            got = write_post_text(clips, words, make(model), platform=platform, only=todo, log=log, context=context, base_tags=base_tags)
+            results.update(got)
+        except LLMError as e:
+            last = e
+            log(f"  (the AI model {model or 'default'} failed: {e}; trying another)")
+    if not results and last is not None:
+        raise last
+    return results
 
 
 def write_post_text(clips, words: list[dict], llm, platform: str = "tiktok", only: list[int] | None = None,
@@ -183,7 +214,7 @@ def write_post_text(clips, words: list[dict], llm, platform: str = "tiktok", onl
     errors: list[Exception] = []
     for start in range(0, len(indexes), batch):
         chunk = indexes[start:start + batch]
-        listing = "\n".join(f"[{i}] {clip_text(words, clips[i].start, clips[i].end)[:900]}" for i in chunk)
+        listing = "\n".join(_listing_row(i, clips[i], words) for i in chunk)
         try:
             if platform == "shorts":
                 prompt = SHORTS_PROMPT.format(context=ctx, n=plat["tags"], k=8, clips=listing)
