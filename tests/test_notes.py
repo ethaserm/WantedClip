@@ -247,3 +247,10 @@ def test_the_notes_carry_a_one_line_recipe_so_results_can_be_compared():
     for piece in ("length 23s", "framing action", "zoom dynamic", "captions green", "look vivid", "title video", "ending both", "original sound off", "own music"):
         assert piece in line
     assert "RECIPE:" not in notes.entry_for(clip, "b.mp4", "x")[1]                            # no export info: no recipe line
+
+
+def test_a_clips_recipe_is_the_one_saved_when_it_was_exported():
+    export = {"zoom": "off", "caption_style": "pop", "grade": "off", "title_mode": "video", "ending": "both", "sound": "keep"}
+    clip = dict(_clip(), layout="letterbox", recipe="length 20s; framing letterbox; zoom subtle")
+    _, text = notes.entry_for(clip, "a.mp4", "x", export)
+    assert "RECIPE: length 20s; framing letterbox; zoom subtle" in text and "zoom off" not in text      # the later settings do not rewrite it

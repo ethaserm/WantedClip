@@ -121,5 +121,5 @@ def entry_for(clip: dict, file_name: str, source: str = "", export: dict | None 
     text = block(file_name, own or clip.get("title") or clip.get("hook") or Path(file_name).stem,
                  post.get("description", ""), post.get("hashtags", []), hook=clip.get("hook", ""), source=source,
                  start=fmt(clip.get("start", 0)), end=fmt(clip.get("end", 0)), tags=post.get("tags"),
-                 layout=format_of(clip.get("layout")), source_type=source_type_of(source), recipe=recipe_of(clip, export))
+                 layout=format_of(clip.get("layout")), source_type=source_type_of(source), recipe=clip.get("recipe") or recipe_of(clip, export))
     return file_name, text

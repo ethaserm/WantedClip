@@ -584,7 +584,7 @@ class Manager:
                 c = q["clips"][idx]
                 old_file = c.get("file")
                 c.update(render="done", pct=1.0, file=res["file"], layout=res["layout"], error="",
-                         tightened=res.get("removed", 0),
+                         tightened=res.get("removed", 0), recipe=notes.recipe_of(c, q["export"]),
                          rendered_with=render_signature(c, q["export"], brand, screen_title(q["export"], q.get("title", ""))))
                 if old_file and old_file != res["file"]:
                     try:
