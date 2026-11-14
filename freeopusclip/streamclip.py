@@ -121,8 +121,20 @@ def load_chat(path) -> list[tuple[float, str]]:
 
 # ------------------------------------------------------------------------------------------------ finding spikes
 
-def _rolling(values: np.ndarray, window: int):
-    """Rolling median and median-absolute-deviation around every point (edges repeat the end values)."""
+def _rolling(values: np.ndarray, window: int, causal: bool = False):
+    """Rolling median and median-absolute-deviation around every point (edges repeat the end values).
+
+    causal=True uses only the past (the window before the point, leaving out the last 3 slots where a spike is still rising):
+    that is the only fair "normal speed" while a stream is live, because the future has not happened yet."""
+    if causal:
+        padded = np.pad(values, (window - 1, 0), mode="edge")
+        win = np.lib.stride_tricks.sliding_window_view(padded, window)
+        med = np.median(win, axis=1)
+        mad = np.median(np.abs(win - med[:, None]), axis=1)
+        shift = 3
+        med = np.concatenate([np.full(shift, med[0]), med[:-shift]]) if len(med) > shift else med
+        mad = np.concatenate([np.full(shift, mad[0]), mad[:-shift]]) if len(mad) > shift else mad
+        return med, mad
     half = max(1, window // 2)
     padded = np.pad(values, half, mode="edge")
     win = np.lib.stride_tricks.sliding_window_view(padded, 2 * half + 1)
@@ -132,7 +144,8 @@ def _rolling(values: np.ndarray, window: int):
 
 
 def find_spikes(chat: list[tuple[float, str]], duration: float, *, bin_s: float = 5.0, baseline_s: float = 300.0,
-                min_score: float = 3.0, min_messages: int = 6, min_gap_s: float = 60.0, hype_boost: float = 0.3) -> list[dict]:
+                min_score: float = 3.0, min_messages: int = 6, min_gap_s: float = 60.0, hype_boost: float = 0.3,
+                causal: bool = False) -> list[dict]:
     """The chat spikes, strongest first. Each: time (peak), rise (when it began to climb), score, ratio (times normal speed),
     msgs_per_s, baseline_per_s, hype (share of hype words), n_messages."""
     if duration <= 0 or not chat:
@@ -144,7 +157,7 @@ def find_spikes(chat: list[tuple[float, str]], duration: float, *, bin_s: float 
         if 0 <= i < n:
             counts[i] += 1
     sm = np.convolve(counts, np.ones(3) / 3, mode="same")
-    base, mad = _rolling(sm, max(5, int(baseline_s / bin_s)))
+    base, mad = _rolling(sm, max(5, int(baseline_s / bin_s)), causal)
     spread = np.maximum(1.4826 * mad, np.sqrt(np.maximum(base, 0.5)))
     score = (sm - base) / spread
     gap_bins = max(1, int(min_gap_s / bin_s))
@@ -258,6 +271,172 @@ def probe_duration(video: str) -> float:
     return float(probe(str(video)).duration)
 
 
+# ------------------------------------------------------------------------------------------------ live: watch a stream as it happens
+
+class LiveWatcher:
+    """Watches chat as it arrives and cuts a clip from the growing recording shortly after each spike.
+
+    Feed it chat with add(wall_time, text) and call step(now) every few seconds. A spike is only clipped once it has
+    finished (its peak plus `tail` seconds have passed) and the recording is long enough to contain the clip.
+    The recording's time line is lined up with chat using the recording's current length and `latency` (how many seconds
+    the recording runs behind the live chat; about 15 for most streams)."""
+
+    def __init__(self, out_dir, *, bin_s=5.0, lead=15.0, tail=10.0, min_gap=60.0, min_score=4.0, warmup=300.0, latency=15.0,
+                 rec_duration=None, cut=None, max_clips=0, log=print):
+        self.out = Path(out_dir)
+        self.bin_s, self.lead, self.tail, self.min_gap, self.min_score = bin_s, lead, tail, min_gap, min_score
+        self.warmup, self.latency, self.max_clips, self.log = warmup, latency, max_clips, log
+        self.rec_duration = rec_duration or (lambda: 0.0)
+        self.cut = cut or cut_clip
+        self.video = ""
+        self.t0: float | None = None
+        self.chat: list[tuple[float, str]] = []
+        self.moments: list[dict] = []        # clipped
+        self.pending: list[dict] = []        # found, waiting for the recording to catch up
+        self.seen: list[tuple[float, float]] = []          # (chat time, score) of every spike already handled
+        self.seq = 0
+
+    def add(self, wall: float, text: str = "") -> None:
+        if self.t0 is None:
+            self.t0 = wall
+        self.chat.append((wall - self.t0, text))
+
+    def _rec_time(self, chat_t: float, now: float, rec_len: float) -> float:
+        return rec_len - now + self.latency + (self.t0 or 0.0) + chat_t
+
+    def step(self, now: float, final: bool = False) -> list[dict]:
+        """Look for new spikes and cut what is ready. Returns the moments clipped in this step."""
+        if self.t0 is None:
+            return []
+        elapsed = now - self.t0
+        if elapsed < self.warmup and not final:
+            return []
+        if self.max_clips and len(self.moments) >= self.max_clips:
+            return []
+        found = find_spikes(self.chat, elapsed, bin_s=self.bin_s, min_gap_s=self.min_gap, min_score=self.min_score, causal=True)
+        for sp in found:
+            ready = final or sp["time"] + self.tail + self.bin_s <= elapsed
+            # a spike close to one already handled is skipped, unless it is much stronger (a weak false alarm must not hide a real moment)
+            if ready and all(abs(sp["time"] - t) > self.min_gap or sp["score"] > 1.5 * s for t, s in self.seen):
+                self.seen.append((sp["time"], sp["score"]))
+                self.pending.append(sp)
+        done: list[dict] = []
+        self.out.mkdir(parents=True, exist_ok=True)
+        rec_len = self.rec_duration()
+        for sp in list(self.pending):
+            plan = plan_clips([sp], elapsed, lead=self.lead, tail=self.tail)[0]
+            start = max(0.0, self._rec_time(plan["start"], now, rec_len))
+            end = self._rec_time(plan["end"], now, rec_len)
+            if end > rec_len + 0.5 and not final:
+                continue                                                       # the recording has not reached it yet
+            end = min(end, rec_len)
+            if end - start < 3:
+                self.pending.remove(sp)
+                continue
+            self.seq += 1
+            name = f"clip_{self.seq:02d}_at_{hms(plan['time']).replace(':', 'h', 1).replace(':', 'm')}s_{plan['ratio']:.0f}x.mp4"
+            self.log(f"Spike at {hms(plan['time'])} ({plan['ratio']:.1f}x normal chat): cutting {name}")
+            try:
+                self.cut(self.video, start, end, self.out / name)
+            except RuntimeError as e:
+                self.log(f"  ! {e}")
+                self.pending.remove(sp)
+                continue
+            plan.update(file=name, rec_start=start, rec_end=end)
+            self.pending.remove(sp)
+            self.moments.append(plan)
+            done.append(plan)
+        if done:
+            self.write()
+        return done
+
+    def write(self) -> None:
+        ranked = sorted(self.moments, key=lambda m: -m["score"])
+        for i, m in enumerate(ranked, 1):
+            m["rank"] = i
+        self.out.mkdir(parents=True, exist_ok=True)
+        write_reports(self.out, ranked)
+
+
+def _start_recorder(url: str, work: Path, quality: int, log):
+    """Record the live stream with yt-dlp into work/stream.ts (a .ts file can be read while it is still growing)."""
+    work.mkdir(parents=True, exist_ok=True)
+    fmt = f"best[height<={quality}]/best"
+    cmd = [sys.executable, "-m", "yt_dlp", "-f", fmt, "--hls-use-mpegts", "--no-part", "--no-playlist", "-q", "--no-warnings",
+           "-o", str(work / "stream.%(ext)s"), url]
+    log("Recording the stream ...")
+    return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+
+
+def _chat_feed(url: str, watcher: LiveWatcher, stop, log) -> None:
+    """Read live chat (chat-downloader: YouTube and Twitch) and hand every message to the watcher."""
+    import time
+    try:
+        from chat_downloader import ChatDownloader
+    except ImportError:
+        log("! Live chat needs a one-time install:  pip install chat-downloader   then run this again")
+        stop.set()
+        return
+    try:
+        try:
+            chat = ChatDownloader().get_chat(url, message_types=["text_message"])
+        except TypeError:
+            chat = ChatDownloader().get_chat(url)
+        for msg in chat:
+            if stop.is_set():
+                break
+            ts = msg.get("timestamp")
+            wall = ts / 1e6 if isinstance(ts, (int, float)) and ts > 1e12 else time.time()
+            watcher.add(wall, msg.get("message") or "")
+    except Exception as e:  # noqa: BLE001 - the chat connection ending is normal when a stream ends
+        log(f"(chat connection ended: {str(e)[:150]})")
+    finally:
+        stop.set()
+
+
+def run_live(url: str, out_dir: Path, *, quality: int = 720, check: float = 15.0, max_clips: int = 0, log=print, **kw) -> list[dict]:
+    """Record a live stream and clip chat-spike moments as they happen. Stops when the stream ends or you press Ctrl+C."""
+    import threading
+    import time
+    out_dir = Path(out_dir)
+    work = out_dir / "_live"
+    watcher = LiveWatcher(out_dir, max_clips=max_clips, log=log, **kw)
+    stop = threading.Event()
+    rec = _start_recorder(url, work, quality, log)
+    started = time.time()
+    video = None
+    while time.time() - started < 180 and video is None and rec.poll() is None:
+        found = sorted(work.glob("stream.*"))
+        video = str(found[0]) if found and found[0].stat().st_size > 200_000 else None
+        time.sleep(2)
+    if video is None:
+        err = (rec.stderr.read() if rec.poll() is not None and rec.stderr else "")[-300:]
+        raise SystemExit("Could not start recording the stream" + (f": {err}" if err else ". Is it live right now, and is the link right?"))
+    watcher.video = video
+
+    def rec_len() -> float:
+        try:
+            return probe_duration(video)
+        except Exception:  # noqa: BLE001
+            return max(0.0, time.time() - started - 5)
+    watcher.rec_duration = rec_len
+    threading.Thread(target=_chat_feed, args=(url, watcher, stop, log), daemon=True).start()
+    log(f"Watching. First clips can appear after {int(watcher.warmup // 60)} minutes of chat. Press Ctrl+C to stop.")
+    try:
+        while not stop.is_set() and rec.poll() is None:
+            time.sleep(check)
+            watcher.step(time.time())
+    except KeyboardInterrupt:
+        log("Stopping ...")
+    stop.set()
+    if rec.poll() is None:
+        rec.terminate()
+    watcher.step(time.time(), final=True)
+    watcher.write()
+    log(f"Done: {len(watcher.moments)} moment(s) in {out_dir}")
+    return watcher.moments
+
+
 # ------------------------------------------------------------------------------------------------ the command
 
 def run(video: str, chat_path: str, out_dir: Path, *, top: int = 10, lead: float = 15.0, tail: float = 10.0, bin_s: float = 5.0,
@@ -299,7 +478,7 @@ def run(video: str, chat_path: str, out_dir: Path, *, top: int = 10, lead: float
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Find the moments a stream's chat went wild and clip them. You never have to watch the stream.")
-    ap.add_argument("source", help="the stream video file, or a link to the stream VOD (it downloads the video and the chat)")
+    ap.add_argument("source", help="the stream video file, or a link to the stream VOD (it downloads the video and the chat); with --live, the link of a stream that is live right now")
     ap.add_argument("--chat", help="the chat log file (not needed with a link). Formats: chat-downloader JSON, TwitchDownloader JSON, yt-dlp live_chat.json, or text lines like '1:23:45 message'")
     ap.add_argument("-o", "--out", default="clips", help="output folder (default: clips)")
     ap.add_argument("--top", type=int, default=10, help="how many moments to clip (default 10)")
@@ -307,13 +486,24 @@ def main(argv=None) -> int:
     ap.add_argument("--tail", type=float, default=10.0, help="seconds after the peak (default 10)")
     ap.add_argument("--bin", type=float, default=5.0, help="chat counting slot in seconds (default 5)")
     ap.add_argument("--min-gap", type=float, default=60.0, help="moments closer than this many seconds are merged (default 60)")
-    ap.add_argument("--min-score", type=float, default=3.0, help="how far above normal chat speed counts as a spike (default 3; lower finds more)")
+    ap.add_argument("--min-score", type=float, default=None, help="how far above normal chat speed counts as a spike (default 3, or 4 with --live; lower finds more)")
     ap.add_argument("--shorts", action="store_true", help="make vertical 9:16 Shorts (follow the action, end card) instead of plain cuts")
     ap.add_argument("--dry-run", action="store_true", help="only list the moments, cut nothing")
+    ap.add_argument("--live", action="store_true", help="the stream is live right now: record it and clip each chat spike as it happens (stop with Ctrl+C)")
+    ap.add_argument("--warmup", type=float, default=300.0, help="live: seconds of chat to learn the normal speed before clipping (default 300)")
+    ap.add_argument("--latency", type=float, default=15.0, help="live: seconds the recording runs behind the live chat (default 15; raise it if clips start too early)")
+    ap.add_argument("--quality", type=int, default=720, help="live: the recording height, to save disk space (default 720)")
+    ap.add_argument("--max-clips", type=int, default=0, help="live: stop clipping after this many clips (default: no limit)")
     a = ap.parse_args(argv)
 
     out = Path(a.out)
     source, chat = a.source, a.chat
+    if a.live:
+        if not re.match(r"https?://", source):
+            raise SystemExit("For --live, give the link of the live stream.")
+        run_live(source, out, quality=a.quality, max_clips=a.max_clips, bin_s=a.bin, lead=a.lead, tail=a.tail, min_gap=a.min_gap,
+                 min_score=a.min_score if a.min_score is not None else 4.0, warmup=a.warmup, latency=a.latency)
+        return 0
     if re.match(r"https?://", source):
         from .cli import _download
         work = out / "_source"
@@ -327,8 +517,8 @@ def main(argv=None) -> int:
         raise SystemExit(f"Chat file not found: {chat}")
     if not a.dry_run and not Path(source).is_file():
         raise SystemExit(f"Video file not found: {source}")
-    run(source, chat, out, top=a.top, lead=a.lead, tail=a.tail, bin_s=a.bin, min_gap=a.min_gap, min_score=a.min_score,
-        shorts=a.shorts, dry_run=a.dry_run)
+    run(source, chat, out, top=a.top, lead=a.lead, tail=a.tail, bin_s=a.bin, min_gap=a.min_gap,
+        min_score=a.min_score if a.min_score is not None else 3.0, shorts=a.shorts, dry_run=a.dry_run)
     return 0
 
 

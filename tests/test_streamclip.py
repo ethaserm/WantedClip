@@ -131,3 +131,92 @@ def test_helpful_errors(tmp_path):
         sc.run("x.mp4", str(empty), tmp_path / "o", dry_run=True, duration=100)
     with pytest.raises(SystemExit):
         sc.main([str(tmp_path / "nope.mp4")])                                       # no chat given
+
+
+# ---------------------------------------------------------------- live mode: clips appear while the stream is still going
+
+def _feed(watcher, chat, t0, now, fed):
+    """Hand over every chat message that has 'arrived' by now (fed = how many were already given)."""
+    while fed < len(chat) and t0 + chat[fed][0] <= now:
+        watcher.add(t0 + chat[fed][0], chat[fed][1])
+        fed += 1
+    return fed
+
+
+@needs_ffmpeg
+def test_live_watcher_clips_a_spike_soon_after_it_happens_and_only_once(tmp_path):
+    video = tmp_path / "rec.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=15:duration=400",
+                    "-f", "lavfi", "-i", "sine=frequency=300:duration=400", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(video)], check=True)
+    chat = fake_stream_chat(hours=400 / 3600, base_rate=0.8, events=((150, 10, 15), (300, 8, 15)), seed=11)
+    t0, latency = 5000.0, 15.0
+    state = {"now": t0}
+    w = sc.LiveWatcher(tmp_path / "clips", warmup=60, latency=latency, log=lambda *_: None,
+                       rec_duration=lambda: min(400.0, max(0.0, state["now"] - t0 - latency)))
+    w.video = str(video)
+    fed, first_clip_at = 0, {}
+    now = t0
+    while now < t0 + 400:
+        now += 5
+        state["now"] = now
+        fed = _feed(w, chat, t0, now, fed)
+        for m in w.step(now):
+            first_clip_at[round(m["time"], -2)] = now - t0
+    clips = sorted((tmp_path / "clips").glob("clip_*.mp4"))
+    assert len(clips) == 2 and len(w.moments) == 2                                        # one clip per real spike, no repeats
+    for m in w.moments:
+        assert m["start"] <= m["time"] <= m["end"] and m["rec_start"] < m["rec_end"]
+    assert all(14 <= (m["rec_end"] - m["rec_start"]) <= 62 for m in w.moments)
+    spike_times = sorted(m["time"] for m in w.moments)
+    assert abs(spike_times[0] - 162) < 30 and abs(spike_times[1] - 318) < 30                          # the real spikes, not noise in between
+    assert all(at - m["time"] < 60 for m, at in zip(sorted(w.moments, key=lambda m: m["time"]), sorted(first_clip_at.values())))   # ready about a minute after
+    text = (tmp_path / "clips" / "moments.txt").read_text(encoding="utf-8")
+    assert "#1" in text and "#2" in text and "normal chat speed" in text
+
+
+def test_live_watcher_waits_for_the_warmup_and_for_the_recording_to_catch_up(tmp_path):
+    cuts = []
+    t0, latency = 0.0, 15.0
+    state = {"now": 0.0}
+    w = sc.LiveWatcher(tmp_path, warmup=50, latency=latency, log=lambda *_: None,
+                       cut=lambda video, a, b, path: cuts.append((round(a), round(b))),
+                       rec_duration=lambda: max(0.0, state["now"] - latency))
+    chat = fake_stream_chat(hours=200 / 3600, base_rate=0.8, events=((30, 12, 15),), seed=2)           # a big spike very early (peak near 42 s)
+    fed, seen = 0, {}
+    for now in range(5, 200, 5):
+        state["now"] = float(now)
+        fed = _feed(w, chat, t0, float(now), fed)
+        w.step(float(now))
+        seen[now] = (len(cuts), len(w.pending))
+    assert all(c == 0 and p == 0 for n, (c, p) in seen.items() if n <= 50)                              # still learning what normal is
+    assert any(c == 0 and p == 1 for n, (c, p) in seen.items() if 55 <= n <= 70)                        # found, but the recording has not caught up yet
+    assert seen[195][0] == 1 and seen[195][1] == 0 and cuts[0][0] < 40                                 # then it is cut, starting before the spike
+
+
+def test_live_watcher_survives_a_failed_cut_and_respects_max_clips(tmp_path):
+    calls = []
+
+    def flaky(video, a, b, path):
+        calls.append(path.name)
+        if len(calls) == 1:
+            raise RuntimeError("ffmpeg could not cut")
+    chat = fake_stream_chat(hours=500 / 3600, base_rate=0.8, events=((120, 10, 15), (300, 10, 15), (420, 10, 15)), seed=4)
+    w = sc.LiveWatcher(tmp_path, warmup=60, latency=0.0, max_clips=1, log=lambda *_: None, cut=flaky, rec_duration=lambda: 10_000.0)
+    fed = 0
+    for now in range(5, 500, 5):
+        fed = _feed(w, chat, 0.0, float(now), fed)
+        w.step(float(now))
+    assert len(w.moments) == 1 and len(calls) >= 2                                                    # the first cut failed, the next worked, then it stopped
+
+
+def test_live_needs_a_link():
+    with pytest.raises(SystemExit):
+        sc.main(["not-a-link.mp4", "--live"])
+
+
+def test_a_live_baseline_only_uses_the_past():
+    chat = fake_stream_chat(hours=600 / 3600, base_rate=0.8, events=((200, 10, 15),), seed=21)
+    part = [c for c in chat if c[0] < 230]
+    live = sc.find_spikes(part, 230, causal=True)
+    assert live and abs(live[0]["time"] - 212) < 30 and live[0]["ratio"] > 4
+    assert sc.find_spikes([c for c in chat if c[0] < 150], 150, causal=True) == []              # a quiet start gives no false alarm
