@@ -31,10 +31,11 @@ def test_a_finished_link_or_file_comes_off_the_list_and_is_remembered(tmp_path):
     assert "https://youtu.be/aaa" in text and "clip.mp4" in text
 
 
-def test_the_four_recipes_are_different_from_each_other():
-    assert [n for n, _ in autoclip.RECIPES] == ["A", "B", "C", "D"]
-    assert len({tuple(sorted(r.items())) for _, r in autoclip.RECIPES}) == 4
-    assert len({r["reframe"] for _, r in autoclip.RECIPES}) == 4
+def test_the_recipes_are_different_from_each_other():
+    """A to D are used for the usual four clips; E (squeezed to fit) only joins when more are kept."""
+    assert [n for n, _ in autoclip.RECIPES] == ["A", "B", "C", "D", "E"]
+    assert len({tuple(sorted(r.items())) for _, r in autoclip.RECIPES}) == 5
+    assert len({r["reframe"] for _, r in autoclip.RECIPES}) == 5 and autoclip.RECIPES[4][1]["reframe"] == "squash"
 
 
 def test_a_video_is_clipped_with_a_different_recipe_per_clip_and_notes_are_written(api, video, tmp_path):
