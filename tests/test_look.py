@@ -223,6 +223,9 @@ def test_every_launcher_that_needs_python_finds_a_suitable_one_first():
     root = Path(__file__).resolve().parent.parent
     finder = (root / "find_python.bat").read_bytes().decode()
     assert "py -%%V" in finder and "3.12" in finder and "winget install -e --id Python.Python.3.12" in finder and "PYTHON_MANAGER_AUTOMATIC_INSTALL=false" in finder
+    assert "py install 3.12" in finder and 'print(12345)' in finder and '"%%A"=="12345"' in finder      # judged by what it prints: the manager's "py" can exit 0 on "No runtime installed"
+    assert "errorlevel" not in finder.split(":detect")[1].split("if defined PY exit")[0]                  # no exit-code checks while looking for a Python
+    assert b"\r\n" in (root / "find_python.bat").read_bytes()
     for name in ["Start FreeOpusClip.bat", "Auto Clip.bat", "Stream Clip.bat", "Live Stream Clip.bat", "Update Downloader.bat", "Update FreeOpusClip.bat", "Enable GPU.bat"]:
         text = (root / name).read_bytes().decode()
         assert 'call "%~dp0find_python.bat"' in text, name
