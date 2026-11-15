@@ -1430,6 +1430,7 @@ function streamsView() {
       h('div', { class: 'u' }, w.url),
       h('div', {}, h('span', { class: 'tag ' + kind }, w.status === 'error' ? w.message : text), w.status === 'recording' ? h('span', { class: 'hint', style: { marginLeft: '10px' } }, `${mins} min watched · ${w.clips} clip${w.clips === 1 ? '' : 's'}`) : null),
       (w.status === 'stopped' || w.status === 'waiting') && w.message && w.message !== text ? h('div', { class: 'hint' }, w.message) : null,
+      w.size ? h('div', { class: 'hint' }, `Recording: ${(w.size / 1e9).toFixed(1)} GB on your computer` + (w.free ? ` · ${(w.free / 1e9).toFixed(0)} GB free` : '')) : null,
       backLine(w),
       chatLine(w),
       h('div', { class: 'hint' }, `Sensitivity ${w.sensitivity} · clips by itself above ${w.autoclip} · build-up ${w.buildup >= 60 ? w.buildup / 60 + ' min' : w.buildup + ' s'}` + (w.auto_export ? ' · exports by itself' : '')),

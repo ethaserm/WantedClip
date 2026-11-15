@@ -208,4 +208,30 @@ class Store:
 
     def delete(self, pid: str) -> None:
         with self.lock:
+            src = (self.get(pid) or {}).get("source")
             shutil.rmtree(self.dir(pid), ignore_errors=True)
+            self._drop_recording(src)
+
+    def _drop_recording(self, src) -> None:
+        """A stream project's recording lives in <home>/streams/..., outside the project folder, so deleting the project has to
+        remove it too, or the disk fills up with recordings nobody can see any more. Files anywhere else are never touched."""
+        try:
+            f = Path(src).resolve() if src else None
+            streams = (self.root / "streams").resolve()
+            if f is None or streams not in f.parents:
+                return
+            for name in {f.name, "stream.ts", "stream.mp4", "ffmpeg.log"}:
+                try:
+                    (f.parent / name).unlink()
+                except OSError:
+                    pass
+            for sub in (f.parent / "chat",):
+                shutil.rmtree(sub, ignore_errors=True)
+            for d in (f.parent, f.parent.parent):                   # the part folder, then the watch folder, once they are empty
+                if streams in d.parents:
+                    try:
+                        d.rmdir()
+                    except OSError:
+                        pass
+        except (OSError, ValueError):
+            pass

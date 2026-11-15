@@ -441,3 +441,61 @@ def test_the_look_back_option_is_checked(api, recording, monkeypatch):
     code, w, _ = api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": "lots"})
     assert code == 201 and w["lookback"] == 0
     api.call("POST", f"/api/streams/{w['id']}/stop", {})
+
+
+def test_a_watch_that_waits_says_what_the_last_check_found(api, monkeypatch):
+    monkeypatch.setattr(sc, "live_state", lambda url, extra=None: ("offline", "", "The channel is not live right now."))
+    sw = api.app.streams
+    sw.poll_live_every = 0.05
+    sw.sleep = lambda s: time.sleep(0.003)
+    api.call("POST", "/api/streams", {"url": "https://www.twitch.tv/gamer"})
+    w = wait_for(lambda: next((x for x in watches(api) if "Last check" in x["message"]), None))
+    assert w["status"] == "waiting" and "not live right now" in w["message"] and any("Checked" in t for t in w["log"])
+    api.call("POST", f"/api/streams/{w['id']}/stop", {})
+
+
+def test_a_link_to_a_stream_that_already_ended_stops_with_a_clear_message(api, monkeypatch):
+    monkeypatch.setattr(sc, "live_state", lambda url, extra=None: ("ended", "Over", "That stream has ended (it is a finished video now)."))
+    api.app.streams.poll_live_every = 0.05
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})
+    w = wait_for(lambda: next((x for x in watches(api) if x["status"] == "stopped"), None))
+    assert "already ended" in w["message"] and "channel link" in w["message"]
+    # a channel link keeps waiting: it will go live again
+    api.call("DELETE", f"/api/streams/{w['id']}")
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/@somechannel/live"})
+    w = wait_for(lambda: next((x for x in watches(api) if "Last check" in x["message"]), None))
+    assert w["status"] == "waiting"
+    api.call("POST", f"/api/streams/{w['id']}/stop", {})
+
+
+@needs_ffmpeg
+def test_the_card_shows_the_recording_size_and_a_nearly_full_disk_stops_the_watch(api, recording, monkeypatch):
+    sw, procs = fast_watch(api, recording)
+    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: stop.wait(30) or 0)
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})
+    w = wait_for(lambda: next((x for x in watches(api) if x["status"] == "recording" and x["size"] > 0), None))
+    assert w["size"] == recording.stat().st_size and w["free"] > 0
+    sw.min_free = 10 ** 18                                                   # pretend the disk is almost full
+    w = wait_for(lambda: next((x for x in watches(api) if x["status"] == "stopped"), None))
+    assert "protect your computer" in w["message"] and "kept" in w["message"] and w["project"]
+
+
+@needs_ffmpeg
+def test_a_finished_recording_keeps_only_the_mp4_and_deleting_the_project_removes_it(api, tmp_path):
+    store = api.app.store
+    work = store.root / "streams" / "abc123" 
+    work.mkdir(parents=True)
+    ts = work / "stream.ts"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=3", "-c:v", "libx264", "-f", "mpegts", str(ts)], check=True)
+    p = store.create(title="x", source=str(ts), url=None, settings={}, export={})
+    sw = api.app.streams
+    sw._finish_recording({"project": p["id"]})
+    after = store.get(p["id"])
+    assert after["source"].endswith("stream.mp4") and not ts.exists() and (work / "stream.mp4").exists()
+    mine = tmp_path / "my_video.mp4"                                         # a video of the user's own must never be deleted
+    mine.write_bytes(b"x")
+    q = store.create(title="y", source=str(mine), url=None, settings={}, export={})
+    store.delete(q["id"])
+    assert mine.exists()
+    store.delete(p["id"])
+    assert not (work / "stream.mp4").exists() and not work.exists()

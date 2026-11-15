@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -17,6 +18,7 @@ from ..action import loudness_per_second
 from ..highlights import Clip
 
 MAX_WATCHES = 3
+MIN_FREE_BYTES = 2 * 1024 ** 3     # a recording is stopped when the disk has less than this left
 MAX_RETRIES = 5            # how many times in a row a dropped recording is reconnected before giving up
 
 
@@ -48,12 +50,14 @@ class StreamWatches:
         self._watches: dict[str, dict] = {}
         self._lock = threading.RLock()
         # the parts that touch the network are attributes, so tests can swap them for fakes
-        self.is_live = lambda url: sc.check_live(url, extra=self._ytdlp_extra())
+        self._checks: dict[str, tuple[str, str, float]] = {}      # url -> (state, note, when) of the last check, so the card can say why it waits
+        self.is_live = self._check_live
         self.start_recorder = lambda url, work, quality, log, lookback=0.0: sc.start_recording(url, work, quality, log, extra=self._ytdlp_extra(), lookback=lookback)
         self.scan_sound = lambda video, limit: loudness_per_second(video, 0, limit)           # dB for each second of the first `limit` seconds
         self.find_recording = sc.find_recording
         self.chat_source = self._chat_loop
         self.chat_retry = (5.0, 60.0)                 # first and longest wait before the chat reconnects
+        self.min_free = MIN_FREE_BYTES
         self.retry_wait = 10.0                        # wait before a dropped recording is reconnected
         self.rec_duration = sc.probe_duration
         self.clock = time.time
@@ -85,7 +89,7 @@ class StreamWatches:
         w = {"id": wid, "url": url, "name": (name or channel_name(url))[:60], "auto_name": auto_name, "status": "waiting", "message": "Waiting for it to go live...",
              "started": time.time(), "project": None, "moments": [], "sensitivity": int(sensitivity), "autoclip": int(autoclip),
              "buildup": max(5, min(600, int(buildup))), "auto_export": bool(auto_export), "quality": int(quality),
-             "lookback": max(0, min(720, int(lookback))), "back": {"state": "off", "text": "", "pct": 0},
+             "size": 0, "free": 0, "lookback": max(0, min(720, int(lookback))), "back": {"state": "off", "text": "", "pct": 0},
              "stop": threading.Event(), "watcher": None, "lock": threading.RLock(), "log": [], "parts": [],
              "chat": {"state": "none", "text": ""}, "chat_count": 0}
         with self._lock:
@@ -154,7 +158,7 @@ class StreamWatches:
                 "clips": sum(1 for m in w["moments"] if m["state"] == "clipped"),
                 "sensitivity": w["sensitivity"], "autoclip": w["autoclip"], "buildup": w["buildup"], "auto_export": w["auto_export"],
                 "log": w["log"][-8:], "parts": list(w["parts"]),
-                "chat": {**w["chat"], "count": w["chat_count"]}, "lookback": w["lookback"], "back": dict(w["back"])}
+                "chat": {**w["chat"], "count": w["chat_count"]}, "lookback": w["lookback"], "back": dict(w["back"]), "size": w["size"], "free": w["free"]}
 
     def _log(self, w: dict, text: str) -> None:
         if w["log"] and w["log"][-1] == text:                 # the same problem again and again is one line, not thirty
@@ -230,11 +234,30 @@ class StreamWatches:
             feed.note("failed" if failures >= 4 else "retrying", f"{reason.rstrip('.')}. Trying again in {int(delay)} s.")
             stop.wait(delay)
 
+    def _check_live(self, url: str) -> str:
+        state, title, note = sc.live_state(url, extra=self._ytdlp_extra())
+        self._checks[url] = (state, note, time.time())
+        return title if state == "live" else ""
+
+    @staticmethod
+    def _is_one_video(url: str) -> bool:
+        """A link to one particular stream or video (it cannot go live again once it has ended), not a channel."""
+        return bool(re.search(r"youtube\.com/(?:watch|live/)|youtu\.be/|twitch\.tv/videos/", url))
+
     def _wait_live(self, w: dict) -> bool:
-        """Wait until the channel is live. False if the watch was stopped first."""
+        """Wait until the channel is live. False if the watch was stopped first, or if the link is a stream that has already ended."""
         while not w["stop"].is_set():
             if self.is_live(w["url"]):
                 return True
+            state, note, when = self._checks.get(w["url"], ("", "", 0.0))
+            if note:
+                clock = time.strftime("%H:%M", time.localtime(when))
+                w["message"] = f"Last check ({clock}): {note}"
+                self._log(w, f"Checked {clock}: {note}")
+                if state == "ended" and self._is_one_video(w["url"]):
+                    w["status"], w["message"] = "stopped", ("That stream has already ended, so there is nothing to record. Paste the channel link "
+                                                           "to catch its next stream, or use the Downloader for the recording.")
+                    return False
             self._sleep_until(w, self.poll_live_every)
         return False
 
@@ -358,6 +381,7 @@ class StreamWatches:
                     watcher.step(self.clock())
                     self._sync_moments(w)
                 self._touch_duration(w, video)
+                self._watch_disk(w, video, work)
             chat_ended, exited = part_stop.is_set(), rec.poll() is not None
             part_stop.set()
             with w["lock"]:
@@ -422,6 +446,20 @@ class StreamWatches:
         except Exception:  # noqa: BLE001
             return False
 
+    def _watch_disk(self, w: dict, video: str, work: Path) -> None:
+        """Keep an eye on how big the recording is and how much room the disk has: a long stream must not fill the computer up."""
+        try:
+            w["size"] = Path(video).stat().st_size
+            w["free"] = shutil.disk_usage(work).free
+        except OSError:
+            return
+        if w["free"] < self.min_free and not w["stop"].is_set():
+            note = (f"Stopped to protect your computer: only {w['free'] / 1e9:.1f} GB of space is left. "
+                    "The recording so far is kept, and so are the clips found so far.")
+            self._log(w, note)
+            w["status"], w["message"] = "stopped", note
+            w["stop"].set()
+
     def _touch_duration(self, w: dict, video: str) -> None:
         try:
             d = float(self.rec_duration(video))
@@ -442,5 +480,9 @@ class StreamWatches:
                                capture_output=True, text=True, errors="replace")
             if r.returncode == 0 and out.is_file() and out.stat().st_size > 0:
                 self.store.update(pid, lambda q: q.update(source=str(out)))
+                try:
+                    Path(src).unlink()                                         # the .mp4 is a full copy: keeping both would double the space used
+                except OSError:
+                    pass
         except OSError:
             pass

@@ -567,3 +567,40 @@ def test_chat_moments_wait_while_the_recording_is_still_catching_up(tmp_path):
     assert w.step(1000.0 + 400) == [] and not clipped and w.pending           # found, but held back
     state["behind"], state["len"] = False, 500.0
     assert len(w.step(1000.0 + 401)) >= 1 and clipped                          # the recording caught up: now it is clipped
+
+
+def test_live_state_says_why_a_stream_is_not_live(monkeypatch):
+    import yt_dlp
+
+    class Fake:
+        info = {}
+        error = None
+
+        def __init__(self, opts):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=False):
+            if Fake.error:
+                raise yt_dlp.utils.DownloadError(Fake.error)
+            return Fake.info
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", Fake)
+    Fake.info = {"is_live": True, "live_status": "is_live", "title": "Now"}
+    assert sc.live_state("https://x") == ("live", "Now", "")
+    Fake.info = {"is_live": False, "live_status": "is_upcoming", "title": "Soon"}
+    assert sc.live_state("https://x")[0] == "upcoming"
+    Fake.info = {"is_live": False, "live_status": "was_live", "title": "Over"}
+    state, title, note = sc.live_state("https://x")
+    assert state == "ended" and "ended" in note and sc.check_live("https://x") == ""
+    Fake.info = {"is_live": False, "live_status": "not_live"}
+    assert sc.live_state("https://x")[0] == "offline"
+    Fake.error = "ERROR: [twitch:stream] gamer: The channel is not currently live"
+    assert sc.live_state("https://twitch.tv/gamer") == ("offline", "", "The channel is not live right now.")
+    Fake.error = "ERROR: [youtube] abc: Sign in to confirm you're not a bot"
+    state, _, note = sc.live_state("https://youtube.com/watch?v=abc")
+    assert state == "error" and "not a robot" in note and "YouTube login" in note and "ERROR" not in note

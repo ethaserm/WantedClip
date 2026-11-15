@@ -503,8 +503,9 @@ class LiveWatcher:
         write_reports(self.out, ranked)
 
 
-def check_live(url: str, extra: dict | None = None) -> str:
-    """The title of the stream when this channel or stream link is live right now, else "" (works for Twitch and YouTube).
+def live_state(url: str, extra: dict | None = None) -> tuple[str, str, str]:
+    """Ask yt-dlp about a channel or stream link: (state, title, note). state is "live", "upcoming" (scheduled, not started),
+    "ended" (a stream that is over), "offline" (a channel that is not live now) or "error" (the check itself failed; note says why).
 
     extra: yt-dlp options (the app passes its YouTube helper settings: the JavaScript runtime and your login)."""
     try:
@@ -512,11 +513,34 @@ def check_live(url: str, extra: dict | None = None) -> str:
         opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True, "socket_timeout": 20, **(extra or {})}
         with yt_dlp.YoutubeDL(opts) as y:
             info = y.extract_info(url, download=False)
-    except Exception:  # noqa: BLE001 - "is offline" and network errors both mean: not live (yet)
-        return ""
-    if info and (info.get("is_live") or info.get("live_status") == "is_live"):
-        return str(info.get("title") or "live")
-    return ""
+    except Exception as e:  # noqa: BLE001
+        raw = str(e)
+        if re.search(r"offline|not currently live|is not live|no live", raw, re.I):
+            return "offline", "", "The channel is not live right now."
+        if re.search(r"not a bot|confirm you.re not a (bot|robot)", raw, re.I):
+            return "error", "", ("The check failed: YouTube is asking this computer to prove it is not a robot (it happens after many checks in a row). "
+                                 "Open Settings, choose the browser you are signed in to YouTube with (YouTube login), and it should work again.")
+        try:
+            from .gui.ytauth import download_message
+            reason = download_message(raw, "")
+        except Exception:  # noqa: BLE001
+            reason = re.sub(r"\x1b\[[0-9;]*m", "", raw).replace("ERROR:", "").strip()
+        return "error", "", f"The check failed: {reason[:260]}"
+    info = info or {}
+    status, title = info.get("live_status"), str(info.get("title") or "")
+    if info.get("is_live") or status == "is_live":
+        return "live", title or "live", ""
+    if status == "is_upcoming":
+        return "upcoming", title, "It is scheduled but has not started yet."
+    if status in ("was_live", "post_live"):
+        return "ended", title, "That stream has ended (it is a finished video now)."
+    return "offline", title, "It is not live right now."
+
+
+def check_live(url: str, extra: dict | None = None) -> str:
+    """The title of the stream when this channel or stream link is live right now, else "" (works for Twitch and YouTube)."""
+    state, title, _ = live_state(url, extra)
+    return title if state == "live" else ""
 
 
 def find_recording(work: Path, min_bytes: int = 200_000) -> str | None:
