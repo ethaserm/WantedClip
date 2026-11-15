@@ -40,13 +40,21 @@ class StreamWatches:
         self._watches: dict[str, dict] = {}
         self._lock = threading.RLock()
         # the parts that touch the network are attributes, so tests can swap them for fakes
-        self.is_live = sc.check_live
-        self.start_recorder = sc._start_recorder
+        self.is_live = lambda url: sc.check_live(url, extra=self._ytdlp_extra())
+        self.start_recorder = lambda url, work, quality, log: sc.start_recording(url, work, quality, log, extra=self._ytdlp_extra())
         self.find_recording = sc.find_recording
         self.chat_source = sc._chat_feed
         self.rec_duration = sc.probe_duration
         self.clock = time.time
         self.sleep = time.sleep
+
+    def _ytdlp_extra(self) -> dict:
+        """The same YouTube helper settings the Downloader uses: the JavaScript runtime and your login, if any."""
+        from .ytauth import auth_options
+        try:
+            return auth_options(self.store)[0]
+        except Exception:  # noqa: BLE001
+            return {}
 
     # ------------------------------------------------------------------ public
     def list(self) -> list[dict]:
@@ -62,7 +70,8 @@ class StreamWatches:
         if self.active_count() >= MAX_WATCHES:
             raise ValueError(f"You can watch up to {MAX_WATCHES} streams at once. Stop one first.")
         wid = uuid.uuid4().hex[:10]
-        w = {"id": wid, "url": url, "name": (name or channel_name(url))[:60], "status": "waiting", "message": "Waiting for it to go live...",
+        auto_name = not name.strip() and channel_name(url) in ("youtube.com", "twitch.tv", "kick.com", "stream")
+        w = {"id": wid, "url": url, "name": (name or channel_name(url))[:60], "auto_name": auto_name, "status": "waiting", "message": "Waiting for it to go live...",
              "started": time.time(), "project": None, "moments": [], "sensitivity": int(sensitivity), "autoclip": int(autoclip),
              "buildup": max(5, min(600, int(buildup))), "auto_export": bool(auto_export), "quality": int(quality),
              "stop": threading.Event(), "watcher": None, "lock": threading.RLock(), "log": []}
@@ -183,7 +192,14 @@ class StreamWatches:
                 return
             work = self.store.root / "streams" / w["id"]
             self._log(w, "It is live: recording ...")
-            rec = self.start_recorder(w["url"], work, w["quality"], lambda t: self._log(w, t))
+            try:
+                rec = self.start_recorder(w["url"], work, w["quality"], lambda t: self._log(w, t))
+            except Exception as e:  # noqa: BLE001 - yt-dlp could not open the stream
+                from .ytauth import download_message
+                w["status"], w["message"] = "error", "Could not record the stream. " + download_message(str(e), "")[:300]
+                return
+            if w.get("auto_name") and getattr(rec, "title", ""):
+                w["name"] = rec.title[:60]
             video, began = None, time.time()
             while video is None and time.time() - began < 180 and not w["stop"].is_set():
                 video = self.find_recording(work)

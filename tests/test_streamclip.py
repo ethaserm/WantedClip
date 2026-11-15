@@ -277,3 +277,86 @@ def test_clip_now_clips_the_latest_stretch_whatever_the_chat_did():
     short = sc.LiveWatcher("x", log=lambda *_: None, rec_duration=lambda: 2.0)
     short.add(1.0, "x")
     assert short.clip_now(5.0) is None                                       # the recording is too short to clip
+
+
+# ---------------------------------------------------------------- opening a live stream (the part that failed on a real stream)
+
+def test_a_too_strict_format_request_falls_back_to_the_next_one():
+    import yt_dlp
+    asked = []
+
+    class Fake:
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=False):
+            asked.append(self.opts["format"])
+            if self.opts["format"] in ("best[height<=720]/best", "best"):
+                raise yt_dlp.utils.DownloadError("ERROR: [youtube] abc: Requested format is not available")
+            return {"title": "Big stream", "requested_formats": [{"url": "https://v"}, {"url": "https://a"}]}
+    info = sc.resolve_live("https://youtu.be/abc", 720, {"js_runtimes": {"node": {}}}, ydl_class=Fake)
+    assert asked == ["best[height<=720]/best", "best", "bv*[height<=720]+ba/b"] and info["title"] == "Big stream"
+
+    class Never(Fake):
+        def extract_info(self, url, download=False):
+            raise yt_dlp.utils.DownloadError("ERROR: this video is private")
+    with pytest.raises(RuntimeError, match="private"):
+        sc.resolve_live("https://youtu.be/abc", 720, None, ydl_class=Never)
+
+
+def test_ffmpeg_gets_one_address_or_separate_picture_and_sound():
+    assert sc.ffmpeg_inputs({"url": "https://one", "http_headers": {"User-Agent": "x"}}) == ["-headers", "User-Agent: x\r\n", "-i", "https://one"]
+    two = sc.ffmpeg_inputs({"requested_formats": [{"url": "https://v"}, {"url": "https://a"}]})
+    assert two == ["-i", "https://v", "-i", "https://a", "-map", "0:v:0?", "-map", "1:a:0?"]
+
+
+@needs_ffmpeg
+def test_start_recording_writes_a_growing_ts_file_and_stops_cleanly(tmp_path, monkeypatch):
+    src = tmp_path / "live.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=15:duration=8",
+                    "-f", "lavfi", "-i", "sine=frequency=300:duration=8", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(src)], check=True)
+    monkeypatch.setattr(sc, "resolve_live", lambda url, quality, extra=None, ydl_class=None: {"title": "My stream", "url": str(src)})
+    rec = sc.start_recording("https://youtu.be/x", tmp_path / "work", 720, lambda *_: None, extra={})
+    assert rec.title == "My stream"
+    for _ in range(100):
+        if rec.poll() is not None:
+            break
+        import time
+        time.sleep(0.1)
+    assert rec.poll() == 0 and (tmp_path / "work" / "stream.ts").stat().st_size > 1000
+    assert sc.find_recording(tmp_path / "work", min_bytes=1000).endswith("stream.ts")
+    rec.terminate()                                                          # safe to call after it ended
+    broken = sc.Recording(type("P", (), {"poll": lambda s: 1, "stdin": None, "terminate": lambda s: None, "wait": lambda s, timeout=0: 1})(), tmp_path / "none.log")
+    assert broken.stderr.read() == ""
+
+
+def test_check_live_returns_the_stream_title_or_nothing(monkeypatch):
+    import yt_dlp
+
+    class Fake:
+        live = True
+
+        def __init__(self, opts):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=False):
+            if url.endswith("offline"):
+                raise yt_dlp.utils.DownloadError("is offline")
+            return {"is_live": self.live, "title": "Late night stream"}
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", Fake)
+    assert sc.check_live("https://twitch.tv/a") == "Late night stream"
+    assert sc.check_live("https://twitch.tv/offline") == ""
+    Fake.live = False
+    assert sc.check_live("https://youtu.be/vod") == ""

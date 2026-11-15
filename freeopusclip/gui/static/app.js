@@ -1429,7 +1429,7 @@ function streamsView() {
     }
     fill(list, watches.length ? watches.map(card) : h('div', { class: 'empty' }, 'No streams are being watched. Paste a channel link above.'));
   }
-  root.append(
+  root.append(...[
     h('div', { class: 'section-title' }, h('h2', {}, 'Streams')),
     h('p', { class: 'hint' }, 'Add a channel and walk away. It waits for the channel to go live, records it, reads the chat, and clips the moments the chat goes wild, starting a little before each one. The clips appear as a project here, ready to export in your usual format. Keep the app open and the computer on. Up to 3 streams at once.'),
     lastStatus && lastStatus.chat_helper === false ? h('div', { class: 'card', style: { padding: '14px 16px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' } },
@@ -1440,7 +1440,7 @@ function streamsView() {
         catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Install the chat helper'; }
       } }, 'Install the chat helper')) : null,
     h('div', { class: 'card', style: { padding: '16px', display: 'grid', gap: '12px' } }, url, sens.el, auto.el, build, exportAuto, h('div', { style: { display: 'flex', gap: '10px' } }, start, notify)),
-    h('div', { class: 'section-title' }, h('h2', {}, 'Watching')), h('div', { class: 'card', style: { padding: '4px 16px' } }, list));
+    h('div', { class: 'section-title' }, h('h2', {}, 'Watching')), h('div', { class: 'card', style: { padding: '4px 16px' } }, list)].filter(Boolean));
   return {
     root,
     async start() {

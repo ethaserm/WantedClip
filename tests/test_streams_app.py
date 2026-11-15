@@ -179,3 +179,38 @@ def test_the_chat_helper_can_be_installed_with_one_click(api, monkeypatch):
     monkeypatch.setattr(srv.subprocess, "run", lambda cmd, **k: Failed())
     code, body, _ = api.call("POST", "/api/streams/install-helper", {})
     assert code == 500 and "no network" in body["error"]
+
+
+def test_a_watch_on_a_video_link_is_named_after_the_stream_and_open_errors_are_explained(api, recording):
+    sw = api.app.streams
+    sw.is_live = lambda url: "Late night GTA stream"
+    sw.sleep = lambda s: time.sleep(0.003)
+
+    class Rec(FakeProc):
+        title = "Late night GTA stream"
+    started = {}
+
+    def good(url, work, quality, log):
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "stream.mp4").write_bytes(recording.read_bytes())
+        started["proc"] = Rec(threading.Event())
+        return started["proc"]
+    sw.start_recorder = good
+    sw.find_recording = lambda work: str(work / "stream.mp4")
+    sw.rec_duration = lambda video: 100.0
+    sw.chat_source = lambda url, watcher, stop, log: None                  # no chat: the watch just runs until stopped
+    code, w, _ = api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc123"})
+    assert code == 201 and w["name"] == "youtube.com"
+    named = wait_for(lambda: next((x for x in api.call("GET", "/api/streams")[1]["watches"] if x["status"] == "recording"), None))
+    assert named["name"] == "Late night GTA stream"
+    api.call("POST", f"/api/streams/{named['id']}/stop", {})
+    wait_for(lambda: all(x["status"] == "stopped" for x in api.call("GET", "/api/streams")[1]["watches"]))
+    # a stream yt-dlp cannot open: a plain-words error instead of a crash
+    api.call("DELETE", f"/api/streams/{named['id']}")
+
+    def bad(url, work, quality, log):
+        raise RuntimeError("ERROR: [youtube] abc: Requested format is not available")
+    sw.start_recorder = bad
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=zzz"})
+    err = wait_for(lambda: next((x for x in api.call("GET", "/api/streams")[1]["watches"] if x["status"] == "error"), None))
+    assert "Could not record the stream" in err["message"]

@@ -446,16 +446,20 @@ class LiveWatcher:
         write_reports(self.out, ranked)
 
 
-def check_live(url: str) -> bool:
-    """True if this channel or stream link is live right now (yt-dlp can tell for Twitch and YouTube)."""
+def check_live(url: str, extra: dict | None = None) -> str:
+    """The title of the stream when this channel or stream link is live right now, else "" (works for Twitch and YouTube).
+
+    extra: yt-dlp options (the app passes its YouTube helper settings: the JavaScript runtime and your login)."""
     try:
         import yt_dlp
-        opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True, "socket_timeout": 20}
+        opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True, "socket_timeout": 20, **(extra or {})}
         with yt_dlp.YoutubeDL(opts) as y:
             info = y.extract_info(url, download=False)
     except Exception:  # noqa: BLE001 - "is offline" and network errors both mean: not live (yet)
-        return False
-    return bool(info and (info.get("is_live") or info.get("live_status") == "is_live"))
+        return ""
+    if info and (info.get("is_live") or info.get("live_status") == "is_live"):
+        return str(info.get("title") or "live")
+    return ""
 
 
 def find_recording(work: Path, min_bytes: int = 200_000) -> str | None:
@@ -464,14 +468,82 @@ def find_recording(work: Path, min_bytes: int = 200_000) -> str | None:
     return str(found[0]) if found and found[0].stat().st_size > min_bytes else None
 
 
-def _start_recorder(url: str, work: Path, quality: int, log):
-    """Record the live stream with yt-dlp into work/stream.ts (a .ts file can be read while it is still growing)."""
+class Recording:
+    """A running ffmpeg that is writing the live stream to a file. poll() / terminate() / stderr work like a Popen."""
+
+    def __init__(self, proc, log_path: Path, title: str = ""):
+        self.proc, self.log_path, self.title = proc, Path(log_path), title
+
+    def poll(self):
+        return self.proc.poll()
+
+    def terminate(self) -> None:
+        if self.proc.poll() is None:
+            try:
+                self.proc.stdin.write(b"q")                  # ffmpeg's way of saying "wrap up what you have"
+                self.proc.stdin.flush()
+                self.proc.wait(timeout=10)
+            except Exception:  # noqa: BLE001
+                pass
+            if self.proc.poll() is None:
+                self.proc.terminate()
+        try:
+            if self.proc.stdin:
+                self.proc.stdin.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    @property
+    def stderr(self):
+        path = self.log_path
+        return type("Log", (), {"read": staticmethod(lambda: path.read_text(errors="replace") if path.exists() else "")})()
+
+
+LIVE_FORMATS = ("best[height<={q}]/best", "best", "bv*[height<={q}]+ba/b", "bv*+ba/b", "w")      # tried in this order
+
+
+def resolve_live(url: str, quality: int, extra: dict | None = None, ydl_class=None) -> dict:
+    """Ask yt-dlp how to open a live stream. Tries several format choices: YouTube changes what it offers, and a
+    too-strict request is what causes "Requested format is not available"."""
+    import yt_dlp
+    cls = ydl_class or yt_dlp.YoutubeDL
+    last: Exception | None = None
+    for fmt in LIVE_FORMATS:
+        opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True, "socket_timeout": 30,
+                **(extra or {}), "format": fmt.format(q=quality)}
+        try:
+            with cls(opts) as y:
+                info = y.extract_info(url, download=False)
+            if info and (info.get("url") or info.get("requested_formats")):
+                return info
+        except yt_dlp.utils.DownloadError as e:
+            last = e
+    raise RuntimeError(str(last) if last else "No way to open this stream was found.")
+
+
+def ffmpeg_inputs(info: dict) -> list[str]:
+    """The ffmpeg input arguments for a resolved stream: one address, or separate picture and sound addresses."""
+    formats = info.get("requested_formats") or [info]
+    args: list[str] = []
+    for f in formats:
+        headers = f.get("http_headers") or info.get("http_headers") or {}
+        if headers:
+            args += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in headers.items())]
+        args += ["-i", f["url"]]
+    if len(formats) > 1:
+        args += ["-map", "0:v:0?", "-map", "1:a:0?"] if len(formats) == 2 else []
+    return args
+
+
+def start_recording(url: str, work: Path, quality: int, log, extra: dict | None = None) -> Recording:
+    """Record the live stream into work/stream.ts (a .ts file can be read while it is still growing)."""
+    info = resolve_live(url, quality, extra)
     work.mkdir(parents=True, exist_ok=True)
-    fmt = f"best[height<={quality}]/best"
-    cmd = [sys.executable, "-m", "yt_dlp", "-f", fmt, "--hls-use-mpegts", "--no-part", "--no-playlist", "-q", "--no-warnings",
-           "-o", str(work / "stream.%(ext)s"), url]
+    out, log_path = work / "stream.ts", work / "ffmpeg.log"
+    cmd = ["ffmpeg", "-y", "-v", "error", *ffmpeg_inputs(info), "-c", "copy", "-f", "mpegts", str(out)]
     log("Recording the stream ...")
-    return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=open(log_path, "wb"))
+    return Recording(proc, log_path, str(info.get("title") or ""))
 
 
 def _chat_feed(url: str, watcher: LiveWatcher, stop, log) -> None:
@@ -501,6 +573,15 @@ def _chat_feed(url: str, watcher: LiveWatcher, stop, log) -> None:
         stop.set()
 
 
+def _ytdlp_extra() -> dict:
+    """The app's YouTube helper settings (the JavaScript runtime YouTube needs now), when they are available."""
+    try:
+        from .gui.ytauth import js_runtimes
+        return {"js_runtimes": js_runtimes()}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def run_live(url: str, out_dir: Path, *, quality: int = 720, check: float = 15.0, max_clips: int = 0, log=print, **kw) -> list[dict]:
     """Record a live stream and clip chat-spike moments as they happen. Stops when the stream ends or you press Ctrl+C."""
     import threading
@@ -509,7 +590,7 @@ def run_live(url: str, out_dir: Path, *, quality: int = 720, check: float = 15.0
     work = out_dir / "_live"
     watcher = LiveWatcher(out_dir, max_clips=max_clips, log=log, **kw)
     stop = threading.Event()
-    rec = _start_recorder(url, work, quality, log)
+    rec = start_recording(url, work, quality, log, extra=_ytdlp_extra())
     started = time.time()
     video = None
     while time.time() - started < 180 and video is None and rec.poll() is None:
