@@ -154,5 +154,5 @@ def test_the_start_file_explains_what_to_do_when_run_from_inside_the_zip():
     bat = (Path(__file__).resolve().parent.parent / "Start FreeOpusClip.bat").read_bytes()
     text = bat.decode()
     assert b"\r\n" in bat and b"\n" not in bat.replace(b"\r\n", b"")
-    assert text.index('if not exist "requirements.txt"') < text.index("where python") < text.index("pip install")
+    assert text.index('if not exist "requirements.txt"') < text.index('call "%~dp0find_python.bat"') < text.index("pip install")
     assert "Extract All" in text
