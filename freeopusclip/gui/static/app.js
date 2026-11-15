@@ -1368,6 +1368,15 @@ function downloadView() {
 
 /* ------------------------------------------------------------------ streams (watch a channel, it clips live) */
 const BUILDUPS = [[15, '15 seconds'], [30, '30 seconds'], [60, '1 minute'], [120, '2 minutes'], [300, '5 minutes']];
+function chatLine(w) {
+  const c = w.chat || { state: 'none', count: 0 };
+  if (!['recording', 'stopped', 'error'].includes(w.status) || c.state === 'none') return null;
+  const n = c.count || 0;
+  if (c.state === 'missing') return h('div', { class: 'hint warn' }, 'Not reading chat: ' + c.text + ' The recording carries on without it.');
+  if (c.state === 'failed' || c.state === 'retrying') return h('div', { class: 'hint warn' }, 'Chat is not connected. ' + c.text + (n ? ` (${n} messages read so far)` : ''));
+  if (w.status === 'recording' && c.state === 'connected' && n === 0 && w.elapsed > 120) return h('div', { class: 'hint warn' }, 'Chat is connected but no messages have come through yet.');
+  return h('div', { class: 'hint' }, w.status === 'recording' && c.state === 'connecting' ? 'Connecting to the chat ...' : `Chat: ${n.toLocaleString()} message${n === 1 ? '' : 's'} read`);
+}
 const STREAM_STATUS = { waiting: ['Waiting for it to go live...', ''], recording: ['Recording and watching chat', 'good'], stopping: ['Finishing up...', ''], stopped: ['Stopped', ''], error: ['Problem', 'bad'] };
 function streamsView() {
   let dead = false, timer = null, watches = [], known = new Set();
@@ -1411,10 +1420,14 @@ function streamsView() {
       h('div', { class: 't' }, w.status === 'recording' ? h('span', { class: 'tag bad', style: { marginRight: '8px' } }, 'LIVE') : null, w.name),
       h('div', { class: 'u' }, w.url),
       h('div', {}, h('span', { class: 'tag ' + kind }, w.status === 'error' ? w.message : text), w.status === 'recording' ? h('span', { class: 'hint', style: { marginLeft: '10px' } }, `${mins} min watched · ${w.clips} clip${w.clips === 1 ? '' : 's'}`) : null),
+      (w.status === 'stopped' || w.status === 'waiting') && w.message && w.message !== text ? h('div', { class: 'hint' }, w.message) : null,
+      chatLine(w),
       h('div', { class: 'hint' }, `Sensitivity ${w.sensitivity} · clips by itself above ${w.autoclip} · build-up ${w.buildup >= 60 ? w.buildup / 60 + ' min' : w.buildup + ' s'}` + (w.auto_export ? ' · exports by itself' : '')),
       w.moments.length ? h('div', { class: 'moments' }, ...w.moments.slice().reverse().map((m) => moment(w, m))) : (w.status === 'recording' ? h('div', { class: 'hint' }, 'Learning what normal chat looks like. Moments appear after about 5 minutes.') : null),
+      w.log && w.log.length ? h('details', { class: 'more' }, h('summary', {}, 'What happened'), ...w.log.map((t) => h('div', { class: 'hint' }, t))) : null,
       h('div', { class: 'dl-actions' },
-        w.project ? h('a', { class: 'btn small primary', href: '#/p/' + w.project }, icon('scissors', 14), 'Open the clips') : null,
+        w.project ? h('a', { class: 'btn small primary', href: '#/p/' + w.project }, icon('scissors', 14), w.parts && w.parts.length > 1 ? 'Open the latest clips' : 'Open the clips') : null,
+        ...((w.parts || []).length > 1 ? w.parts.slice(0, -1).map((p, i) => h('a', { class: 'btn small', href: '#/p/' + p.project }, 'Part ' + (i + 1))) : []),
         w.status === 'recording' ? h('button', { class: 'btn small', onclick: async () => { try { await api('POST', `/api/streams/${w.id}/clip-now`, {}); await load(); toast('Clipped the last 45 seconds.'); } catch (e) { toast(e.message, true); } } }, 'Clip now') : null,
         active ? h('button', { class: 'btn small', onclick: () => api('POST', `/api/streams/${w.id}/stop`, {}).then(load).catch((e) => toast(e.message, true)) }, 'Stop') : null,
         !active ? h('button', { class: 'btn small ghost danger', onclick: () => api('DELETE', `/api/streams/${w.id}`).then(load).catch((e) => toast(e.message, true)) }, icon('trash', 14), 'Remove') : null));

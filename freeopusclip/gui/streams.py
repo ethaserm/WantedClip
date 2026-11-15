@@ -16,6 +16,7 @@ from .. import streamclip as sc
 from ..highlights import Clip
 
 MAX_WATCHES = 3
+MAX_RETRIES = 5            # how many times in a row a dropped recording is reconnected before giving up
 
 
 def channel_name(url: str) -> str:
@@ -43,7 +44,9 @@ class StreamWatches:
         self.is_live = lambda url: sc.check_live(url, extra=self._ytdlp_extra())
         self.start_recorder = lambda url, work, quality, log: sc.start_recording(url, work, quality, log, extra=self._ytdlp_extra())
         self.find_recording = sc.find_recording
-        self.chat_source = sc._chat_feed
+        self.chat_source = self._chat_loop
+        self.chat_retry = (5.0, 60.0)                 # first and longest wait before the chat reconnects
+        self.retry_wait = 10.0                        # wait before a dropped recording is reconnected
         self.rec_duration = sc.probe_duration
         self.clock = time.time
         self.sleep = time.sleep
@@ -74,7 +77,8 @@ class StreamWatches:
         w = {"id": wid, "url": url, "name": (name or channel_name(url))[:60], "auto_name": auto_name, "status": "waiting", "message": "Waiting for it to go live...",
              "started": time.time(), "project": None, "moments": [], "sensitivity": int(sensitivity), "autoclip": int(autoclip),
              "buildup": max(5, min(600, int(buildup))), "auto_export": bool(auto_export), "quality": int(quality),
-             "stop": threading.Event(), "watcher": None, "lock": threading.RLock(), "log": []}
+             "stop": threading.Event(), "watcher": None, "lock": threading.RLock(), "log": [], "parts": [],
+             "chat": {"state": "none", "text": ""}, "chat_count": 0}
         with self._lock:
             self._watches[wid] = w
         threading.Thread(target=self._run, args=(w,), daemon=True, name=f"stream-{wid}").start()
@@ -139,9 +143,12 @@ class StreamWatches:
                 "project": w["project"], "moments": list(w["moments"]), "elapsed": int(elapsed or 0),
                 "clips": sum(1 for m in w["moments"] if m["state"] == "clipped"),
                 "sensitivity": w["sensitivity"], "autoclip": w["autoclip"], "buildup": w["buildup"], "auto_export": w["auto_export"],
-                "log": w["log"][-6:]}
+                "log": w["log"][-8:], "parts": list(w["parts"]),
+                "chat": {**w["chat"], "count": w["chat_count"]}}
 
     def _log(self, w: dict, text: str) -> None:
+        if w["log"] and w["log"][-1] == text:                 # the same problem again and again is one line, not thirty
+            return
         w["log"].append(text)
         w["log"] = w["log"][-30:]
 
@@ -150,10 +157,10 @@ class StreamWatches:
         while time.time() < end and not w["stop"].is_set():
             self.sleep(min(1.0, max(0.0, end - time.time())))
 
-    def _make_project(self, w: dict, video: str) -> str:
+    def _make_project(self, w: dict, video: str, title: str = "") -> str:
         from .server import clean_options, export_from
         s = clean_options({"reframe": "action", "length": "short"}, self.store.settings())
-        p = self.store.create(title=w["name"], source=video, url=None, settings=s, export=export_from(s))
+        p = self.store.create(title=title or w["name"], source=video, url=None, settings=s, export=export_from(s))
         pid = p["id"]
         (self.store.dir(pid) / "transcript.json").write_text(
             json.dumps({"language": "", "duration": 0, "model": "", "words": []}), encoding="utf-8")
@@ -180,24 +187,92 @@ class StreamWatches:
         if w["auto_export"]:
             self.manager.submit_render(pid, [index["i"]])
 
-    def _run(self, w: dict) -> None:
-        rec = None
-        try:
-            while not w["stop"].is_set():                                         # 1. wait for the channel to go live
-                if self.is_live(w["url"]):
-                    break
-                self._sleep_until(w, self.poll_live_every)
-            if w["stop"].is_set():
-                w["status"], w["message"] = "stopped", "Stopped before it went live."
+    # ------------------------------------------------------------------ the watch itself
+    def _chat_loop(self, url: str, feed, stop, log) -> None:
+        """Keep the chat connected for as long as the recording runs. A dropped or refused chat connection never ends the
+        watch: it is tried again, and the card says plainly what is wrong."""
+        first, longest = self.chat_retry
+        delay, failures = first, 0
+        while not stop.is_set():
+            got, reason = 0, ""
+            try:
+                feed.note("connecting", "Connecting to the chat ...")
+                got = sc.read_chat(url, feed.add, stop, log, on_open=lambda: feed.note("connected", ""))
+                reason = "The chat connection ended."
+            except sc.ChatUnavailable as e:
+                reason = str(e)
+                if e.permanent:
+                    feed.note("missing", reason)
+                    log("! " + reason)
+                    return
+            except Exception as e:  # noqa: BLE001
+                reason = f"The chat connection failed: {type(e).__name__}: {str(e)[:150]}"
+            if stop.is_set():
                 return
-            work = self.store.root / "streams" / w["id"]
-            self._log(w, "It is live: recording ...")
+            failures = 0 if got else failures + 1
+            delay = first if got else min(longest, delay * 2)
+            log("Chat: " + reason)
+            feed.note("failed" if failures >= 4 else "retrying", f"{reason.rstrip('.')}. Trying again in {int(delay)} s.")
+            stop.wait(delay)
+
+    def _wait_live(self, w: dict) -> bool:
+        """Wait until the channel is live. False if the watch was stopped first."""
+        while not w["stop"].is_set():
+            if self.is_live(w["url"]):
+                return True
+            self._sleep_until(w, self.poll_live_every)
+        return False
+
+    def _run(self, w: dict) -> None:
+        part, failures = 0, 0
+        how = "stopped"
+        try:
+            while not w["stop"].is_set():
+                if not self._wait_live(w):
+                    break
+                part += 1
+                began = time.time()
+                how = self._record_part(w, part)
+                if how in ("stopped", "ended", "error"):
+                    break
+                failures = failures + 1 if time.time() - began < 120 else 1       # "dropped": the recording stopped but the stream is still live
+                if failures > MAX_RETRIES:
+                    w["status"], w["message"] = "error", "The recording keeps dropping, so the watch gave up. " + (w["log"][-1] if w["log"] else "")
+                    how = "error"
+                    break
+                w["status"], w["message"] = "waiting", f"The recording dropped. Reconnecting (try {failures} of {MAX_RETRIES}) ..."
+                self._sleep_until(w, self.retry_wait)
+                if not w["stop"].is_set() and not self._still_live(w):                # it ended while we were reconnecting
+                    how = "ended"
+                    break
+            if w["status"] in ("waiting", "recording", "stopping"):
+                if how == "ended":
+                    w["status"], w["message"] = "stopped", "The stream ended."
+                else:
+                    w["status"], w["message"] = "stopped", "Stopped before it went live." if not part else "Stopped."
+        except Exception as e:  # noqa: BLE001 - one broken watch must never take the app down
+            w["status"], w["message"] = "error", f"Something went wrong: {str(e)[:150]}"
+
+    def _record_part(self, w: dict, part: int) -> str:
+        """Record one stretch of the stream into its own project. Returns how it ended:
+        "stopped" (you pressed Stop), "ended" (the stream is over), "dropped" (the recording stopped but the stream is still live,
+        so it can be reconnected) or "error" (it could not be recorded at all)."""
+        rec = None
+        part_stop = threading.Event()                 # set when this part is over; the chat thread listens to it
+        how = "ended"
+        try:
+            work = self.store.root / "streams" / w["id"] / (f"part{part}" if part > 1 else "")
+            self._log(w, "It is live: recording ..." if part == 1 else f"Reconnecting to the live stream (part {part}) ...")
             try:
                 rec = self.start_recorder(w["url"], work, w["quality"], lambda t: self._log(w, t))
             except Exception as e:  # noqa: BLE001 - yt-dlp could not open the stream
                 from .ytauth import download_message
-                w["status"], w["message"] = "error", "Could not record the stream. " + download_message(str(e), "")[:300]
-                return
+                reason = download_message(str(e), "")[:300]
+                self._log(w, "Could not record: " + reason)
+                if part > 1:
+                    return "dropped"
+                w["status"], w["message"] = "error", "Could not record the stream. " + reason
+                return "error"
             if w.get("auto_name") and getattr(rec, "title", ""):
                 w["name"] = rec.title[:60]
             video, began = None, time.time()
@@ -208,17 +283,28 @@ class StreamWatches:
                         break
                     self.sleep(2)
             if video is None:
+                if w["stop"].is_set():
+                    return "stopped"
                 err = ""
                 try:
                     err = (rec.stderr.read() if rec.poll() is not None and rec.stderr else "")[-200:]
                 except Exception:  # noqa: BLE001
                     pass
-                w["status"], w["message"] = "error", "Could not record the stream. " + (err.strip() or "Is it live, and is the link right?")
-                return
-            w["project"] = self._make_project(w, video)
-            w["began"] = self.clock()
+                reason = err.strip() or "Is it live, and is the link right?"
+                self._log(w, "Could not record: " + reason)
+                if part > 1:
+                    return "dropped"
+                w["status"], w["message"] = "error", "Could not record the stream. " + reason
+                return "error"
+            title = w["name"] if part == 1 else f"{w['name']} (part {part})"
+            pid = self._make_project(w, video, title)
+            w["project"] = pid
+            w["parts"].append({"project": pid, "name": title})
+            w.setdefault("began", None)
+            w["began"] = w["began"] or self.clock()
+            w["moments"] = []
             watcher = sc.LiveWatcher(
-                self.store.dir(w["project"]), min_score=min_score_for(w["sensitivity"]), auto_rating=w["autoclip"], lead=float(w["buildup"]),
+                self.store.dir(pid), min_score=min_score_for(w["sensitivity"]), auto_rating=w["autoclip"], lead=float(w["buildup"]),
                 warmup=300.0, rec_duration=lambda: self.rec_duration(video), log=lambda t: self._log(w, t),
                 on_clip=lambda plan: self._add_clip(w, plan), on_flag=lambda plan: None)
             w["watcher"] = watcher
@@ -227,21 +313,36 @@ class StreamWatches:
             class Feed:                                                           # the chat thread talks to the watcher through a lock
                 def add(_self, wall, text="", author=""):
                     with w["lock"]:
+                        w["chat_count"] += 1
                         watcher.add(wall, text, author)
-            threading.Thread(target=self.chat_source, args=(w["url"], Feed(), w["stop"], lambda t: self._log(w, t)), daemon=True).start()
-            while not w["stop"].is_set() and rec.poll() is None:
+
+                def note(_self, state, text=""):
+                    w["chat"] = {"state": state, "text": text}
+            threading.Thread(target=self.chat_source, args=(w["url"], Feed(), part_stop, lambda t: self._log(w, t)), daemon=True).start()
+            while not w["stop"].is_set() and not part_stop.is_set() and rec.poll() is None:
                 self.sleep(self.step_every)
                 with w["lock"]:
                     watcher.step(self.clock())
                     self._sync_moments(w)
                 self._touch_duration(w, video)
+            chat_ended, exited = part_stop.is_set(), rec.poll() is not None
+            part_stop.set()
             with w["lock"]:
                 watcher.step(self.clock(), final=True)
                 self._sync_moments(w)
-            w["status"], w["message"] = "stopped", "The stream ended." if rec.poll() is not None else "Stopped."
-        except Exception as e:  # noqa: BLE001 - one broken watch must never take the app down
-            w["status"], w["message"] = "error", f"Something went wrong: {str(e)[:150]}"
+            if w["stop"].is_set():
+                how = "stopped"
+            elif exited and not chat_ended and self._still_live(w):
+                tail = ""
+                try:
+                    tail = rec.stderr.read()[-160:].strip() if rec.stderr else ""
+                except Exception:  # noqa: BLE001
+                    pass
+                self._log(w, "The recording dropped while the stream is still live" + (f": {tail}" if tail else ""))
+                how = "dropped"
+            return how
         finally:
+            part_stop.set()
             if rec is not None:
                 try:
                     if rec.poll() is None:
@@ -250,8 +351,12 @@ class StreamWatches:
                     pass
             if w.get("project") and w["watcher"]:
                 self._finish_recording(w)
-            if w["status"] in ("waiting", "recording", "stopping"):
-                w["status"], w["message"] = "stopped", "Stopped."
+
+    def _still_live(self, w: dict) -> bool:
+        try:
+            return bool(self.is_live(w["url"]))
+        except Exception:  # noqa: BLE001
+            return False
 
     def _touch_duration(self, w: dict, video: str) -> None:
         try:

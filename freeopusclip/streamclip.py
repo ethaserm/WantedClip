@@ -546,27 +546,50 @@ def start_recording(url: str, work: Path, quality: int, log, extra: dict | None 
     return Recording(proc, log_path, str(info.get("title") or ""))
 
 
-def _chat_feed(url: str, watcher: LiveWatcher, stop, log) -> None:
-    """Read live chat (chat-downloader: YouTube and Twitch) and hand every message to the watcher."""
+class ChatUnavailable(Exception):
+    """The live chat could not be read. `permanent` means trying again will not help (the chat helper is not installed)."""
+
+    def __init__(self, reason: str, permanent: bool = False):
+        super().__init__(reason)
+        self.permanent = permanent
+
+
+def read_chat(url: str, add, stop, log=lambda text: None, on_open=None) -> int:
+    """Read live chat (chat-downloader: YouTube and Twitch) and call add(wall_time, text, author) for every message, until the
+    chat ends or `stop` is set. Returns how many messages arrived. Raises ChatUnavailable, with a readable reason, when the chat
+    helper is missing or the chat could not be opened."""
     import time
     try:
         from chat_downloader import ChatDownloader
-    except ImportError:
-        log("! Live chat needs a one-time install:  pip install chat-downloader   then run this again")
-        stop.set()
-        return
+    except ImportError as e:
+        raise ChatUnavailable("Live chat needs a one-time install of the chat helper (pip install chat-downloader).", permanent=True) from e
     try:
         try:
             chat = ChatDownloader().get_chat(url, message_types=["text_message"])
         except TypeError:
             chat = ChatDownloader().get_chat(url)
-        for msg in chat:
-            if stop.is_set():
-                break
-            ts = msg.get("timestamp")
-            wall = ts / 1e6 if isinstance(ts, (int, float)) and ts > 1e12 else time.time()
-            author = msg.get("author") or {}
-            watcher.add(wall, msg.get("message") or "", author.get("name", "") if isinstance(author, dict) else "")
+    except Exception as e:  # noqa: BLE001 - chat disabled, stream not found, YouTube changed something ...
+        raise ChatUnavailable(f"Could not open the chat: {type(e).__name__}: {str(e)[:200]}") from e
+    if on_open:
+        on_open()
+    n = 0
+    for msg in chat:
+        if stop.is_set():
+            break
+        ts = msg.get("timestamp")
+        wall = ts / 1e6 if isinstance(ts, (int, float)) and ts > 1e12 else time.time()
+        author = msg.get("author") or {}
+        add(wall, msg.get("message") or "", author.get("name", "") if isinstance(author, dict) else "")
+        n += 1
+    return n
+
+
+def _chat_feed(url: str, watcher: LiveWatcher, stop, log) -> None:
+    """Command-line use: read chat and hand every message to the watcher. When the chat ends the stream is over, so stop."""
+    try:
+        read_chat(url, watcher.add, stop, log)
+    except ChatUnavailable as e:
+        log(f"! {e}" + ("   Then run this again." if e.permanent else ""))
     except Exception as e:  # noqa: BLE001 - the chat connection ending is normal when a stream ends
         log(f"(chat connection ended: {str(e)[:150]})")
     finally:
