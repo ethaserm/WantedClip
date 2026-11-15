@@ -25,6 +25,39 @@ import numpy as np
 HYPE = re.compile(r"clip it|clip that|\bclip\b|lol|lmao|lmfao|omg|wtf|pog|no way|holy|insane|crazy|bruh|\bw\b|😂|🤣|😭|😱|🔥|!{2,}", re.I)
 
 
+# ------------------------------------------------------------------------------------------------ chat helpers
+
+BOT_NAMES = {"nightbot", "streamelements", "streamlabs", "moobot", "fossabot", "wizebot", "stay_hydrated_bot", "soundalerts", "sery_bot"}
+_NOISE = re.compile(r"^\s*[!/]\w|follow (the )?channel|use code|subscribe to|https?://|^\s*$", re.I)
+_STOP = {"the", "and", "you", "that", "this", "with", "for", "are", "was", "his", "her", "its", "just", "have", "has", "but", "not", "what", "they",
+         "like", "got", "get", "out", "can", "all", "from", "your", "how", "why", "who", "when", "now", "one", "too", "yes", "lol_"}
+
+
+def is_noise(text: str, author: str = "") -> bool:
+    """Commands (!uptime), bot posts and promo lines are not the audience reacting, so they are not counted."""
+    return author.strip().lower() in BOT_NAMES or bool(_NOISE.search(text or ""))
+
+
+def rating_of(score: float) -> int:
+    """The spike strength on a 0 to 100 scale (about 33 for a small spike, 63 for a big one, 90 for a huge one)."""
+    return int(round(100 * (1 - math.exp(-max(0.0, score) / 10.0))))
+
+
+def top_tokens(texts: list[str], n: int = 3) -> list[tuple[str, int]]:
+    """The words and emotes most posted in these messages, each counted once per message (like "LOL", 39)."""
+    counts: dict[str, int] = {}
+    shown: dict[str, str] = {}
+    for text in texts:
+        seen = set()
+        for tok in re.findall(r"[\w']{2,}", text or ""):
+            low = tok.lower()
+            if low not in _STOP and low not in seen:
+                seen.add(low)
+                counts[low] = counts.get(low, 0) + 1
+                shown.setdefault(low, tok.upper() if tok.isupper() or len(tok) <= 4 else tok)
+    return [(shown[k], v) for k, v in sorted(counts.items(), key=lambda kv: -kv[1])[:n] if v >= 2]
+
+
 # ------------------------------------------------------------------------------------------------ reading a chat log
 
 def _clock(text: str) -> float | None:
@@ -177,9 +210,10 @@ def find_spikes(chat: list[tuple[float, str]], duration: float, *, bin_s: float 
         rise_t, peak_t = j * bin_s, (i + 0.5) * bin_s
         window = [m for t, m in chat if rise_t <= t <= peak_t + 10 and m]
         hype = (sum(1 for m in window if HYPE.search(m)) / len(window)) if window else 0.0
-        spikes.append({"time": peak_t, "rise": rise_t, "score": float(score[i]) * (1 + hype_boost * hype),
+        spikes.append({"time": peak_t, "rise": rise_t, "top": top_tokens(window), "score": float(score[i]) * (1 + hype_boost * hype),
                        "ratio": float(sm[i] / max(base[i], 0.1)), "msgs_per_s": float(sm[i] / bin_s),
                        "baseline_per_s": float(base[i] / bin_s), "hype": hype, "n_messages": int(counts[max(0, j):i + 2].sum())})
+        spikes[-1]["rating"] = rating_of(spikes[-1]["score"])
     spikes.sort(key=lambda s: -s["score"])
     return spikes
 
@@ -274,29 +308,38 @@ def probe_duration(video: str) -> float:
 # ------------------------------------------------------------------------------------------------ live: watch a stream as it happens
 
 class LiveWatcher:
-    """Watches chat as it arrives and cuts a clip from the growing recording shortly after each spike.
+    """Watches chat as it arrives and clips the moments the chat goes wild, shortly after each one.
 
-    Feed it chat with add(wall_time, text) and call step(now) every few seconds. A spike is only clipped once it has
+    Feed it chat with add(wall_time, text) and call step(now) every few seconds. A spike is only handled once it has
     finished (its peak plus `tail` seconds have passed) and the recording is long enough to contain the clip.
     The recording's time line is lined up with chat using the recording's current length and `latency` (how many seconds
-    the recording runs behind the live chat; about 15 for most streams)."""
+    the recording runs behind the live chat; about 15 for most streams).
+
+    Every spike becomes a numbered moment with a 0-100 rating. At or above `auto_rating` it is clipped by itself; below it
+    the moment is only flagged, and you can clip it later with clip_flagged(n). Without hooks a clip is cut into out_dir
+    as an .mp4; the app passes on_clip instead, to add the clip to a project."""
 
     def __init__(self, out_dir, *, bin_s=5.0, lead=15.0, tail=10.0, min_gap=60.0, min_score=4.0, warmup=300.0, latency=15.0,
-                 rec_duration=None, cut=None, max_clips=0, log=print):
+                 rec_duration=None, cut=None, max_clips=0, auto_rating=0, on_clip=None, on_flag=None, log=print):
         self.out = Path(out_dir)
         self.bin_s, self.lead, self.tail, self.min_gap, self.min_score = bin_s, lead, tail, min_gap, min_score
         self.warmup, self.latency, self.max_clips, self.log = warmup, latency, max_clips, log
+        self.auto_rating, self.on_clip, self.on_flag = auto_rating, on_clip, on_flag
         self.rec_duration = rec_duration or (lambda: 0.0)
         self.cut = cut or cut_clip
         self.video = ""
         self.t0: float | None = None
         self.chat: list[tuple[float, str]] = []
         self.moments: list[dict] = []        # clipped
+        self.flagged: list[dict] = []        # found, below the auto-clip rating: waiting for you
         self.pending: list[dict] = []        # found, waiting for the recording to catch up
         self.seen: list[tuple[float, float]] = []          # (chat time, score) of every spike already handled
-        self.seq = 0
+        self.seq = 0                                       # numbers every moment (clipped or flagged) in the order found
+        self.file_seq = 0
 
-    def add(self, wall: float, text: str = "") -> None:
+    def add(self, wall: float, text: str = "", author: str = "") -> None:
+        if is_noise(text, author):
+            return
         if self.t0 is None:
             self.t0 = wall
         self.chat.append((wall - self.t0, text))
@@ -304,14 +347,34 @@ class LiveWatcher:
     def _rec_time(self, chat_t: float, now: float, rec_len: float) -> float:
         return rec_len - now + self.latency + (self.t0 or 0.0) + chat_t
 
+    def all_moments(self) -> list[dict]:
+        return sorted(self.moments + self.flagged, key=lambda m: m["n"])
+
+    def _do_clip(self, plan: dict) -> bool:
+        """Turn a moment into a clip (through the app's hook, or by cutting a file). False if it failed."""
+        try:
+            if self.on_clip:
+                self.on_clip(plan)
+            else:
+                self.file_seq += 1
+                name = f"clip_{self.file_seq:02d}_at_{hms(plan['time']).replace(':', 'h', 1).replace(':', 'm')}s_{plan['ratio']:.0f}x.mp4"
+                self.out.mkdir(parents=True, exist_ok=True)
+                self.log(f"Moment #{plan['n']} at {hms(plan['time'])} ({plan['ratio']:.1f}x normal chat): cutting {name}")
+                self.cut(self.video, plan["rec_start"], plan["rec_end"], self.out / name)
+                plan["file"] = name
+        except (RuntimeError, OSError) as e:
+            self.log(f"  ! {e}")
+            return False
+        plan["state"] = "clipped"
+        self.moments.append(plan)
+        return True
+
     def step(self, now: float, final: bool = False) -> list[dict]:
-        """Look for new spikes and cut what is ready. Returns the moments clipped in this step."""
+        """Look for new spikes and handle what is ready. Returns the moments clipped in this step."""
         if self.t0 is None:
             return []
         elapsed = now - self.t0
         if elapsed < self.warmup and not final:
-            return []
-        if self.max_clips and len(self.moments) >= self.max_clips:
             return []
         found = find_spikes(self.chat, elapsed, bin_s=self.bin_s, min_gap_s=self.min_gap, min_score=self.min_score, causal=True)
         for sp in found:
@@ -321,7 +384,6 @@ class LiveWatcher:
                 self.seen.append((sp["time"], sp["score"]))
                 self.pending.append(sp)
         done: list[dict] = []
-        self.out.mkdir(parents=True, exist_ok=True)
         rec_len = self.rec_duration()
         for sp in list(self.pending):
             plan = plan_clips([sp], elapsed, lead=self.lead, tail=self.tail)[0]
@@ -330,25 +392,51 @@ class LiveWatcher:
             if end > rec_len + 0.5 and not final:
                 continue                                                       # the recording has not reached it yet
             end = min(end, rec_len)
+            self.pending.remove(sp)
             if end - start < 3:
-                self.pending.remove(sp)
                 continue
             self.seq += 1
-            name = f"clip_{self.seq:02d}_at_{hms(plan['time']).replace(':', 'h', 1).replace(':', 'm')}s_{plan['ratio']:.0f}x.mp4"
-            self.log(f"Spike at {hms(plan['time'])} ({plan['ratio']:.1f}x normal chat): cutting {name}")
-            try:
-                self.cut(self.video, start, end, self.out / name)
-            except RuntimeError as e:
-                self.log(f"  ! {e}")
-                self.pending.remove(sp)
-                continue
-            plan.update(file=name, rec_start=start, rec_end=end)
-            self.pending.remove(sp)
-            self.moments.append(plan)
-            done.append(plan)
-        if done:
+            plan.update(n=self.seq, rec_start=start, rec_end=end)
+            if plan["rating"] >= self.auto_rating and not (self.max_clips and len(self.moments) >= self.max_clips):
+                if self._do_clip(plan):
+                    done.append(plan)
+            else:
+                plan["state"] = "flagged"
+                self.flagged.append(plan)
+                if self.on_flag:
+                    self.on_flag(plan)
+        if done and not self.on_clip:
             self.write()
         return done
+
+    def clip_flagged(self, n: int) -> dict | None:
+        """Clip a flagged moment (by its number) that was below the auto-clip rating."""
+        for m in self.flagged:
+            if m["n"] == n:
+                if self._do_clip(m):
+                    self.flagged.remove(m)
+                    if not self.on_clip:
+                        self.write()
+                    return m
+                return None
+        return None
+
+    def clip_now(self, now: float, seconds: float = 45.0) -> dict | None:
+        """The "Clip now" button: clip the last `seconds` of the recording, whatever the chat did."""
+        rec_len = self.rec_duration()
+        if rec_len < 5 or self.t0 is None:
+            return None
+        start, end = max(0.0, rec_len - seconds), max(0.0, rec_len - 1.0)
+        self.seq += 1
+        plan = {"n": self.seq, "rank": 0, "time": max(0.0, now - self.t0 - self.latency), "rise": 0.0, "score": 0.0, "rating": 0, "ratio": 0.0,
+                "msgs_per_s": 0.0, "baseline_per_s": 0.0, "hype": 0.0, "n_messages": 0, "top": [], "start": 0.0, "end": 0.0,
+                "rec_start": start, "rec_end": end, "manual": True}
+        plan["start"], plan["end"] = plan["time"] - (end - start), plan["time"]
+        if self._do_clip(plan):
+            if not self.on_clip:
+                self.write()
+            return plan
+        return None
 
     def write(self) -> None:
         ranked = sorted(self.moments, key=lambda m: -m["score"])
@@ -356,6 +444,24 @@ class LiveWatcher:
             m["rank"] = i
         self.out.mkdir(parents=True, exist_ok=True)
         write_reports(self.out, ranked)
+
+
+def check_live(url: str) -> bool:
+    """True if this channel or stream link is live right now (yt-dlp can tell for Twitch and YouTube)."""
+    try:
+        import yt_dlp
+        opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True, "socket_timeout": 20}
+        with yt_dlp.YoutubeDL(opts) as y:
+            info = y.extract_info(url, download=False)
+    except Exception:  # noqa: BLE001 - "is offline" and network errors both mean: not live (yet)
+        return False
+    return bool(info and (info.get("is_live") or info.get("live_status") == "is_live"))
+
+
+def find_recording(work: Path, min_bytes: int = 200_000) -> str | None:
+    """The stream.* file the recorder is writing, once it has some content."""
+    found = sorted(Path(work).glob("stream.*"))
+    return str(found[0]) if found and found[0].stat().st_size > min_bytes else None
 
 
 def _start_recorder(url: str, work: Path, quality: int, log):
@@ -387,7 +493,8 @@ def _chat_feed(url: str, watcher: LiveWatcher, stop, log) -> None:
                 break
             ts = msg.get("timestamp")
             wall = ts / 1e6 if isinstance(ts, (int, float)) and ts > 1e12 else time.time()
-            watcher.add(wall, msg.get("message") or "")
+            author = msg.get("author") or {}
+            watcher.add(wall, msg.get("message") or "", author.get("name", "") if isinstance(author, dict) else "")
     except Exception as e:  # noqa: BLE001 - the chat connection ending is normal when a stream ends
         log(f"(chat connection ended: {str(e)[:150]})")
     finally:

@@ -220,3 +220,60 @@ def test_a_live_baseline_only_uses_the_past():
     live = sc.find_spikes(part, 230, causal=True)
     assert live and abs(live[0]["time"] - 212) < 30 and live[0]["ratio"] > 4
     assert sc.find_spikes([c for c in chat if c[0] < 150], 150, causal=True) == []              # a quiet start gives no false alarm
+
+
+# ---------------------------------------------------------------- the app-style features: filters, ratings, flagged moments, clip now
+
+def test_commands_bots_and_promo_lines_are_not_counted_as_chat():
+    assert sc.is_noise("!uptime") and sc.is_noise("/me hi") and sc.is_noise("please follow the channel") and sc.is_noise("use code SAVE10")
+    assert sc.is_noise("hello", author="Nightbot") and sc.is_noise("see https://example.com") and sc.is_noise("   ")
+    assert not sc.is_noise("LOL that was insane") and not sc.is_noise("D3", author="viewer42")
+    w = sc.LiveWatcher("x", warmup=0)
+    for text, author in (("!uptime", ""), ("gg", "nightbot"), ("PogChamp", "fan")):
+        w.add(100.0, text, author)
+    assert len(w.chat) == 1 and w.chat[0][1] == "PogChamp"
+
+
+def test_a_spike_has_a_zero_to_hundred_rating_and_the_words_chat_spammed():
+    assert sc.rating_of(0) == 0 and 25 <= sc.rating_of(3) <= 30 and 58 <= sc.rating_of(9) <= 60 and sc.rating_of(10) == 63 and sc.rating_of(30) >= 94
+    top = sc.top_tokens(["LOL", "lol that", "D3 D3", "d3 wow", "lol", "other"], 3)
+    assert top[0] == ("LOL", 3) and ("D3", 2) in top and all(k != "other" for k, _ in top)
+    base = fake_stream_chat(hours=1, events=((2000, 8, 20),))
+    spike = sc.find_spikes(base, 3600)[0]
+    assert spike["rating"] >= 80 and spike["top"] and spike["top"][0][0].lower() == "lol"
+
+
+def _run_live(chat, **kw):
+    state = {"now": 0.0}
+    w = sc.LiveWatcher("unused", warmup=60, latency=0.0, log=lambda *_: None, rec_duration=lambda: max(0.0, state["now"] - 1), **kw)
+    fed = 0
+    for now in range(5, int(chat[-1][0]) + 30, 5):
+        state["now"] = float(now)
+        fed = _feed(w, chat, 0.0, float(now), fed)
+        w.step(float(now))
+    return w, state
+
+
+def test_moments_below_the_auto_clip_rating_are_flagged_and_can_be_clipped_later():
+    chat = fake_stream_chat(hours=700 / 3600, base_rate=0.8, events=((150, 12, 15), (400, 3.2, 15)), seed=8)
+    clips, flags = [], []
+    w, state = _run_live(chat, auto_rating=70, on_clip=lambda m: clips.append(m["n"]), on_flag=lambda m: flags.append(m["n"]), min_score=3.0)
+    assert clips == [1] and flags and w.flagged and w.flagged[0]["state"] == "flagged" and w.flagged[0]["rating"] < 70
+    n = w.flagged[0]["n"]
+    assert w.clip_flagged(n)["state"] == "clipped" and not [m for m in w.flagged if m["n"] == n] and n in clips
+    assert w.clip_flagged(999) is None
+    assert [m["n"] for m in w.all_moments()] == sorted(m["n"] for m in w.all_moments())
+
+
+def test_clip_now_clips_the_latest_stretch_whatever_the_chat_did():
+    made = []
+    state = {"now": 500.0}
+    w = sc.LiveWatcher("x", warmup=10**6, latency=15.0, log=lambda *_: None, rec_duration=lambda: 480.0, on_clip=lambda m: made.append(m))
+    assert w.clip_now(500.0) is None                                         # nothing is being watched yet
+    w.add(100.0, "hi")
+    plan = w.clip_now(500.0, seconds=40)
+    assert plan and made and plan["manual"] and plan["state"] == "clipped"
+    assert round(plan["rec_end"] - plan["rec_start"]) == 39 and plan["rec_end"] == 479.0
+    short = sc.LiveWatcher("x", log=lambda *_: None, rec_duration=lambda: 2.0)
+    short.add(1.0, "x")
+    assert short.clip_now(5.0) is None                                       # the recording is too short to clip

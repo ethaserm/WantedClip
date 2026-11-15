@@ -1,0 +1,181 @@
+"""Stream watches inside the app: wait for a channel to go live, record, watch chat, add clips to a project."""
+import json
+import subprocess
+import threading
+import time
+
+import pytest
+
+from freeopusclip import streamclip as sc
+from freeopusclip.gui import streams as st
+from test_gui import api, video  # noqa: F401  (the app fixtures live in test_gui.py)
+from test_streamclip import fake_stream_chat, needs_ffmpeg
+
+
+class FakeProc:
+    def __init__(self, stop):
+        self.stop, self.stderr, self.ended = stop, None, False
+
+    def poll(self):
+        return 0 if (self.stop.is_set() or self.ended) else None
+
+    def terminate(self):
+        self.ended = True
+
+
+def wire(app, recording, chat, t0=1000.0, live_after=0, latency=15.0):
+    """Swap the network parts of the app's stream watcher for fakes that replay a recording and a chat log."""
+    sw = app.streams
+    sim = {"t": t0, "checks": 0}
+    sw.clock = lambda: sim["t"]
+    sw.sleep = lambda s: time.sleep(0.003)
+    sw.step_every, sw.poll_live_every = 0.02, 0.01
+
+    def is_live(url):
+        sim["checks"] += 1
+        return sim["checks"] > live_after
+    sw.is_live = is_live
+
+    def start_recorder(url, work, quality, log):
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "stream.mp4").write_bytes(recording.read_bytes())
+        return FakeProc(threading.Event())
+    sw.start_recorder = start_recorder
+    sw.find_recording = lambda work: str(work / "stream.mp4") if (work / "stream.mp4").exists() else None
+    sw.rec_duration = lambda video: min(240.0, max(0.0, sim["t"] - t0 - latency))
+
+    def chat_source(url, watcher, stop, log):
+        for t, text in chat:
+            if stop.is_set():
+                return
+            sim["t"] = t0 + t
+            watcher.add(t0 + t, text, "viewer")
+            time.sleep(0.0004)
+        sim["t"] = t0 + 245
+        time.sleep(0.15)
+        stop.set()                                              # the stream ended
+    sw.chat_source = chat_source
+    return sim
+
+
+def wait_for(fn, timeout=40):
+    end = time.time() + timeout
+    while time.time() < end:
+        v = fn()
+        if v:
+            return v
+        time.sleep(0.05)
+    raise AssertionError("timed out waiting")
+
+
+def test_the_channel_name_and_the_sensitivity_slider():
+    assert st.channel_name("https://www.twitch.tv/some_streamer") == "some_streamer"
+    assert st.channel_name("https://www.youtube.com/@MyChannel/live") == "@MyChannel"
+    assert st.channel_name("https://example.com/x") == "example.com"
+    assert st.min_score_for(50) == 6.5 and st.min_score_for(95) == 2.5 and st.min_score_for(75) < st.min_score_for(60)
+    assert st.min_score_for(0) == 6.5 and st.min_score_for(500) == 2.5
+
+
+@pytest.fixture
+def recording(tmp_path):
+    f = tmp_path / "rec.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=15:duration=240",
+                    "-f", "lavfi", "-i", "sine=frequency=300:duration=240", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(f)], check=True)
+    return f
+
+
+@needs_ffmpeg
+def test_a_watch_waits_for_the_stream_records_it_and_adds_clips_to_a_project(api, recording):
+    chat = fake_stream_chat(hours=240 / 3600, base_rate=0.8, events=((100, 10, 15), (190, 8, 15)), seed=5)
+    wire(api.app, recording, chat, live_after=3)
+    code, w, _ = api.call("POST", "/api/streams", {"url": "https://www.twitch.tv/gamer1", "sensitivity": 80, "autoclip": 40, "buildup": 20})
+    assert code == 201 and w["name"] == "gamer1" and w["status"] == "waiting"
+    done = wait_for(lambda: next((x for x in api.call("GET", "/api/streams")[1]["watches"] if x["status"] in ("stopped", "error")), None))
+    assert done["status"] == "stopped", done
+    assert done["project"] and done["clips"] >= 1
+    p = api.app.store.get(done["project"])
+    assert p["title"] == "gamer1" and p["status"] == "ready" and p["clips"]
+    c = p["clips"][0]
+    assert c["scorer"] == "chat" and c["end"] > c["start"] and "faster than normal" in c["reason"] and c["title"].startswith("gamer1: chat moment")
+    assert any(m["state"] == "clipped" and m["rating"] >= 40 for m in done["moments"])
+    # the clips are ordinary clips: export one
+    code, _, _ = api.call("POST", f"/api/projects/{done['project']}/export", {"indexes": [0]})
+    assert code == 200
+    p = api.wait(done["project"], lambda q: q["clips"][0].get("render") == "done" and q["status"] == "ready")
+    assert p["clips"][0]["file"]
+
+
+@needs_ffmpeg
+def test_flagged_moments_wait_for_you_and_clip_now_works(api, recording):
+    chat = fake_stream_chat(hours=240 / 3600, base_rate=0.8, events=((100, 10, 15), (190, 3.5, 15)), seed=9)
+    wire(api.app, recording, chat)
+    code, w, _ = api.call("POST", "/api/streams", {"url": "https://www.twitch.tv/gamer2", "sensitivity": 95, "autoclip": 60})
+    wid = w["id"]
+    done = wait_for(lambda: next((x for x in api.call("GET", "/api/streams")[1]["watches"] if x["id"] == wid and x["status"] in ("stopped", "error")), None))
+    assert done["status"] == "stopped", done
+    flagged = [m for m in done["moments"] if m["state"] == "flagged"]
+    assert any(m["state"] == "clipped" for m in done["moments"]) and flagged
+    assert api.call("POST", f"/api/streams/{wid}/moments/{flagged[0]['n']}/clip", {})[0] == 200
+    after = api.call("GET", "/api/streams")[1]["watches"][0]
+    assert all(m["state"] == "clipped" for m in after["moments"] if m["n"] == flagged[0]["n"])
+    assert api.call("POST", f"/api/streams/{wid}/moments/999/clip", {})[0] == 400
+    assert api.call("DELETE", f"/api/streams/{wid}")[0] == 200 and api.call("GET", "/api/streams")[1]["watches"] == []
+
+
+def test_the_api_checks_its_input_and_limits_how_many_watches_run_at_once(api, recording):
+    assert api.call("POST", "/api/streams", {"url": "not a link"})[0] == 400
+    assert api.call("POST", "/api/streams/aaaaaaaaaa/stop", {})[0] == 404
+    sw = api.app.streams
+    sw.is_live = lambda url: False                                    # never goes live: the watches just wait
+    sw.poll_live_every = 0.05
+    ids = []
+    for i in range(st.MAX_WATCHES):
+        code, w, _ = api.call("POST", "/api/streams", {"url": f"https://www.twitch.tv/chan{i}"})
+        assert code == 201
+        ids.append(w["id"])
+    code, body, _ = api.call("POST", "/api/streams", {"url": "https://www.twitch.tv/one_too_many"})
+    assert code == 400 and "up to" in body["error"]
+    assert api.call("DELETE", f"/api/streams/{ids[0]}")[0] == 400                       # still running: stop it first
+    for wid in ids:
+        assert api.call("POST", f"/api/streams/{wid}/stop", {})[0] == 200
+    wait_for(lambda: all(x["status"] == "stopped" for x in api.call("GET", "/api/streams")[1]["watches"]))
+    assert api.call("GET", "/api/status")[1]["streams"] is True
+
+
+def test_a_failed_recording_is_reported_not_crashed(api):
+    sw = api.app.streams
+    sw.is_live = lambda url: True
+    sw.sleep = lambda s: None
+
+    class Dead:
+        stderr = type("E", (), {"read": lambda self: "ERROR: this stream is private"})()
+
+        def poll(self):
+            return 1
+
+        def terminate(self):
+            pass
+    sw.start_recorder = lambda url, work, quality, log: Dead()
+    sw.find_recording = lambda work: None
+    code, w, _ = api.call("POST", "/api/streams", {"url": "https://www.twitch.tv/gone"})
+    done = wait_for(lambda: next((x for x in api.call("GET", "/api/streams")[1]["watches"] if x["status"] == "error"), None))
+    assert "private" in done["message"]
+
+
+def test_the_chat_helper_can_be_installed_with_one_click(api, monkeypatch):
+    from freeopusclip.gui import server as srv
+    status = api.call("GET", "/api/status")[1]
+    assert isinstance(status["chat_helper"], bool)
+    calls = []
+
+    class Done:
+        returncode, stdout, stderr = 0, "ok", ""
+    monkeypatch.setattr(srv.subprocess, "run", lambda cmd, **k: calls.append(cmd) or Done())
+    assert api.call("POST", "/api/streams/install-helper", {})[0] == 200
+    assert calls and calls[0][-3:] == ["pip", "install", "chat-downloader"]
+
+    class Failed:
+        returncode, stdout, stderr = 1, "", "ERROR: no network"
+    monkeypatch.setattr(srv.subprocess, "run", lambda cmd, **k: Failed())
+    code, body, _ = api.call("POST", "/api/streams/install-helper", {})
+    assert code == 500 and "no network" in body["error"]

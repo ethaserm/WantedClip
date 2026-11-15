@@ -330,3 +330,5 @@ html[data-disguise] ::selection{background:rgba(47,111,181,.35)}
 html[data-disguise] .bar i{background:linear-gradient(90deg,#2f6fb5,#4a8fd6,#2f6fb5);background-size:300% 100%}
 html[data-disguise] .btn.primary{background:var(--accent)}
 html[data-disguise] .btn.primary:hover{background:#265f9e;box-shadow:none}
+.moments{display:grid;gap:6px;max-height:260px;overflow:auto;padding:6px 0}.moment{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--border)}.moment:first-child{border:0}
+input[type=range]{width:100%}

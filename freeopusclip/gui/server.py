@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import hmac
+import importlib.util
 import json
 import mimetypes
 import os
@@ -45,6 +46,7 @@ from ..media import ffmpeg_has_filter, grab_frame, make_thumb, probe, probe_audi
 from ..subtitles import build_cues, to_srt, to_vtt
 from ..tighten import caption_timeline
 from . import addons, jobs
+from . import streams as streams_mod
 from .fetcher import Fetcher, QUALITIES
 from .ytauth import RUNTIMES, find_runtime
 from .store import BACKDROPS, ENDINGS, FADES, GRADES, SOUNDS, TITLE_MODES
@@ -91,6 +93,7 @@ class App:
         self.store = store or Store()
         self.manager = jobs.Manager(self.store)
         self.fetcher = Fetcher(self.store)
+        self.streams = None if public and not tools else streams_mod.StreamWatches(self.store, self.manager)   # stream watches: your own computer only
         self.extensions: list[dict] = []          # filled in by make_server
         self.addon_routes: list = []              # routes added by this app's own add-ons (never shared between apps)
         self.token = secrets.token_urlsafe(16)
@@ -152,7 +155,8 @@ class App:
             "export_folder": self.store.settings().get("export_folder", ""),
             "export_subfolder": self.store.settings().get("export_subfolder", ""),
             "export_day_start": self.store.settings().get("export_day_start", ""),
-            "home": "" if self.public else str(self.store.root), "public": self.public, "tools": self.tools,
+            "home": "" if self.public else str(self.store.root), "public": self.public, "tools": self.tools, "streams": self.streams is not None,
+            "chat_helper": importlib.util.find_spec("chat_downloader") is not None,
         }
         self._status = (time.time(), data)
         return data
@@ -746,6 +750,76 @@ class Handler(BaseHTTPRequestHandler):
         if not added:
             raise ApiError(400, "Paste a link that starts with https:// (one per line, up to 10).")
         self._json({"items": self.app.fetcher.items()}, 201)
+
+    # -- api: stream watches (add a channel, it clips live)
+    def _streams(self):
+        self._local_only()
+        if self.app.streams is None:
+            raise ApiError(404, "Stream watching isn't available on the website version.")
+        return self.app.streams
+
+    def h_streams_list(self, qs):
+        self._json({"watches": self._streams().list()})
+
+    def h_streams_install_helper(self, qs):
+        """One click for the live chat helper (pip install chat-downloader), so nobody has to type a command."""
+        self._streams()
+        try:
+            r = subprocess.run([sys.executable, "-m", "pip", "install", "chat-downloader"], capture_output=True, text=True, timeout=300,
+                               errors="replace")
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise ApiError(500, f"Couldn't install it: {e}")
+        if r.returncode != 0:
+            raise ApiError(500, "Couldn't install it: " + (r.stderr or r.stdout)[-300:])
+        importlib.invalidate_caches()
+        self.app._status = None
+        self._json({"ok": True})
+
+    def h_streams_start(self, qs):
+        st = self._streams()
+        body = self._body()
+        url = str(body.get("url") or "").strip()
+        if not re.match(r"https?://", url):
+            raise ApiError(400, "Paste the link of a channel or a live stream (it starts with https://).")
+
+        def num(key, lo, hi, default):
+            v = body.get(key, default)
+            return int(max(lo, min(hi, v))) if isinstance(v, (int, float)) and not isinstance(v, bool) else default
+        try:
+            w = st.start(url, name=str(body.get("name") or "").strip(), sensitivity=num("sensitivity", 50, 95, 75),
+                         autoclip=num("autoclip", 0, 100, 60), buildup=num("buildup", 5, 600, 15),
+                         auto_export=bool(body.get("auto_export")))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        self._json(w, 201)
+
+    def _stream_call(self, fn, *args):
+        try:
+            return fn(*args)
+        except KeyError:
+            raise ApiError(404, "No such stream watch.")
+        except ValueError as e:
+            raise ApiError(400, str(e))
+
+    def h_stream_stop(self, qs, wid):
+        st = self._streams()
+        self._stream_call(st.stop, wid)
+        self._json({"ok": True})
+
+    def h_stream_clip_now(self, qs, wid):
+        st = self._streams()
+        secs = self._body().get("seconds", 45)
+        m = self._stream_call(st.clip_now, wid, float(max(10, min(180, secs))) if isinstance(secs, (int, float)) else 45.0)
+        self._json({"moment": m})
+
+    def h_stream_moment_clip(self, qs, wid, n):
+        st = self._streams()
+        self._json({"moment": self._stream_call(st.clip_moment, wid, int(n))})
+
+    def h_stream_delete(self, qs, wid):
+        st = self._streams()
+        self._stream_call(st.remove, wid)
+        self._json({"ok": True})
 
     def _download_item(self, did: str) -> dict:
         self._local_only()
@@ -1359,6 +1433,13 @@ ROUTES = [
     ("POST", re.compile(r"/api/open-folder"), Handler.h_open_root),
     ("GET", re.compile(r"/api/extensions"), Handler.h_extensions),
     ("GET", re.compile(r"/media/x/([a-z0-9_-]{1,40})/([A-Za-z0-9_.-]{1,80})"), Handler.h_extension_file),
+    ("GET", re.compile(r"/api/streams"), Handler.h_streams_list),
+    ("POST", re.compile(r"/api/streams"), Handler.h_streams_start),
+    ("POST", re.compile(r"/api/streams/install-helper"), Handler.h_streams_install_helper),
+    ("POST", re.compile(rf"/api/streams/{PID}/stop"), Handler.h_stream_stop),
+    ("POST", re.compile(rf"/api/streams/{PID}/clip-now"), Handler.h_stream_clip_now),
+    ("POST", re.compile(rf"/api/streams/{PID}/moments/(\d+)/clip"), Handler.h_stream_moment_clip),
+    ("DELETE", re.compile(rf"/api/streams/{PID}"), Handler.h_stream_delete),
     ("GET", re.compile(r"/api/downloads"), Handler.h_downloads_list),
     ("POST", re.compile(r"/api/downloads"), Handler.h_downloads_add),
     ("POST", re.compile(rf"/api/downloads/{PID}/cancel"), Handler.h_download_cancel),

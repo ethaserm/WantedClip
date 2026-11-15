@@ -1362,6 +1362,92 @@ function downloadView() {
   };
 }
 
+
+/* ------------------------------------------------------------------ streams (watch a channel, it clips live) */
+const BUILDUPS = [[15, '15 seconds'], [30, '30 seconds'], [60, '1 minute'], [120, '2 minutes'], [300, '5 minutes']];
+const STREAM_STATUS = { waiting: ['Waiting for it to go live...', ''], recording: ['Recording and watching chat', 'good'], stopping: ['Finishing up...', ''], stopped: ['Stopped', ''], error: ['Problem', 'bad'] };
+function streamsView() {
+  let dead = false, timer = null, watches = [], known = new Set();
+  const root = h('div', { class: 'page' });
+  const url = h('input', { type: 'text', placeholder: 'Paste a Twitch or YouTube channel or live link, e.g. https://www.twitch.tv/name', 'aria-label': 'Channel or live stream link' });
+  const slider = (label, min, max, value, hint, fmt) => {
+    const out = h('b', {}, fmt ? fmt(value) : String(value));
+    const input = h('input', { type: 'range', min, max, value, 'aria-label': label });
+    input.addEventListener('input', () => { out.textContent = fmt ? fmt(Number(input.value)) : input.value; });
+    return { input, el: h('div', { class: 'field' }, h('label', {}, label + ': ', out), input, h('div', { class: 'hint' }, hint)) };
+  };
+  const sens = slider('Sensitivity', 50, 95, 75, 'Higher flags more moments. Lower flags only the big ones.');
+  const auto = slider('Clip by itself above a rating of', 0, 100, 60, 'Moments rated higher than this become clips automatically. The rest are only flagged: you press "Clip it" on the ones you like.');
+  const build = selectField('Build-up kept before the moment', BUILDUPS, 15, () => {}, 'Chat reacts after something happens, so the clip starts before the chat began to climb.');
+  const exportAuto = h('div', { class: 'field' }, toggle('Export every clip by itself (uses your export settings)', false, () => {}));
+  const list = h('div');
+  const start = h('button', { class: 'btn primary', onclick: async () => {
+    if (!/^https?:\/\//.test(url.value.trim())) return toast('Paste a link that starts with https://', true);
+    try {
+      await api('POST', '/api/streams', { url: url.value.trim(), sensitivity: Number(sens.input.value), autoclip: Number(auto.input.value), buildup: Number(build.querySelector('select').value), auto_export: exportAuto.querySelector('input').checked });
+      url.value = ''; await load(); toast('Watching. You can close this page: it keeps going while the app is open.');
+    } catch (e) { toast(e.message, true); }
+  } }, icon('play', 16), 'Start watching');
+  const notify = h('button', { class: 'btn small', onclick: async () => {
+    if (!('Notification' in window)) return toast('This browser can\'t show notifications.', true);
+    const r = await Notification.requestPermission();
+    toast(r === 'granted' ? 'You will get a notification when a clip is made.' : 'Notifications are off.');
+  } }, 'Notify me');
+  async function load() { try { watches = (await api('GET', '/api/streams')).watches; paint(); } catch (e) { fill(list, h('div', { class: 'err' }, icon('alert', 22), h('div', {}, e.message))); } }
+  function moment(w, m) {
+    const state = m.state === 'clipped' ? h('span', { class: 'tag good' }, icon('check', 13), m.manual ? 'Clipped (you)' : 'Clipped') : h('span', { class: 'tag' }, 'Flagged');
+    return h('div', { class: 'moment' },
+      h('b', {}, '#' + m.n), h('span', {}, m.time), h('span', { class: 'tag' }, 'Rating ' + m.rating), h('span', { class: 'hint' }, m.ratio ? m.ratio + 'x normal chat' + (m.top.length ? ' · ' + m.top.join(', ') : '') : 'Clip now'),
+      state, m.state === 'flagged' ? h('button', { class: 'btn small primary', onclick: async () => { try { await api('POST', `/api/streams/${w.id}/moments/${m.n}/clip`, {}); await load(); } catch (e) { toast(e.message, true); } } }, 'Clip it') : null);
+  }
+  function card(w) {
+    const [text, kind] = STREAM_STATUS[w.status] || [w.status, ''];
+    const active = ['waiting', 'recording', 'stopping'].includes(w.status);
+    const mins = Math.floor(w.elapsed / 60);
+    return h('div', { class: 'dl-item' },
+      h('div', { class: 't' }, w.status === 'recording' ? h('span', { class: 'tag bad', style: { marginRight: '8px' } }, 'LIVE') : null, w.name),
+      h('div', { class: 'u' }, w.url),
+      h('div', {}, h('span', { class: 'tag ' + kind }, w.status === 'error' ? w.message : text), w.status === 'recording' ? h('span', { class: 'hint', style: { marginLeft: '10px' } }, `${mins} min watched · ${w.clips} clip${w.clips === 1 ? '' : 's'}`) : null),
+      h('div', { class: 'hint' }, `Sensitivity ${w.sensitivity} · clips by itself above ${w.autoclip} · build-up ${w.buildup >= 60 ? w.buildup / 60 + ' min' : w.buildup + ' s'}` + (w.auto_export ? ' · exports by itself' : '')),
+      w.moments.length ? h('div', { class: 'moments' }, ...w.moments.slice().reverse().map((m) => moment(w, m))) : (w.status === 'recording' ? h('div', { class: 'hint' }, 'Learning what normal chat looks like. Moments appear after about 5 minutes.') : null),
+      h('div', { class: 'dl-actions' },
+        w.project ? h('a', { class: 'btn small primary', href: '#/p/' + w.project }, icon('scissors', 14), 'Open the clips') : null,
+        w.status === 'recording' ? h('button', { class: 'btn small', onclick: async () => { try { await api('POST', `/api/streams/${w.id}/clip-now`, {}); await load(); toast('Clipped the last 45 seconds.'); } catch (e) { toast(e.message, true); } } }, 'Clip now') : null,
+        active ? h('button', { class: 'btn small', onclick: () => api('POST', `/api/streams/${w.id}/stop`, {}).then(load).catch((e) => toast(e.message, true)) }, 'Stop') : null,
+        !active ? h('button', { class: 'btn small ghost danger', onclick: () => api('DELETE', `/api/streams/${w.id}`).then(load).catch((e) => toast(e.message, true)) }, icon('trash', 14), 'Remove') : null));
+  }
+  function paint() {
+    for (const w of watches) for (const m of w.moments) {
+      const key = w.id + ':' + m.n;
+      if (!known.has(key)) {
+        known.add(key);
+        if (m.state === 'clipped' && known.size > 0 && 'Notification' in window && Notification.permission === 'granted' && !document.hasFocus()) new Notification(w.name + ': new clip', { body: `Moment at ${m.time}, rating ${m.rating}` });
+      }
+    }
+    fill(list, watches.length ? watches.map(card) : h('div', { class: 'empty' }, 'No streams are being watched. Paste a channel link above.'));
+  }
+  root.append(
+    h('div', { class: 'section-title' }, h('h2', {}, 'Streams')),
+    h('p', { class: 'hint' }, 'Add a channel and walk away. It waits for the channel to go live, records it, reads the chat, and clips the moments the chat goes wild, starting a little before each one. The clips appear as a project here, ready to export in your usual format. Keep the app open and the computer on. Up to 3 streams at once.'),
+    lastStatus && lastStatus.chat_helper === false ? h('div', { class: 'card', style: { padding: '14px 16px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' } },
+      h('div', { class: 'hint', style: { flex: '1 1 260px' } }, 'One-time setup: reading live chat needs a small helper program. It is free.'),
+      h('button', { class: 'btn small primary', onclick: async (e) => {
+        e.target.disabled = true; e.target.textContent = 'Installing...';
+        try { await api('POST', '/api/streams/install-helper', {}); await refreshStatus(true); toast('Installed. You can start watching.'); location.reload(); }
+        catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Install the chat helper'; }
+      } }, 'Install the chat helper')) : null,
+    h('div', { class: 'card', style: { padding: '16px', display: 'grid', gap: '12px' } }, url, sens.el, auto.el, build, exportAuto, h('div', { style: { display: 'flex', gap: '10px' } }, start, notify)),
+    h('div', { class: 'section-title' }, h('h2', {}, 'Watching')), h('div', { class: 'card', style: { padding: '4px 16px' } }, list));
+  return {
+    root,
+    async start() {
+      await load();
+      timer = setInterval(() => { if (!dead && document.hidden === false) load(); }, 3000);
+    },
+    destroy() { dead = true; clearInterval(timer); },
+  };
+}
+
 /* ------------------------------------------------------------------ private add-ons */
 // Add-ons live in a folder on this computer (never in the app). They get a few helpers and can add a tab.
 const addonTabs = {};
@@ -1397,11 +1483,13 @@ async function route() {
   const m = location.hash.match(/^#\/p\/([0-9a-f]{10})/);
   await extensionsReady;
   const x = location.hash.match(/^#\/x\/([a-z0-9_-]+)/);
-  view = m ? projectView(m[1]) : x && addonTabs[x[1]] ? addonTabs[x[1]].view() : location.hash.startsWith('#/download') && !hideTools() ? downloadView() : homeView();
+  view = m ? projectView(m[1]) : x && addonTabs[x[1]] ? addonTabs[x[1]].view() : location.hash.startsWith('#/download') && !hideTools() ? downloadView() : location.hash.startsWith('#/streams') && !hideTools() ? streamsView() : homeView();
   syncAddonNav();
   document.getElementById('nav-download').style.display = hideTools() ? 'none' : '';
   document.getElementById('nav-download').classList.toggle('on', location.hash.startsWith('#/download'));
-  document.getElementById('nav-projects').classList.toggle('on', !location.hash.startsWith('#/download') && !location.hash.startsWith('#/x/'));
+  document.getElementById('nav-streams').style.display = hideTools() ? 'none' : '';
+  document.getElementById('nav-streams').classList.toggle('on', location.hash.startsWith('#/streams'));
+  document.getElementById('nav-projects').classList.toggle('on', !location.hash.startsWith('#/download') && !location.hash.startsWith('#/streams') && !location.hash.startsWith('#/x/'));
   $app.replaceChildren(view.root);
   window.scrollTo(0, 0);
   view.start();
