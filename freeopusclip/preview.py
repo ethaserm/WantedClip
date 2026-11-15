@@ -13,7 +13,7 @@ from .captions import build_ass, clip_words
 from .media import ffmpeg_has_filter
 from .reframe import choose_targets, crop_size
 from .winpath import write_image
-from .render import _compose_fit, _compose_letterbox, layout_look
+from .render import _compose_fit, _compose_letterbox, _compose_squash, layout_look
 
 
 def _grab_frame(src: str, ts: float, max_width: int = 1280) -> np.ndarray:
@@ -36,6 +36,8 @@ def frame_for_layout(frame: np.ndarray, size: tuple[int, int], mode: str, detect
     cw, ch = crop_size(fw, fh, out_w, out_h)
     if mode == "letterbox":
         return _compose_letterbox(frame, out_w, out_h, backdrop)
+    if mode == "squash":
+        return _compose_squash(frame, out_w, out_h)
     if mode == "fit":
         return _compose_fit(frame, out_w, out_h)
     x0, y0 = (fw - cw) // 2, (fh - ch) // 2

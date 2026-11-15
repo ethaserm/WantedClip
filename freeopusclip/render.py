@@ -178,6 +178,21 @@ def _audio_graph(pieces: list[tuple[float, float]], clip_start: float, tightened
     return ";".join(parts) if parts else None
 
 
+SQUASH_RATIO = 1.0      # the squeezed picture is this wide for its height (1.0 = a square: a 16:9 picture squeezed in from the sides)
+SQUASH_CENTRE = 0.47    # where the middle of the picture sits, from the top (a little above the middle: the title above, captions over it)
+
+
+def _compose_squash(frame: np.ndarray, out_w: int, out_h: int) -> np.ndarray:
+    """The whole picture, nothing cropped, stretched to fill the full width of a tall frame: a widescreen picture squeezed in from
+    the sides into a square (the look of "Jynxi moments" Shorts). Black above and below, for the title and the captions."""
+    h, w = frame.shape[:2]
+    nh = max(2, min(out_h, int(round(out_w / SQUASH_RATIO))))
+    canvas = np.zeros((out_h, out_w, 3), np.uint8)
+    y = max(0, min(out_h - nh, int(round(out_h * SQUASH_CENTRE - nh / 2))))
+    canvas[y:y + nh, :] = cv2.resize(frame, (out_w, nh), interpolation=cv2.INTER_AREA if (out_w < w or nh < h) else cv2.INTER_LINEAR)
+    return canvas
+
+
 def _compose_letterbox(frame: np.ndarray, out_w: int, out_h: int, backdrop: str = "black") -> np.ndarray:
     """The whole picture, uncropped, in the middle of a plain black canvas (room for a title above it).
     With backdrop="blur" the space around it is a dimmed, blurred copy of the picture instead."""
@@ -193,11 +208,12 @@ def _compose_letterbox(frame: np.ndarray, out_w: int, out_h: int, backdrop: str 
 
 
 def layout_look(mode: str, design: dict | None) -> tuple[dict | None, bool]:
-    """The whole-screen-on-black layout shows the hook as a white title in the black space above the picture,
-    for the whole clip. Anything the user set in the designer still wins. Returns (design, title_all_clip)."""
-    if mode != "letterbox":
+    """The whole-screen-on-black and the squeezed layouts show the hook as a white title in the black space above the picture,
+    for the whole clip. In the squeezed layout the picture is large, so the captions sit over the middle of it. Anything the user
+    set in the designer still wins. Returns (design, title_all_clip)."""
+    if mode not in ("letterbox", "squash"):
         return design, False
-    look = {"hook_bg": "#000000", "hook_color": "#FFFFFF", "hook_position": "top", **(design or {})}
+    look = {"hook_bg": "#000000", "hook_color": "#FFFFFF", "hook_position": "top", **({"position": "middle"} if mode == "squash" else {}), **(design or {})}
     return look, True
 
 
@@ -292,6 +308,12 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
                         z = float(zooms[min(written, len(zooms) - 1)]) if len(zooms) else 1.0
                         if plan.mode == "letterbox":
                             out = _compose_letterbox(frame, out_w, out_h, opts.backdrop)
+                            if z > 1.001:
+                                zw, zh = int(out_w / z), int(out_h / z)
+                                zx, zy = (out_w - zw) // 2, (out_h - zh) // 2
+                                out = cv2.resize(out[zy:zy + zh, zx:zx + zw], (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+                        elif plan.mode == "squash":
+                            out = _compose_squash(frame, out_w, out_h)
                             if z > 1.001:
                                 zw, zh = int(out_w / z), int(out_h / z)
                                 zx, zy = (out_w - zw) // 2, (out_h - zh) // 2

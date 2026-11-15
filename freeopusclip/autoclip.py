@@ -20,6 +20,7 @@ RECIPES = [
     ("B", {"reframe": "letterbox", "zoom": "off", "grade": "off", "caption_style": "pop"}),
     ("C", {"reframe": "fit", "zoom": "off", "grade": "vivid", "caption_style": "pop"}),
     ("D", {"reframe": "center", "zoom": "off", "grade": "cinematic", "caption_style": "minimal"}),
+    ("E", {"reframe": "squash", "zoom": "off", "grade": "vivid", "caption_style": "pop"}),     # only used with --keep 5 or more
 ]
 
 

@@ -54,7 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--llm-model", help="model name (ollama: auto-picks an installed one)")
     p.add_argument("--llm-base-url", help="API base URL (for --llm openai, or a remote Ollama)")
     p.add_argument("--llm-api-key", help="API key (or set GROQ_API_KEY etc.)")
-    p.add_argument("--reframe", default="auto", choices=["auto", "face", "action", "center", "fit", "letterbox"],
+    p.add_argument("--reframe", default="auto", choices=["auto", "face", "action", "center", "fit", "letterbox", "squash"],
                    help="auto = follow the speaker's face, or blurred 'fit' layout if no face")
     p.add_argument("--size", type=_size, default=(1080, 1920), help="output size (default 1080x1920)")
     p.add_argument("--caption-style", default="pop", choices=[*STYLES, "none"])
