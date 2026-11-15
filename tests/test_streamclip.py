@@ -604,3 +604,60 @@ def test_live_state_says_why_a_stream_is_not_live(monkeypatch):
     Fake.error = "ERROR: [youtube] abc: Sign in to confirm you're not a bot"
     state, _, note = sc.live_state("https://youtube.com/watch?v=abc")
     assert state == "error" and "not a robot" in note and "YouTube login" in note and "ERROR" not in note
+
+
+# ---------------------------------------------------------------- the whole past of a live stream
+def test_the_past_download_asks_yt_dlp_for_live_from_start_and_the_helper_script_fails_cleanly(tmp_path):
+    cmd = sc.past_command("https://www.youtube.com/watch?v=abc", tmp_path / "past", 720, {"js_runtimes": {"deno": {}}})
+    opts = json.loads(cmd[3])
+    assert opts["live_from_start"] and opts["nopart"] and "height<=720" in opts["format"] and opts["js_runtimes"] == {"deno": {}}
+    cmd = sc.past_command("http://127.0.0.1:9/nothing", tmp_path / "past", 720, {"socket_timeout": 3, "retries": 0, "fragment_retries": 0, "extractor_retries": 0})
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 1 and "ERROR" in r.stderr
+
+
+FAKE_PAST = '''
+import json, sys, time
+stem = sys.argv[1]
+n = 40                                    # the stream already had 40 pieces when the download began
+for i in range(1, 60):
+    for name in (".f136.mp4", ".f140.m4a"):
+        open(stem + name, "ab").write(b"x" * 1000)
+        print(json.dumps({"i": i, "n": n if i < 45 else i, "f": stem + name, "b": i * 1000}), flush=True)
+    time.sleep(0.05)
+time.sleep(60)
+'''
+
+
+def test_the_past_download_reports_how_far_it_is_and_when_the_past_is_done(tmp_path):
+    script = tmp_path / "fake_past.py"
+    script.write_text(FAKE_PAST)
+    work = tmp_path / "past"
+    pd = sc.PastDownload("https://x", work, cmd=[sys.executable, str(script), str(work / "past")])
+    try:
+        t0 = time.time()
+        seen = []
+        while not pd.done() and time.time() - t0 < 30:
+            seen.append(pd.fraction())
+            time.sleep(0.05)
+        assert pd.done() and pd.goal == 40 and pd.fraction() >= 0.97
+        assert seen == sorted(seen) and any(0 < f < 1 for f in seen)               # it rose from 0 towards 1
+        assert len(pd.files()) == 2 and pd.size() > 0 and pd.alive()
+    finally:
+        pd.discard()
+    assert not pd.alive() and pd.files() == []
+
+
+@needs_ffmpeg
+def test_picture_and_sound_files_are_joined_into_one_playable_file(tmp_path):
+    v, a = tmp_path / "past.f136.mp4", tmp_path / "past.f140.m4a"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=4", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-movflags", "frag_keyframe+empty_moov", str(v)], check=True)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=300:duration=4", "-c:a", "aac", "-movflags", "frag_keyframe+empty_moov", str(a)], check=True)
+    out = sc.merge_past([a, v], tmp_path)                                         # the order of the two files must not matter
+    kinds = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout.split()
+    assert out.name == "past.mp4" and sorted(kinds) == ["audio", "video"] and abs(sc.probe_duration(str(out)) - 4.0) < 0.6
+    with pytest.raises(RuntimeError):
+        sc.merge_past([], tmp_path)
+    with pytest.raises(RuntimeError):
+        sc.merge_past([tmp_path / "missing.mp4"], tmp_path)

@@ -19,6 +19,8 @@ from ..highlights import Clip
 
 MAX_WATCHES = 3
 MIN_FREE_BYTES = 2 * 1024 ** 3     # a recording is stopped when the disk has less than this left
+WHOLE_STREAM = 1000        # the look back value (minutes) that means "from the very start of the stream"
+MAX_MISSED_MOMENTS = 40    # how many moments a whole-stream look back keeps (the strongest)
 MAX_RETRIES = 5            # how many times in a row a dropped recording is reconnected before giving up
 
 
@@ -53,6 +55,8 @@ class StreamWatches:
         self._checks: dict[str, tuple[str, str, float]] = {}      # url -> (state, note, when) of the last check, so the card can say why it waits
         self.is_live = self._check_live
         self.start_recorder = lambda url, work, quality, log, lookback=0.0: sc.start_recording(url, work, quality, log, extra=self._ytdlp_extra(), lookback=lookback)
+        self.start_past = lambda url, work, quality: sc.PastDownload(url, work, quality, self._ytdlp_extra())      # the stream from its very start
+        self.merge_past = sc.merge_past
         self.scan_sound = lambda video, limit: loudness_per_second(video, 0, limit)           # dB for each second of the first `limit` seconds
         self.find_recording = sc.find_recording
         self.chat_source = self._chat_loop
@@ -89,7 +93,7 @@ class StreamWatches:
         w = {"id": wid, "url": url, "name": (name or channel_name(url))[:60], "auto_name": auto_name, "status": "waiting", "message": "Waiting for it to go live...",
              "started": time.time(), "project": None, "moments": [], "sensitivity": int(sensitivity), "autoclip": int(autoclip),
              "buildup": max(5, min(600, int(buildup))), "auto_export": bool(auto_export), "quality": int(quality),
-             "size": 0, "free": 0, "lookback": max(0, min(720, int(lookback))), "back": {"state": "off", "text": "", "pct": 0},
+             "size": 0, "free": 0, "lookback": max(0, min(WHOLE_STREAM, int(lookback))), "back": {"state": "off", "text": "", "pct": 0},
              "stop": threading.Event(), "watcher": None, "lock": threading.RLock(), "log": [], "parts": [],
              "chat": {"state": "none", "text": ""}, "chat_count": 0}
         with self._lock:
@@ -183,7 +187,7 @@ class StreamWatches:
         return pid
 
     def _add_clip(self, w: dict, plan: dict) -> None:
-        pid = w["project"]
+        pid = plan.get("project") or w["project"]                 # moments from before the watch began live in their own project
         if plan.get("source") == "video":
             title = f"{w['name']}: loud moment, {plan.get('label', sc.hms(plan['time']))}"
             reason = f"Before you joined: the sound got {plan['ratio']:.0f} dB louder than the stream's normal level ({plan.get('label', '')}). Rating {plan['rating']}."
@@ -302,7 +306,7 @@ class StreamWatches:
             work = self.store.root / "streams" / w["id"] / (f"part{part}" if part > 1 else "")
             self._log(w, "It is live: recording ..." if part == 1 else f"Reconnecting to the live stream (part {part}) ...")
             try:
-                lookback = w["lookback"] * 60.0 if part == 1 else 0.0                 # only the first part looks back; a reconnect carries on live
+                lookback = w["lookback"] * 60.0 if part == 1 and w["lookback"] < WHOLE_STREAM else 0.0                 # only the first part looks back; a reconnect carries on live
                 if lookback:
                     rec = self.start_recorder(w["url"], work, w["quality"], lambda t: self._log(w, t), lookback=lookback)
                 else:
@@ -352,7 +356,9 @@ class StreamWatches:
             w["watcher"] = watcher
             w["status"], w["message"] = "recording", "Recording and watching chat"
             preroll = float(getattr(rec, "preroll", 0.0) or 0.0)
-            if preroll > 0:                                                       # the file starts before we joined: look at that part too
+            if part == 1 and w["lookback"] >= WHOLE_STREAM:                       # the whole stream, from its start, in a separate download
+                threading.Thread(target=self._look_back_all, args=(w, watcher, part_stop), daemon=True).start()
+            elif preroll > 0:                                                       # the file starts before we joined: look at that part too
                 joined = self.clock()
                 watcher.behind = lambda now, rec_len: rec_len < preroll + (now - joined) - 90      # still catching up with the live stream
                 threading.Thread(target=self._look_back, args=(w, watcher, video, rec, preroll, part_stop), daemon=True).start()
@@ -433,12 +439,67 @@ class StreamWatches:
             with w["lock"]:
                 done = watcher.add_backlog(plans)
                 self._sync_moments(w)
+            limited = getattr(rec, "window", 0.0) and getattr(rec, "window", 0.0) < w["lookback"] * 60 * 0.9
             w["back"] = {"state": "done", "pct": 100, "text": (
                 f"Found {len(plans)} moment{'' if len(plans) == 1 else 's'} in the {ago(preroll)} before you joined"
-                + (f" and clipped {len(done)}." if done else ".") if plans else f"Nothing stood out in the {ago(preroll)} before you joined.")}
+                + (f" and clipped {len(done)}." if done else ".") if plans else f"Nothing stood out in the {ago(preroll)} before you joined.")
+                + (f" YouTube only lets this stream be rewound about {ago(rec.window)}. To look further back, choose \"The whole stream\"." if limited else "")}
         except Exception as e:  # noqa: BLE001 - looking back is a bonus: it must never end the live watch
             w["back"] = {"state": "failed", "pct": 0, "text": f"Could not look back: {str(e)[:150]}"}
             self._log(w, "Look back failed: " + str(e)[:200])
+
+    def _look_back_all(self, w: dict, watcher, part_stop) -> None:
+        """Look back at the WHOLE stream: download it from its very start in a separate download (YouTube only lets the normal recording
+        rewind a few minutes), join picture and sound, find the loud moments, and put the clips in their own project."""
+        past, work = None, self.store.root / "streams" / w["id"] / "past"
+        try:
+            w["back"] = {"state": "rewinding", "text": "Starting the download of the stream from its very start ...", "pct": 0}
+            past = self.start_past(w["url"], work, w["quality"])
+            self._log(w, "Downloading the whole stream from its start (this can take a while and use many GB) ...")
+            while not part_stop.is_set():
+                w["back"] = {"state": "rewinding", "pct": int(past.fraction() * 99),
+                             "text": f"Downloading the stream from its very start ... {past.size() / 1e9:.1f} GB so far."}
+                if past.done():
+                    break
+                free = shutil.disk_usage(work).free
+                if free < self.min_free:
+                    raise RuntimeError(f"only {free / 1e9:.1f} GB of space is left on this computer")
+                if not past.alive():
+                    raise RuntimeError("the download stopped. " + (past.error() or "No reason was given."))
+                self.sleep(3)
+            if part_stop.is_set():
+                past.discard()                                                    # the watch ended first: half a download is no use
+                return
+            past.stop()
+            raw = past.files()
+            w["back"] = {"state": "merging", "text": "Putting the picture and sound together ...", "pct": 100}
+            out = self.merge_past(raw, work, lambda t: self._log(w, t))
+            for f in raw:
+                if Path(f) != Path(out):
+                    try:
+                        Path(f).unlink()
+                    except OSError:
+                        pass
+            duration = float(self.rec_duration(str(out)))
+            w["back"] = {"state": "scanning", "text": f"Listening to the {ago(duration)} before you joined ...", "pct": 100}
+            found = sc.find_loud_moments(self.scan_sound(str(out), None), min_score=min_score_for(w["sensitivity"]))
+            kept = sorted(found, key=lambda m: -m["rating"])[:MAX_MISSED_MOMENTS]
+            plans = sc.plan_clips(sorted(kept, key=lambda m: m["time"]), duration, lead=float(w["buildup"]), tail=12.0)
+            pid = self._make_project(w, str(out), f"{w['name']} (before you joined)")
+            for p in plans:
+                p.update(rec_start=p["start"], rec_end=p["end"], project=pid, label=f"{ago(duration - p['time'])} before you joined")
+            with w["lock"]:
+                done = watcher.add_backlog(plans)
+                self._sync_moments(w)
+            more = f" (the {len(kept)} strongest of {len(found)})" if len(found) > len(kept) else ""
+            w["back"] = {"state": "done", "pct": 100, "project": pid, "text": (
+                f"Looked through the whole {ago(duration)} before you joined: found {len(plans)} moment{'' if len(plans) == 1 else 's'}{more}"
+                + (f" and clipped {len(done)}." if done else ".") if plans else f"Looked through the whole {ago(duration)} before you joined: nothing stood out.")}
+        except Exception as e:  # noqa: BLE001 - looking back is a bonus: it must never end the live watch
+            w["back"] = {"state": "failed", "pct": 0, "text": f"Could not look back at the whole stream: {str(e)[:220]}"}
+            self._log(w, "Whole-stream look back failed: " + str(e)[:300])
+            if past is not None:
+                past.discard()
 
     def _still_live(self, w: dict) -> bool:
         try:

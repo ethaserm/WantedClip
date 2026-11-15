@@ -685,6 +685,131 @@ def start_recording(url: str, work: Path, quality: int, log, extra: dict | None 
     return rec
 
 
+# ------------------------------------------------------------------------------------------------ the whole past of a live stream
+
+_PAST_SCRIPT = (
+    "import json, sys\n"
+    "import yt_dlp\n"
+    "opts = json.loads(sys.argv[1])\n"
+    "if isinstance(opts.get('cookiesfrombrowser'), list):\n"
+    "    opts['cookiesfrombrowser'] = tuple(opts['cookiesfrombrowser'])\n"
+    "def hook(d):\n"
+    "    if d.get('status') == 'downloading':\n"
+    "        print(json.dumps({'i': d.get('fragment_index'), 'n': d.get('fragment_count'), 'f': str(d.get('tmpfilename') or d.get('filename') or ''),\n"
+    "                          'b': d.get('downloaded_bytes')}), flush=True)\n"
+    "opts['progress_hooks'] = [hook]\n"
+    "try:\n"
+    "    with yt_dlp.YoutubeDL(opts) as y:\n"
+    "        y.download([sys.argv[2]])\n"
+    "except Exception as e:\n"
+    "    print('ERROR: ' + str(e), file=sys.stderr)\n"
+    "    sys.exit(1)\n"
+)
+
+
+def past_command(url: str, stem: Path, quality: int, extra: dict | None = None) -> list[str]:
+    """The command that makes yt-dlp download a live stream from its very beginning (its "live from start" mode) into <stem>.f<id>.<ext>
+    files, one for the picture and one for the sound. It keeps going until the stream ends, so the caller stops it."""
+    opts = {"live_from_start": True, "noplaylist": True, "quiet": True, "no_warnings": True, "nopart": True, "outtmpl": str(stem),
+            "format": f"bv*[vcodec^=avc1][height<={quality}]+ba[ext=m4a]/bv*[height<={quality}]+ba/b[height<={quality}]/b",
+            "socket_timeout": 30, "fragment_retries": 10, "retries": 10, **(extra or {})}
+    return [sys.executable, "-c", _PAST_SCRIPT, json.dumps(opts), url]
+
+
+class PastDownload:
+    """yt-dlp downloading a live stream from its start. Progress comes from its output: for each file, how many pieces are done; the
+    goal is the number of pieces the stream already had when this began (everything after that is what the live recording covers)."""
+
+    def __init__(self, url: str, work: Path, quality: int = 720, extra: dict | None = None, cmd: list[str] | None = None):
+        import threading
+        self.work = Path(work)
+        self.work.mkdir(parents=True, exist_ok=True)
+        for old in self.work.glob("past*"):
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        self.progress: dict[str, tuple[int, int]] = {}          # file -> (pieces done, pieces the stream had)
+        self.goal: int | None = None
+        self.log_path = self.work / "past_ytdlp.log"
+        with open(self.log_path, "wb") as err:
+            self.proc = subprocess.Popen(cmd or past_command(url, self.work / "past", quality, extra), stdout=subprocess.PIPE,
+                                         stderr=err, stdin=subprocess.DEVNULL, text=True, errors="replace")
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        for line in self.proc.stdout:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            i, n, f = d.get("i"), d.get("n"), str(d.get("f") or "")
+            if isinstance(i, int) and f:
+                if self.goal is None and isinstance(n, int) and n > 0:
+                    self.goal = n
+                self.progress[f] = (i, n if isinstance(n, int) else 0)
+
+    def fraction(self) -> float:
+        """0 to 1: how much of the past is downloaded (the slowest file counts)."""
+        if not self.goal or not self.progress:
+            return 0.0
+        return max(0.0, min(1.0, min(i for i, _ in self.progress.values()) / self.goal))
+
+    def done(self) -> bool:
+        return bool(self.goal) and len(self.progress) >= 1 and min(i for i, _ in self.progress.values()) >= self.goal - 1
+
+    def alive(self) -> bool:
+        return self.proc.poll() is None
+
+    def error(self) -> str:
+        try:
+            tail = self.log_path.read_text(errors="replace")[-300:]
+        except OSError:
+            tail = ""
+        return re.sub(r"\x1b\[[0-9;]*m", "", tail).replace("ERROR:", "").strip()
+
+    def files(self) -> list[Path]:
+        return sorted(f for f in self.work.glob("past*") if f.is_file() and f.suffix not in (".log", ".ytdl", ".json") and f.name != self.log_path.name)
+
+    def size(self) -> int:
+        return sum(f.stat().st_size for f in self.files())
+
+    def stop(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=10)
+            except Exception:  # noqa: BLE001
+                self.proc.kill()
+
+    def discard(self) -> None:
+        self.stop()
+        for f in self.files():
+            try:
+                f.unlink()
+            except OSError:
+                pass
+
+
+def merge_past(files: list[Path], out_dir: Path, log=lambda t: None) -> Path:
+    """Put the downloaded picture and sound files together into one playable file, without re-encoding. Returns its path."""
+    files = [Path(f) for f in files]
+    if not files:
+        raise RuntimeError("nothing was downloaded")
+    ext = ".mkv" if any(f.suffix.lower() == ".webm" for f in files) else ".mp4"
+    out = Path(out_dir) / ("past" + ext)
+    cmd = ["ffmpeg", "-y", "-v", "error", "-nostdin"]
+    for f in files:
+        cmd += ["-i", str(f)]
+    for i in range(len(files)):
+        cmd += ["-map", str(i)]
+    cmd += ["-c", "copy"] + (["-movflags", "+faststart"] if ext == ".mp4" else []) + [str(out)]
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+    if r.returncode != 0 or not out.is_file() or out.stat().st_size == 0:
+        raise RuntimeError("could not join the picture and sound: " + (r.stderr or "").strip()[-200:])
+    return out
+
+
 class ChatUnavailable(Exception):
     """The live chat could not be read. `permanent` means trying again will not help (the chat helper is not installed)."""
 

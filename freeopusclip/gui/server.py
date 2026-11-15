@@ -788,7 +788,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             w = st.start(url, name=str(body.get("name") or "").strip(), sensitivity=num("sensitivity", 50, 95, 75),
                          autoclip=num("autoclip", 0, 100, 60), buildup=num("buildup", 5, 600, 15),
-                         auto_export=bool(body.get("auto_export")), lookback=num("lookback", 0, 720, 0))
+                         auto_export=bool(body.get("auto_export")), lookback=num("lookback", 0, 1000, 0))
         except ValueError as e:
             raise ApiError(400, str(e))
         self._json(w, 201)

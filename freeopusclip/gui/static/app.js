@@ -1384,7 +1384,7 @@ function chatLine(w) {
   if (w.status === 'recording' && c.state === 'connected' && n === 0 && w.elapsed > 120) return h('div', { class: 'hint warn' }, 'Chat is connected but no messages have come through yet.');
   return h('div', { class: 'hint' }, w.status === 'recording' && c.state === 'connecting' ? 'Connecting to the chat ...' : `Chat: ${n.toLocaleString()} message${n === 1 ? '' : 's'} read`);
 }
-const LOOKBACKS = [[0, 'Off: only watch from now on'], [30, 'The last 30 minutes'], [60, 'The last hour'], [120, 'The last 2 hours'], [240, 'The last 4 hours'], [720, 'As far back as it goes']];
+const LOOKBACKS = [[0, 'Off: only watch from now on'], [15, 'The last 15 minutes (quick)'], [60, 'The last hour, as far as the stream allows'], [1000, 'The whole stream, from its very start (a big download: several GB, can take a long time)']];
 const STREAM_STATUS = { waiting: ['Waiting for it to go live...', ''], recording: ['Recording and watching chat', 'good'], stopping: ['Finishing up...', ''], stopped: ['Stopped', ''], error: ['Problem', 'bad'] };
 function streamsView() {
   let dead = false, timer = null, watches = [], known = new Set();
@@ -1399,7 +1399,7 @@ function streamsView() {
   const sens = slider('Sensitivity', 50, 95, 75, 'Higher flags more moments. Lower flags only the big ones.');
   const auto = slider('Clip by itself above a rating of', 0, 100, 60, 'Moments rated higher than this become clips automatically. The rest are only flagged: you press "Clip it" on the ones you like.');
   const build = selectField('Build-up kept before the moment', BUILDUPS, 15, () => {}, 'Chat reacts after something happens, so the clip starts before the chat began to climb.');
-  const look = selectField('If the stream is already live, look back at what I missed', LOOKBACKS, 60, () => {}, 'It goes back, downloads the part you missed and finds its loudest moments (YouTube keeps no old chat, so this goes by sound). Only works on streams that allow rewinding.');
+  const look = selectField('If the stream is already live, look back at what I missed', LOOKBACKS, 15, () => {}, 'It goes back, downloads the part you missed and finds its loudest moments (YouTube keeps no old chat, so this goes by sound). A normal rewind only reaches back a few minutes; "the whole stream" downloads it all from the start. Only works on streams that allow rewinding.');
   const exportAuto = h('div', { class: 'field' }, toggle('Export every clip by itself (uses your export settings)', false, () => {}));
   const list = h('div');
   const start = h('button', { class: 'btn primary', onclick: async () => {
@@ -1438,6 +1438,7 @@ function streamsView() {
       w.log && w.log.length ? h('details', { class: 'more' }, h('summary', {}, 'What happened'), ...w.log.map((t) => h('div', { class: 'hint' }, t))) : null,
       h('div', { class: 'dl-actions' },
         w.project ? h('a', { class: 'btn small primary', href: '#/p/' + w.project }, icon('scissors', 14), w.parts && w.parts.length > 1 ? 'Open the latest clips' : 'Open the clips') : null,
+        w.back && w.back.project ? h('a', { class: 'btn small', href: '#/p/' + w.back.project }, 'Open the earlier part') : null,
         ...((w.parts || []).length > 1 ? w.parts.slice(0, -1).map((p, i) => h('a', { class: 'btn small', href: '#/p/' + p.project }, 'Part ' + (i + 1))) : []),
         w.status === 'recording' ? h('button', { class: 'btn small', onclick: async () => { try { await api('POST', `/api/streams/${w.id}/clip-now`, {}); await load(); toast('Clipped the last 45 seconds.'); } catch (e) { toast(e.message, true); } } }, 'Clip now') : null,
         active ? h('button', { class: 'btn small', onclick: () => api('POST', `/api/streams/${w.id}/stop`, {}).then(load).catch((e) => toast(e.message, true)) }, 'Stop') : null,

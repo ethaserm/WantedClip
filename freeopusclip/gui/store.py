@@ -220,7 +220,7 @@ class Store:
             streams = (self.root / "streams").resolve()
             if f is None or streams not in f.parents:
                 return
-            for name in {f.name, "stream.ts", "stream.mp4", "ffmpeg.log"}:
+            for name in {f.name, "stream.ts", "stream.mp4", "ffmpeg.log", "past.mp4", "past.mkv", "past_ytdlp.log"}:
                 try:
                     (f.parent / name).unlink()
                 except OSError:

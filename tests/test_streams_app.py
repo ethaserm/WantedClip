@@ -434,7 +434,7 @@ def test_a_failed_look_back_never_stops_the_live_watch(api, recording, monkeypat
 def test_the_look_back_option_is_checked(api, recording, monkeypatch):
     sw, procs, asked = look_back_watch(api, recording, monkeypatch, preroll=0.0, window=0.0)
     code, w, _ = api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 99999})
-    assert code == 201 and w["lookback"] == 720
+    assert code == 201 and w["lookback"] == 1000
     api.call("POST", f"/api/streams/{w['id']}/stop", {})
     wait_for(lambda: watches(api)[0]["status"] == "stopped")
     api.call("DELETE", f"/api/streams/{w['id']}")
@@ -499,3 +499,138 @@ def test_a_finished_recording_keeps_only_the_mp4_and_deleting_the_project_remove
     assert mine.exists()
     store.delete(p["id"])
     assert not (work / "stream.mp4").exists() and not work.exists()
+
+
+class FakePast:
+    """Stands in for the yt-dlp download of the whole past: climbs from 0 to done, then the 'merged' file is the test recording."""
+
+    def __init__(self, work, steps=3, die=False):
+        self.work, self.steps, self.die, self.n, self.stopped, self.discarded = work, steps, die, 0, False, False
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "past.f136.mp4").write_bytes(b"v" * 500)
+        (work / "past.f140.m4a").write_bytes(b"a" * 100)
+
+    def fraction(self):
+        self.n += 1
+        return min(1.0, self.n / self.steps)
+
+    def done(self):
+        return self.n >= self.steps and not self.die
+
+    def alive(self):
+        return not (self.die and self.n >= self.steps) and not self.stopped
+
+    def error(self):
+        return "ERROR: [youtube] Sign in to confirm you're not a bot" if self.die else ""
+
+    def files(self):
+        return sorted(f for f in self.work.glob("past*") if f.is_file())
+
+    def size(self):
+        return sum(f.stat().st_size for f in self.files())
+
+    def stop(self):
+        self.stopped = True
+
+    def discard(self):
+        self.stopped = self.discarded = True
+        for f in self.files():
+            f.unlink()
+
+
+def whole_stream_watch(api, recording, monkeypatch, die=False, hours=1.5):
+    from test_streamclip import fake_loudness
+    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: stop.wait(30) or 0)
+    sw, procs = fast_watch(api, recording)
+    made, asked = [], {}
+
+    def start(url, work, quality, log, lookback=0.0):
+        asked["lookback"] = lookback
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "stream.mp4").write_bytes(recording.read_bytes())
+        procs.append(FakeProc(threading.Event()))
+        return procs[-1]
+    sw.start_recorder = start
+    sw.start_past = lambda url, work, quality: made.append(FakePast(work, die=die)) or made[-1]
+
+    def merge(files, out_dir, log=None):
+        out = out_dir / "past.mp4"
+        out.write_bytes(recording.read_bytes())
+        return out
+    sw.merge_past = merge
+    seconds = int(hours * 3600)
+    sw.rec_duration = lambda video: float(seconds) if video.endswith("past.mp4") else 100.0
+    sw.scan_sound = lambda video, limit: fake_loudness(seconds, bursts=((600, 6, 16), (3000, 5, 14), (5000, 8, 20)))
+    sw.sleep = lambda s: time.sleep(0.01)
+    return sw, made, asked
+
+
+@needs_ffmpeg
+def test_the_whole_stream_look_back_downloads_the_past_and_puts_its_moments_in_their_own_project(api, recording, monkeypatch):
+    sw, made, asked = whole_stream_watch(api, recording, monkeypatch)
+    code, w, _ = api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 1000, "autoclip": 40, "buildup": 20})
+    assert code == 201 and w["lookback"] == 1000
+    done = wait_for(lambda: next((x for x in watches(api) if x["back"]["state"] == "done"), None))
+    assert asked["lookback"] == 0.0 and done["status"] == "recording"                    # the live recording itself does not rewind
+    assert done["back"]["project"] and done["back"]["project"] != done["project"]
+    assert "whole 1 h 30 min" in done["back"]["text"] and "found 3 moments" in done["back"]["text"]
+    vids = [m for m in done["moments"] if m["source"] == "video"]
+    assert len(vids) == 3 and all("before you joined" in m["time"] for m in vids)
+    past = api.app.store.get(done["back"]["project"])
+    assert past["title"].endswith("(before you joined)") and past["source"].endswith("past.mp4") and past["clips"]
+    assert any("loud moment" in c["title"] for c in past["clips"]) and not api.app.store.get(done["project"])["clips"]
+    assert made[0].stopped and [f.name for f in made[0].files()] == ["past.mp4"]            # the raw halves were cleaned up
+    api.call("POST", f"/api/streams/{done['id']}/stop", {})
+
+
+@needs_ffmpeg
+def test_a_flagged_moment_from_the_past_is_clipped_into_the_past_project(api, recording, monkeypatch):
+    sw, made, asked = whole_stream_watch(api, recording, monkeypatch)
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 1000, "autoclip": 100, "buildup": 20})   # nothing clips by itself
+    done = wait_for(lambda: next((x for x in watches(api) if x["back"]["state"] == "done"), None))
+    flagged = [m for m in done["moments"] if m["state"] == "flagged"]
+    assert flagged and not api.app.store.get(done["back"]["project"])["clips"]
+    assert api.call("POST", f"/api/streams/{done['id']}/moments/{flagged[0]['n']}/clip", {})[0] == 200
+    assert len(api.app.store.get(done["back"]["project"])["clips"]) == 1 and not api.app.store.get(done["project"])["clips"]
+    api.call("POST", f"/api/streams/{done['id']}/stop", {})
+
+
+@needs_ffmpeg
+def test_a_failed_whole_stream_download_says_why_and_leaves_the_live_watch_running(api, recording, monkeypatch):
+    sw, made, asked = whole_stream_watch(api, recording, monkeypatch, die=True)
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 1000})
+    w = wait_for(lambda: next((x for x in watches(api) if x["back"]["state"] == "failed"), None))
+    assert w["status"] == "recording" and "not a bot" in w["back"]["text"] and made[0].discarded and made[0].files() == []
+    api.call("POST", f"/api/streams/{w['id']}/stop", {})
+
+
+@needs_ffmpeg
+def test_stopping_the_watch_in_the_middle_of_the_big_download_throws_the_half_download_away(api, recording, monkeypatch):
+    sw, made, asked = whole_stream_watch(api, recording, monkeypatch)
+    sw.start_past = lambda url, work, quality: made.append(FakePast(work, steps=10 ** 9)) or made[-1]        # never finishes
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 1000})
+    w = wait_for(lambda: next((x for x in watches(api) if x["back"]["state"] == "rewinding" and "GB so far" in x["back"]["text"]), None))
+    api.call("POST", f"/api/streams/{w['id']}/stop", {})
+    wait_for(lambda: watches(api)[0]["status"] == "stopped")
+    wait_for(lambda: made[0].discarded)
+    assert made[0].files() == []
+
+
+@needs_ffmpeg
+def test_a_short_rewind_says_when_the_stream_only_allows_a_few_minutes(api, recording, monkeypatch):
+    from test_streamclip import fake_loudness
+    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: stop.wait(30) or 0)
+    sw, procs = fast_watch(api, recording)
+
+    def start(url, work, quality, log, lookback=0.0):
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "stream.mp4").write_bytes(recording.read_bytes())
+        procs.append(RewoundProc(threading.Event(), 900.0, 900.0))                   # asked for an hour, the stream allows 15 minutes
+        return procs[-1]
+    sw.start_recorder = start
+    sw.rec_duration = lambda video: 1000.0
+    sw.scan_sound = lambda video, limit: fake_loudness(int(limit))
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 60})
+    w = wait_for(lambda: next((x for x in watches(api) if x["back"]["state"] == "done"), None))
+    assert "only lets this stream be rewound about 15 min" in w["back"]["text"] and "whole stream" in w["back"]["text"]
+    api.call("POST", f"/api/streams/{w['id']}/stop", {})
