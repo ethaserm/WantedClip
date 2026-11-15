@@ -376,6 +376,11 @@ class LiveWatcher:
         elapsed = now - self.t0
         if elapsed < self.warmup and not final:
             return []
+        if not -3600 < elapsed < 3 * 86400:                  # the computer's clock and the chat's timestamps disagree by far too much
+            if not getattr(self, "_skew_told", False):
+                self._skew_told = True
+                self.log("! The chat's time stamps and this computer's clock are far apart. Check the computer's date and time.")
+            return []
         found = find_spikes(self.chat, elapsed, bin_s=self.bin_s, min_gap_s=self.min_gap, min_score=self.min_score, causal=True)
         for sp in found:
             ready = final or sp["time"] + self.tail + self.bin_s <= elapsed
@@ -554,10 +559,117 @@ class ChatUnavailable(Exception):
         self.permanent = permanent
 
 
-def read_chat(url: str, add, stop, log=lambda text: None, on_open=None) -> int:
-    """Read live chat (chat-downloader: YouTube and Twitch) and call add(wall_time, text, author) for every message, until the
-    chat ends or `stop` is set. Returns how many messages arrived. Raises ChatUnavailable, with a readable reason, when the chat
-    helper is missing or the chat could not be opened."""
+def is_youtube(url: str) -> bool:
+    return bool(re.search(r"(?:youtube\.com|youtu\.be)/", url))
+
+
+_RENDERERS = ("liveChatTextMessageRenderer", "liveChatPaidMessageRenderer", "liveChatMembershipItemRenderer")
+
+
+def parse_yt_chat_line(line) -> list[tuple[float, str, str]]:
+    """One line of yt-dlp's live chat file as [(wall clock seconds, text, author)]. Understands both the live form (each action
+    wrapped like a replay) and the plain form; anything else (tickers, banners, garbage) gives []."""
+    try:
+        obj = json.loads(line)
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(obj, dict):
+        return []
+    wrapped = obj.get("replayChatItemAction")
+    actions = wrapped.get("actions", []) if isinstance(wrapped, dict) else [obj]
+    out = []
+    for a in actions:
+        item = ((a.get("addChatItemAction") or {}).get("item") or {}) if isinstance(a, dict) else {}
+        for key in _RENDERERS:
+            r = item.get(key)
+            if not isinstance(r, dict):
+                continue
+            try:
+                wall = int(r["timestampUsec"]) / 1e6
+            except (KeyError, ValueError, TypeError):
+                continue
+            author = r.get("authorName") or {}
+            out.append((wall, _runs(r.get("message")), str(author.get("simpleText", "")) if isinstance(author, dict) else ""))
+    return out
+
+
+_YTDLP_CHAT_SCRIPT = (
+    "import json, sys\n"
+    "import yt_dlp\n"
+    "opts = json.loads(sys.argv[1])\n"
+    "if isinstance(opts.get('cookiesfrombrowser'), list):\n"
+    "    opts['cookiesfrombrowser'] = tuple(opts['cookiesfrombrowser'])\n"
+    "try:\n"
+    "    with yt_dlp.YoutubeDL(opts) as y:\n"
+    "        y.download([sys.argv[2]])\n"
+    "except Exception as e:\n"
+    "    print('ERROR: ' + str(e), file=sys.stderr)\n"
+    "    sys.exit(1)\n"
+)
+
+
+def ytdlp_chat_command(url: str, stem: Path, extra: dict | None = None) -> list[str]:
+    """The command that makes yt-dlp write a YouTube stream's live chat to <stem>.live_chat.json for as long as the stream runs.
+    (yt-dlp is kept up to date for YouTube's changes; the separate chat helper is not.)"""
+    opts = {"skip_download": True, "writesubtitles": True, "subtitleslangs": ["live_chat"], "outtmpl": str(stem), "nopart": True,
+            "noplaylist": True, "quiet": True, "no_warnings": True, "socket_timeout": 30, **(extra or {})}
+    return [sys.executable, "-c", _YTDLP_CHAT_SCRIPT, json.dumps(opts), url]
+
+
+def read_chat_ytdlp(url: str, add, stop, log=lambda text: None, on_open=None, work=None, extra=None) -> int:
+    """Read a YouTube live chat through yt-dlp: it writes the chat to a file as it arrives, and this follows that file.
+    Returns how many messages arrived. Raises ChatUnavailable if yt-dlp ended without producing any chat."""
+    import subprocess
+    import tempfile
+    work = Path(work) if work else Path(tempfile.mkdtemp(prefix="freeopusclip_chat_"))
+    work.mkdir(parents=True, exist_ok=True)
+    for old in work.glob("chat*live_chat*"):
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    err_path = work / "chat_ytdlp.log"
+    with open(err_path, "wb") as err:
+        proc = subprocess.Popen(ytdlp_chat_command(url, work / "chat", extra), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err)
+    pos, buf, n, opened = 0, b"", 0, False
+    try:
+        while True:
+            finished = proc.poll() is not None                       # check first, so the last lines are still read after it exits
+            files = sorted(work.glob("chat*live_chat*"))
+            if files:
+                if not opened:
+                    opened = True
+                    if on_open:
+                        on_open()
+                with open(files[0], "rb") as f:
+                    f.seek(pos)
+                    data = f.read()
+                pos += len(data)
+                *lines, buf = (buf + data).split(b"\n")
+                for line in lines:
+                    for wall, text, author in parse_yt_chat_line(line):
+                        add(wall, text, author)
+                        n += 1
+            if finished or stop.is_set():
+                break
+            stop.wait(1.0)
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except Exception:  # noqa: BLE001
+                proc.kill()
+    if not opened and not stop.is_set():
+        tail = err_path.read_text(errors="replace")[-300:] if err_path.exists() else ""
+        tail = re.sub(r"\x1b\[[0-9;]*m", "", tail).replace("ERROR:", "").strip()
+        raise ChatUnavailable("YouTube would not give the chat" + (f": {tail}" if tail else " (this stream may have chat turned off)."))
+    return n
+
+
+def read_chat_helper(url: str, add, stop, log=lambda text: None, on_open=None) -> int:
+    """Read live chat with the chat-downloader helper (works for Twitch; for YouTube it is the fallback). Raises
+    ChatUnavailable, with a readable reason, when the helper is missing or the chat could not be opened."""
     import time
     try:
         from chat_downloader import ChatDownloader
@@ -584,10 +696,27 @@ def read_chat(url: str, add, stop, log=lambda text: None, on_open=None) -> int:
     return n
 
 
-def _chat_feed(url: str, watcher: LiveWatcher, stop, log) -> None:
+def read_chat(url: str, add, stop, log=lambda text: None, on_open=None, work=None, extra=None) -> int:
+    """Read live chat and call add(wall_time, text, author) for every message, until the chat ends or `stop` is set. Returns how
+    many messages arrived. YouTube goes through yt-dlp (the chat helper is the fallback); Twitch uses the chat helper.
+    Raises ChatUnavailable, with a readable reason, when the chat could not be opened."""
+    if not is_youtube(url):
+        return read_chat_helper(url, add, stop, log, on_open)
+    try:
+        return read_chat_ytdlp(url, add, stop, log, on_open, work, extra)
+    except ChatUnavailable as first:
+        try:
+            return read_chat_helper(url, add, stop, log, on_open)
+        except ChatUnavailable as second:
+            if second.permanent:                                     # no helper installed: the first reason is the useful one
+                raise first from second
+            raise ChatUnavailable(f"{first} Then the chat helper also failed: {second}") from second
+
+
+def _chat_feed(url: str, watcher: LiveWatcher, stop, log, work=None, extra=None) -> None:
     """Command-line use: read chat and hand every message to the watcher. When the chat ends the stream is over, so stop."""
     try:
-        read_chat(url, watcher.add, stop, log)
+        read_chat(url, watcher.add, stop, log, work=work, extra=extra)
     except ChatUnavailable as e:
         log(f"! {e}" + ("   Then run this again." if e.permanent else ""))
     except Exception as e:  # noqa: BLE001 - the chat connection ending is normal when a stream ends
@@ -631,7 +760,7 @@ def run_live(url: str, out_dir: Path, *, quality: int = 720, check: float = 15.0
         except Exception:  # noqa: BLE001
             return max(0.0, time.time() - started - 5)
     watcher.rec_duration = rec_len
-    threading.Thread(target=_chat_feed, args=(url, watcher, stop, log), daemon=True).start()
+    threading.Thread(target=_chat_feed, args=(url, watcher, stop, log, work / "chat", _ytdlp_extra()), daemon=True).start()
     log(f"Watching. First clips can appear after {int(watcher.warmup // 60)} minutes of chat. Press Ctrl+C to stop.")
     try:
         while not stop.is_set() and rec.poll() is None:

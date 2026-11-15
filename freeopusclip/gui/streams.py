@@ -197,7 +197,8 @@ class StreamWatches:
             got, reason = 0, ""
             try:
                 feed.note("connecting", "Connecting to the chat ...")
-                got = sc.read_chat(url, feed.add, stop, log, on_open=lambda: feed.note("connected", ""))
+                got = sc.read_chat(url, feed.add, stop, log, on_open=lambda: feed.note("connected", ""),
+                                    work=getattr(feed, "work", None), extra=self._ytdlp_extra())
                 reason = "The chat connection ended."
             except sc.ChatUnavailable as e:
                 reason = str(e)
@@ -310,7 +311,11 @@ class StreamWatches:
             w["watcher"] = watcher
             w["status"], w["message"] = "recording", "Recording and watching chat"
 
+            chat_dir = work / "chat"
+
             class Feed:                                                           # the chat thread talks to the watcher through a lock
+                work = chat_dir
+
                 def add(_self, wall, text="", author=""):
                     with w["lock"]:
                         w["chat_count"] += 1

@@ -1,6 +1,7 @@
 """Stream watches inside the app: wait for a channel to go live, record, watch chat, add clips to a project."""
 import json
 import subprocess
+import sys
 import threading
 import time
 
@@ -244,7 +245,7 @@ def test_a_chat_that_cannot_connect_does_not_stop_the_recording_and_the_card_say
     sw, procs = fast_watch(api, recording)
     attempts = []
 
-    def broken(url, add, stop, log=None, on_open=None):
+    def broken(url, add, stop, log=None, on_open=None, **kw):
         attempts.append(1)
         raise sc.ChatUnavailable("Could not open the chat: ChatDisabled: this stream has chat turned off")
     monkeypatch.setattr(sc, "read_chat", broken)
@@ -262,7 +263,7 @@ def test_a_chat_that_cannot_connect_does_not_stop_the_recording_and_the_card_say
 def test_a_missing_chat_helper_is_reported_and_the_recording_carries_on(api, recording, monkeypatch):
     sw, procs = fast_watch(api, recording)
 
-    def missing(url, add, stop, log=None, on_open=None):
+    def missing(url, add, stop, log=None, on_open=None, **kw):
         raise sc.ChatUnavailable("Live chat needs a one-time install of the chat helper (pip install chat-downloader).", permanent=True)
     monkeypatch.setattr(sc, "read_chat", missing)
     api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})
@@ -276,7 +277,7 @@ def test_a_chat_that_drops_reconnects_and_counts_the_messages(api, recording, mo
     sw, procs = fast_watch(api, recording)
     runs = []
 
-    def flaky(url, add, stop, log=None, on_open=None):
+    def flaky(url, add, stop, log=None, on_open=None, **kw):
         runs.append(1)
         if len(runs) == 1:
             raise RuntimeError("connection reset")
@@ -295,7 +296,7 @@ def test_a_chat_that_drops_reconnects_and_counts_the_messages(api, recording, mo
 @needs_ffmpeg
 def test_a_recording_that_drops_while_the_stream_is_live_is_reconnected_as_a_new_part(api, recording, monkeypatch):
     sw, procs = fast_watch(api, recording)
-    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None: stop.wait(30) or 0)
+    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: stop.wait(30) or 0)
     api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})
     wait_for(lambda: procs)
     wait_for(lambda: watches(api)[0]["status"] == "recording")
@@ -312,7 +313,7 @@ def test_a_recording_that_drops_while_the_stream_is_live_is_reconnected_as_a_new
 def test_a_recording_that_ends_with_the_stream_is_not_restarted(api, recording, monkeypatch):
     live = {"on": True}
     sw, procs = fast_watch(api, recording, live=lambda url: live["on"])
-    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None: stop.wait(30) or 0)
+    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: stop.wait(30) or 0)
     api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})
     wait_for(lambda: watches(api) and watches(api)[0]["status"] == "recording")
     live["on"] = False
@@ -324,7 +325,7 @@ def test_a_recording_that_ends_with_the_stream_is_not_restarted(api, recording, 
 @needs_ffmpeg
 def test_a_recording_that_keeps_dropping_gives_up_with_a_reason(api, recording, monkeypatch):
     sw, procs = fast_watch(api, recording)
-    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None: stop.wait(30) or 0)
+    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: stop.wait(30) or 0)
 
     def start(url, work, quality, log):
         work.mkdir(parents=True, exist_ok=True)
@@ -337,3 +338,18 @@ def test_a_recording_that_keeps_dropping_gives_up_with_a_reason(api, recording, 
     api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})
     w = wait_for(lambda: next((x for x in watches(api) if x["status"] == "error"), None))
     assert "keeps dropping" in w["message"] and len(procs) == st.MAX_RETRIES + 1
+
+
+@needs_ffmpeg
+def test_a_youtube_watch_reads_chat_through_yt_dlp_end_to_end(api, recording, monkeypatch, tmp_path):
+    from test_streamclip import FAKE_YTDLP
+    script = tmp_path / "fake_ytdlp.py"
+    script.write_text(FAKE_YTDLP)
+    monkeypatch.setattr(sc, "ytdlp_chat_command", lambda url, stem, extra=None: [sys.executable, str(script), str(stem), "run"])
+    monkeypatch.setattr(sc, "read_chat_helper", lambda *a, **k: (_ for _ in ()).throw(AssertionError("the helper must not be needed")))
+    sw, procs = fast_watch(api, recording)
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})
+    w = wait_for(lambda: next((x for x in watches(api) if x["chat"]["count"] >= 4), None))
+    assert w["status"] == "recording" and w["chat"]["state"] in ("connected", "connecting", "retrying")
+    api.call("POST", f"/api/streams/{w['id']}/stop", {})
+    assert wait_for(lambda: next((x for x in watches(api) if x["status"] == "stopped"), None))

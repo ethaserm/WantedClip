@@ -2,6 +2,10 @@
 import json
 import shutil
 import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -360,3 +364,123 @@ def test_check_live_returns_the_stream_title_or_nothing(monkeypatch):
     assert sc.check_live("https://twitch.tv/offline") == ""
     Fake.live = False
     assert sc.check_live("https://youtu.be/vod") == ""
+
+
+# ---------------------------------------------------------------- YouTube live chat through yt-dlp
+def _live_action(text, usec, author="viewer", wrapped=True):
+    action = {"addChatItemAction": {"item": {"liveChatTextMessageRenderer": {
+        "message": {"runs": [{"text": text}]}, "authorName": {"simpleText": author}, "timestampUsec": str(usec)}}}}
+    return {"replayChatItemAction": {"actions": [action]}, "videoOffsetTimeMsec": "1234", "isLive": True} if wrapped else action
+
+
+def test_one_line_of_yt_dlp_live_chat_is_understood():
+    line = json.dumps(_live_action("LOL that was insane", 1_700_000_000_500_000, "Sam"))
+    assert sc.parse_yt_chat_line(line) == [(1_700_000_000.5, "LOL that was insane", "Sam")]
+    assert sc.parse_yt_chat_line(json.dumps(_live_action("plain form", 1_700_000_001_000_000, wrapped=False))) == [(1_700_000_001.0, "plain form", "viewer")]
+    emoji = {"addChatItemAction": {"item": {"liveChatTextMessageRenderer": {"message": {"runs": [
+        {"text": "wow "}, {"emoji": {"shortcuts": [":fire:"]}}]}, "authorName": {"simpleText": "A"}, "timestampUsec": "1700000002000000"}}}}
+    assert sc.parse_yt_chat_line(json.dumps(emoji))[0][1] == "wow :fire:"
+    paid = {"addChatItemAction": {"item": {"liveChatPaidMessageRenderer": {"message": {"runs": [{"text": "take my money"}]}, "timestampUsec": "1700000003000000"}}}}
+    assert sc.parse_yt_chat_line(json.dumps(paid))[0][1] == "take my money"
+    for junk in ("", "not json", "[]", "{}", json.dumps({"addChatItemAction": {"item": {"liveChatTickerPaidMessageItemRenderer": {}}}}),
+                 json.dumps({"addChatItemAction": {"item": {"liveChatTextMessageRenderer": {"message": {"runs": [{"text": "x"}]}}}}})):   # no timestamp
+        assert sc.parse_yt_chat_line(junk) == []
+
+
+def test_the_yt_dlp_chat_command_asks_only_for_the_live_chat():
+    cmd = sc.ytdlp_chat_command("https://www.youtube.com/watch?v=abc", Path("/tmp/x/chat"), {"js_runtimes": {"deno": {}}, "cookiefile": "/c.txt"})
+    opts = json.loads(cmd[3])
+    assert cmd[0] == sys.executable and cmd[4] == "https://www.youtube.com/watch?v=abc"
+    assert opts["skip_download"] and opts["writesubtitles"] and opts["subtitleslangs"] == ["live_chat"] and opts["nopart"]
+    assert opts["outtmpl"].endswith("chat") and opts["js_runtimes"] == {"deno": {}} and opts["cookiefile"] == "/c.txt"
+
+
+def test_the_helper_script_runs_with_the_installed_yt_dlp_and_fails_cleanly(tmp_path):
+    cmd = sc.ytdlp_chat_command("http://127.0.0.1:9/nothing", tmp_path / "chat", {"socket_timeout": 3, "retries": 0, "extractor_retries": 0})
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 1 and "ERROR" in r.stderr                       # no traceback, no crash: a plain error line
+
+
+FAKE_YTDLP = '''
+import json, sys, time
+stem, mode = sys.argv[1], sys.argv[2]
+if mode == "fail":
+    print("ERROR: [youtube] abc: Sign in to confirm you're not a bot", file=sys.stderr)
+    sys.exit(1)
+out = open(stem + ".live_chat.json", "w", encoding="utf-8")
+for i in range(4):
+    a = {"addChatItemAction": {"item": {"liveChatTextMessageRenderer": {"message": {"runs": [{"text": "msg %d" % i}]},
+         "authorName": {"simpleText": "v"}, "timestampUsec": str(int(time.time() * 1e6) + i * 1000000)}}}}
+    out.write(json.dumps({"replayChatItemAction": {"actions": [a]}, "videoOffsetTimeMsec": "0"}) + "\\n")
+    out.flush()
+    time.sleep(0.3)
+if mode == "hang":
+    out.write('{"partial": ')                    # a half-written line must not break anything
+    out.flush()
+    time.sleep(60)
+'''
+
+
+@pytest.fixture
+def fake_ytdlp(tmp_path, monkeypatch):
+    script = tmp_path / "fake_ytdlp.py"
+    script.write_text(FAKE_YTDLP)
+
+    def use(mode):
+        monkeypatch.setattr(sc, "ytdlp_chat_command", lambda url, stem, extra=None: [sys.executable, str(script), str(stem), mode])
+    return use
+
+
+def test_youtube_chat_is_followed_while_yt_dlp_writes_it(tmp_path, fake_ytdlp):
+    fake_ytdlp("run")
+    got, opened = [], []
+    n = sc.read_chat_ytdlp("https://www.youtube.com/watch?v=abc", lambda w, t, a: got.append((w, t, a)), threading.Event(),
+                           on_open=lambda: opened.append(1), work=tmp_path / "chat")
+    assert n == 4 and opened == [1] and abs(got[0][0] - time.time()) < 60 and got[0][1:] == ("msg 0", "v") and got[3][1] == "msg 3"
+    assert got[3][0] > got[0][0] + 3.0                                  # time stamps come from the file, one second apart or more
+
+
+def test_stopping_ends_yt_dlp_quickly_even_in_the_middle_of_a_line(tmp_path, fake_ytdlp):
+    fake_ytdlp("hang")
+    stop, got = threading.Event(), []
+    threading.Timer(2.0, stop.set).start()
+    t0 = time.time()
+    n = sc.read_chat_ytdlp("https://www.youtube.com/watch?v=abc", lambda w, t, a: got.append(t), stop, work=tmp_path / "chat")
+    assert time.time() - t0 < 10 and n == 4 and got == ["msg 0", "msg 1", "msg 2", "msg 3"]
+
+
+def test_a_yt_dlp_failure_gives_a_plain_reason(tmp_path, fake_ytdlp):
+    fake_ytdlp("fail")
+    with pytest.raises(sc.ChatUnavailable) as e:
+        sc.read_chat_ytdlp("https://www.youtube.com/watch?v=abc", lambda *a: None, threading.Event(), work=tmp_path / "chat")
+    assert "not a bot" in str(e.value) and "ERROR" not in str(e.value) and not e.value.permanent
+
+
+def test_youtube_chat_falls_back_to_the_helper_and_twitch_goes_straight_to_it(monkeypatch):
+    calls = []
+
+    def ytdlp(*a, **k):
+        calls.append("ytdlp")
+        raise sc.ChatUnavailable("yt-dlp said no.")
+    monkeypatch.setattr(sc, "read_chat_ytdlp", ytdlp)
+    monkeypatch.setattr(sc, "read_chat_helper", lambda *a, **k: calls.append("helper") or 7)
+    assert sc.read_chat("https://www.youtube.com/watch?v=abc", lambda *a: None, threading.Event()) == 7 and calls == ["ytdlp", "helper"]
+    calls.clear()
+    assert sc.read_chat("https://www.twitch.tv/x", lambda *a: None, threading.Event()) == 7 and calls == ["helper"]
+    # both fail: both reasons are shown; a missing helper only shows the yt-dlp reason
+    monkeypatch.setattr(sc, "read_chat_helper", lambda *a, **k: (_ for _ in ()).throw(sc.ChatUnavailable("ParsingError: Unable to parse initial video data")))
+    with pytest.raises(sc.ChatUnavailable) as e:
+        sc.read_chat("https://www.youtube.com/watch?v=abc", lambda *a: None, threading.Event())
+    assert "yt-dlp said no" in str(e.value) and "Unable to parse" in str(e.value)
+    monkeypatch.setattr(sc, "read_chat_helper", lambda *a, **k: (_ for _ in ()).throw(sc.ChatUnavailable("install it", permanent=True)))
+    with pytest.raises(sc.ChatUnavailable) as e:
+        sc.read_chat("https://www.youtube.com/watch?v=abc", lambda *a: None, threading.Event())
+    assert str(e.value) == "yt-dlp said no."
+
+
+def test_a_clock_that_disagrees_with_the_chat_cannot_make_the_watcher_run_out_of_memory(tmp_path):
+    told = []
+    w = sc.LiveWatcher(tmp_path, warmup=0.0, log=told.append)
+    w.add(1_700_000_000.0, "hello", "viewer")                       # chat stamped in 2023 ...
+    assert w.step(1_790_000_000.0) == [] and w.step(1_790_000_010.0) == []        # ... on a computer whose clock says 2026
+    assert len(told) == 1 and "clock" in told[0]

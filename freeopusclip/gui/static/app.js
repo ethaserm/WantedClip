@@ -1446,7 +1446,7 @@ function streamsView() {
     h('div', { class: 'section-title' }, h('h2', {}, 'Streams')),
     h('p', { class: 'hint' }, 'Add a channel and walk away. It waits for the channel to go live, records it, reads the chat, and clips the moments the chat goes wild, starting a little before each one. The clips appear as a project here, ready to export in your usual format. Keep the app open and the computer on. Up to 3 streams at once.'),
     lastStatus && lastStatus.chat_helper === false ? h('div', { class: 'card', style: { padding: '14px 16px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' } },
-      h('div', { class: 'hint', style: { flex: '1 1 260px' } }, 'One-time setup: reading live chat needs a small helper program. It is free.'),
+      h('div', { class: 'hint', style: { flex: '1 1 260px' } }, 'Optional one-time setup: Twitch chat needs a small free helper program. YouTube chat works without it.'),
       h('button', { class: 'btn small primary', onclick: async (e) => {
         e.target.disabled = true; e.target.textContent = 'Installing...';
         try { await api('POST', '/api/streams/install-helper', {}); await refreshStatus(true); toast('Installed. You can start watching.'); location.reload(); }
