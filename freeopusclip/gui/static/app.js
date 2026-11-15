@@ -1410,7 +1410,7 @@ function streamsView() {
   const auto = slider('Clip by itself above a rating of', 0, 100, 60, 'Moments rated higher than this become clips automatically. The rest are only flagged: you press "Clip it" on the ones you like.');
   const build = selectField('Build-up kept before the moment', BUILDUPS, 15, () => {}, 'Chat reacts after something happens, so the clip starts before the chat began to climb.');
   const look = selectField('If the stream is already live, look back at what I missed', LOOKBACKS, 15, () => {}, 'It goes back, downloads the part you missed and finds its loudest moments (YouTube keeps no old chat, so this goes by sound). A normal rewind only reaches back a few minutes; "the whole stream" downloads it all from the start. Only works on streams that allow rewinding.');
-  const exportAuto = h('div', { class: 'field' }, toggle('Export every clip by itself (uses your export settings)', false, () => {}));
+  const exportAuto = h('div', { class: 'field' }, toggle('Export every clip by itself, as a finished vertical video (uses your export settings and folder)', true, () => {}));
   const list = h('div');
   const start = h('button', { class: 'btn primary', onclick: async () => {
     if (!/^https?:\/\//.test(url.value.trim())) return toast('Paste a link that starts with https://', true);
@@ -1450,6 +1450,8 @@ function streamsView() {
         w.project ? h('a', { class: 'btn small primary', href: '#/p/' + w.project }, icon('scissors', 14), w.parts && w.parts.length > 1 ? 'Open the latest clips' : 'Open the clips') : null,
         w.back && w.back.project ? h('a', { class: 'btn small', href: '#/p/' + w.back.project }, 'Open the earlier part') : null,
         ...((w.parts || []).length > 1 ? w.parts.slice(0, -1).map((p, i) => h('a', { class: 'btn small', href: '#/p/' + p.project }, 'Part ' + (i + 1))) : []),
+        (w.project || (w.back && w.back.project)) && !w.auto_export ? h('button', { class: 'btn small', onclick: async () => { try { const r = await api('POST', `/api/streams/${w.id}/auto-export`, { on: true }); await load(); toast(r.queued ? `Exporting ${r.queued} clip${r.queued === 1 ? '' : 's'}. New clips will be exported by themselves.` : 'New clips will be exported by themselves.'); } catch (e) { toast(e.message, true); } } }, 'Export clips by themselves') : null,
+        w.auto_export && (w.project || (w.back && w.back.project)) ? h('button', { class: 'btn small ghost', title: 'Stop exporting new clips by themselves', onclick: async () => { try { await api('POST', `/api/streams/${w.id}/auto-export`, { on: false }); await load(); } catch (e) { toast(e.message, true); } } }, 'Auto-export: on') : null,
         w.status === 'recording' ? h('button', { class: 'btn small', onclick: async () => { try { await api('POST', `/api/streams/${w.id}/clip-now`, {}); await load(); toast('Clipped the last 45 seconds.'); } catch (e) { toast(e.message, true); } } }, 'Clip now') : null,
         active ? h('button', { class: 'btn small', onclick: () => api('POST', `/api/streams/${w.id}/stop`, {}).then(load).catch((e) => toast(e.message, true)) }, 'Stop') : null,
         !active ? h('button', { class: 'btn small ghost danger', onclick: () => api('DELETE', `/api/streams/${w.id}`).then(load).catch((e) => toast(e.message, true)) }, icon('trash', 14), 'Remove') : null));

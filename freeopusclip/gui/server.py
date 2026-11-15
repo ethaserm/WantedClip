@@ -789,7 +789,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             w = st.start(url, name=str(body.get("name") or "").strip(), sensitivity=num("sensitivity", 50, 95, 75),
                          autoclip=num("autoclip", 0, 100, 60), buildup=num("buildup", 5, 600, 15),
-                         auto_export=bool(body.get("auto_export")), lookback=num("lookback", 0, 1000, 0))
+                         auto_export=bool(body.get("auto_export", st.default_auto_export)), lookback=num("lookback", 0, 1000, 0))
         except ValueError as e:
             raise ApiError(400, str(e))
         self._json(w, 201)
@@ -812,6 +812,15 @@ class Handler(BaseHTTPRequestHandler):
         secs = self._body().get("seconds", 45)
         m = self._stream_call(st.clip_now, wid, float(max(10, min(180, secs))) if isinstance(secs, (int, float)) else 45.0)
         self._json({"moment": m})
+
+    def h_stream_export_all(self, qs, wid):
+        st = self._streams()
+        self._json({"queued": self._stream_call(st.export_all, wid)})
+
+    def h_stream_auto_export(self, qs, wid):
+        st = self._streams()
+        on = bool(self._body().get("on"))
+        self._json({"auto_export": on, "queued": self._stream_call(st.set_auto_export, wid, on)})
 
     def h_stream_moment_clip(self, qs, wid, n):
         st = self._streams()
@@ -1453,6 +1462,8 @@ ROUTES = [
     ("POST", re.compile(r"/api/streams/install-helper"), Handler.h_streams_install_helper),
     ("POST", re.compile(rf"/api/streams/{PID}/stop"), Handler.h_stream_stop),
     ("POST", re.compile(rf"/api/streams/{PID}/clip-now"), Handler.h_stream_clip_now),
+    ("POST", re.compile(rf"/api/streams/{PID}/export-all"), Handler.h_stream_export_all),
+    ("POST", re.compile(rf"/api/streams/{PID}/auto-export"), Handler.h_stream_auto_export),
     ("POST", re.compile(rf"/api/streams/{PID}/moments/(\d+)/clip"), Handler.h_stream_moment_clip),
     ("DELETE", re.compile(rf"/api/streams/{PID}"), Handler.h_stream_delete),
     ("GET", re.compile(r"/api/downloads"), Handler.h_downloads_list),

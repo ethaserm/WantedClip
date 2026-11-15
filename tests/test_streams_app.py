@@ -77,6 +77,13 @@ def test_the_channel_name_and_the_sensitivity_slider():
     assert st.min_score_for(0) == 6.5 and st.min_score_for(500) == 2.5
 
 
+@pytest.fixture(autouse=True)
+def no_auto_export_unless_asked(request):
+    """Most of these tests are about finding moments, not rendering them: watches start with auto-export off (the default in the app is on)."""
+    if "api" in request.fixturenames:
+        request.getfixturevalue("api").app.streams.default_auto_export = False
+
+
 @pytest.fixture
 def recording(tmp_path):
     f = tmp_path / "rec.mp4"
@@ -692,3 +699,34 @@ def test_a_clip_exported_from_a_stream_recording_is_a_clean_vertical_video(api, 
     assert kinds["video"]["height"] > kinds["video"]["width"]                          # vertical
     from freeopusclip.media import probe
     assert abs(float(probe(str(out)).duration) - 20.0) < 1.5
+
+
+@needs_ffmpeg
+def test_clips_are_exported_by_themselves_and_the_button_exports_the_rest(api, recording, monkeypatch):
+    sw, procs = fast_watch(api, recording)
+    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: (add(time.time(), "hello", "viewer"), stop.wait(30))[1] or 0)
+    sw.default_auto_export = True                                              # what the app does for a new watch
+    code, w, _ = api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})
+    assert code == 201 and w["auto_export"] is True
+    wait_for(lambda: next((x for x in watches(api) if x["status"] == "recording" and x["project"]), None))
+    wid = watches(api)[0]["id"]
+    sw.rec_duration = lambda video: 200.0
+    assert api.call("POST", f"/api/streams/{wid}/clip-now", {})[0] == 200
+    pid = watches(api)[0]["project"]
+    p = api.wait(pid, lambda q: q["clips"] and q["clips"][0].get("render") == "done" and q["status"] == "ready", timeout=120)
+    assert p["clips"][0]["file"] and p["clips"][0]["scorer"] == "chat"             # nobody pressed Export: it is a finished clip
+    # switch it off: the next clip waits for you, and the card button exports what is waiting
+    assert api.call("POST", f"/api/streams/{wid}/auto-export", {"on": False})[1] == {"auto_export": False, "queued": 0}
+    assert api.call("POST", f"/api/streams/{wid}/clip-now", {})[0] == 200
+    p = api.app.store.get(pid)
+    assert len(p["clips"]) == 2 and p["clips"][1]["render"] == "none"
+    code, body, _ = api.call("POST", f"/api/streams/{wid}/export-all", {})
+    assert code == 200 and body["queued"] == 1
+    p = api.wait(pid, lambda q: all(c.get("render") == "done" for c in q["clips"]) and q["status"] == "ready", timeout=120)
+    assert api.call("POST", f"/api/streams/{wid}/export-all", {})[1]["queued"] == 0     # nothing left to export
+    # turning it on again exports what is waiting, too
+    assert api.call("POST", f"/api/streams/{wid}/clip-now", {})[0] == 200
+    api.call("POST", f"/api/streams/{wid}/auto-export", {"on": True})
+    api.wait(pid, lambda q: len(q["clips"]) == 3 and all(c.get("render") == "done" for c in q["clips"]) and q["status"] == "ready", timeout=120)
+    api.call("POST", f"/api/streams/{wid}/stop", {})
+    assert api.call("POST", "/api/streams/aaaaaaaaaa/export-all", {})[0] == 404

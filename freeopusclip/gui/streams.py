@@ -62,6 +62,7 @@ class StreamWatches:
         self.chat_source = self._chat_loop
         self.chat_retry = (5.0, 60.0)                 # first and longest wait before the chat reconnects
         self.min_free = MIN_FREE_BYTES
+        self.default_auto_export = True                 # new watches export their clips by themselves unless told not to
         self.retry_wait = 10.0                        # wait before a dropped recording is reconnected
         self.rec_duration = sc.probe_duration
         self.clock = time.time
@@ -128,6 +129,29 @@ class StreamWatches:
             raise ValueError("That moment can't be clipped (it may already be a clip).")
         self._sync_moments(w)
         return self._moment_public(plan)
+
+    def _projects_of(self, w: dict) -> list[str]:
+        """Every project this watch has put clips in: the live recording (and its reconnected parts) and the earlier part."""
+        pids = [p["project"] for p in w["parts"]] + ([w["back"]["project"]] if w["back"].get("project") else [])
+        return list(dict.fromkeys(pids))
+
+    def export_all(self, wid: str) -> int:
+        """Export every clip of this watch that is not exported yet, in your usual format. Returns how many were queued."""
+        w = self._get(wid)
+        queued = 0
+        for pid in self._projects_of(w):
+            p = self.store.get(pid) or {}
+            todo = [i for i, c in enumerate(p.get("clips", [])) if c.get("render") not in ("done", "queued", "rendering")]
+            if todo:
+                self.manager.submit_render(pid, todo)
+                queued += len(todo)
+        return queued
+
+    def set_auto_export(self, wid: str, on: bool) -> int:
+        """Switch "export every clip by itself" on or off while the watch runs. Turning it on also exports the clips made so far."""
+        w = self._get(wid)
+        w["auto_export"] = bool(on)
+        return self.export_all(wid) if on else 0
 
     def remove(self, wid: str) -> None:
         w = self._get(wid)
