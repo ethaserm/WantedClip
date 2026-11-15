@@ -1,4 +1,5 @@
 """Colour looks and fades on exported clips."""
+from pathlib import Path
 import shutil
 import subprocess
 
@@ -214,3 +215,18 @@ def test_the_video_name_stays_on_screen_for_the_whole_clip(tmp_path):
     top = lambda f: float(f[:150].mean())            # the title sits in the top quarter   # noqa: E731
     assert abs(top(_frame(named, 5.0)) - top(_frame(named, 1.0))) < 3 and abs(top(_frame(named, 5.0)) - top(_frame(hooked, 5.0))) > 8
     assert abs(top(_frame(hooked, 5.0)) - top(_frame(hooked, 1.0))) > 8             # the plain hook is gone after 3 seconds
+
+
+def test_every_launcher_that_needs_python_finds_a_suitable_one_first():
+    """A friend with Python 3.15 got 'ResolutionImpossible ... onnxruntime' and then a crash: the launchers must pick a Python the parts exist for."""
+    import re
+    root = Path(__file__).resolve().parent.parent
+    finder = (root / "find_python.bat").read_bytes().decode()
+    assert "py -%%V" in finder and "3.12" in finder and "winget install -e --id Python.Python.3.12" in finder and "PYTHON_MANAGER_AUTOMATIC_INSTALL=false" in finder
+    for name in ["Start FreeOpusClip.bat", "Auto Clip.bat", "Stream Clip.bat", "Live Stream Clip.bat", "Update Downloader.bat", "Update FreeOpusClip.bat", "Enable GPU.bat"]:
+        text = (root / name).read_bytes().decode()
+        assert 'call "%~dp0find_python.bat"' in text, name
+        assert not re.search(r"(?m)^\s*python\s", text) and not re.search(r"where python", text), f"{name} still runs a bare python"
+        assert "%PY%" in text, name
+    start = (root / "Start FreeOpusClip.bat").read_bytes().decode()
+    assert start.count("import faster_whisper, cv2, yt_dlp_ejs") == 2            # checked again after the install: no crash on a half-finished setup

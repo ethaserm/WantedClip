@@ -16,17 +16,12 @@ if errorlevel 1 (
   exit /b 1
 )
 
-where python >nul 2>nul
-if errorlevel 1 (
-  echo  Python was not found. Run "Start FreeOpusClip.bat" once first, then come back here.
-  echo.
-  pause
-  exit /b 1
-)
+call "%~dp0find_python.bat"
+if errorlevel 1 exit /b 1
 
 echo  Installing the NVIDIA parts (about 1 GB). Please wait...
 echo.
-python -m pip install nvidia-cublas-cu12 nvidia-cudnn-cu12
+%PY% -m pip install nvidia-cublas-cu12 nvidia-cudnn-cu12
 if errorlevel 1 (
   echo.
   echo  The install did not finish. Check your internet connection and try again.
@@ -36,7 +31,7 @@ if errorlevel 1 (
 )
 
 echo.
-python -c "import ctranslate2; n = ctranslate2.get_cuda_device_count(); print('  Graphics cards FreeOpusClip can use:', n)"
+%PY% -c "import ctranslate2; n = ctranslate2.get_cuda_device_count(); print('  Graphics cards FreeOpusClip can use:', n)"
 echo.
 echo  Done. Start FreeOpusClip as usual. Open Settings in the app: "Graphics card" should say Found.
 echo  If a GPU run ever fails, the app quietly falls back to the processor, so nothing breaks.

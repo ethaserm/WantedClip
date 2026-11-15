@@ -1,6 +1,8 @@
 @echo off
 title Update FreeOpusClip
 cd /d "%~dp0"
+call "%~dp0find_python.bat"
+if errorlevel 1 exit /b 1
 
 echo.
 echo  Updating FreeOpusClip to the latest version...
@@ -36,7 +38,7 @@ if errorlevel 8 (
 )
 
 rem keep the pip packages in step with the new version
-python -m pip install -q -r requirements.txt
+%PY% -m pip install -q -r requirements.txt
 
 del "%ZIP%" >nul 2>nul
 rmdir /s /q "%OUT%" >nul 2>nul

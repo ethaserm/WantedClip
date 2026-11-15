@@ -21,7 +21,7 @@ long video ──► Whisper ──► AI picks highlights ──► face-tracki
    <https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip> and unzip it into your
    **Downloads** folder. The app finds it there by itself, no settings to change. (It also looks next
    to the app, on the Desktop, in Documents, and in `C:\`.)
-2. Install [Python](https://www.python.org/downloads/) if you don't have it (tick **"Add python.exe to PATH"**).
+2. Install [Python](https://www.python.org/downloads/) if you don't have it (tick **"Add python.exe to PATH"**). **Python 3.12 is the best choice** (3.10 to 3.13 work too). A brand-new Python (3.14 or 3.15) can fail at the first install, because some parts are not made for it yet: the start files look for a suitable Python by themselves (they use `find_python.bat`, so a second Python next to a newer one is fine) and, if there is none, offer to install 3.12 with winget (`winget install Python.Python.3.12`).
 3. Unzip this folder anywhere and **double-click `Start FreeOpusClip.bat`**.
    The first time it installs what it needs (a few minutes). Then the app opens in your browser.
 
