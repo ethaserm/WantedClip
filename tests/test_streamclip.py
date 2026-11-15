@@ -484,3 +484,86 @@ def test_a_clock_that_disagrees_with_the_chat_cannot_make_the_watcher_run_out_of
     w.add(1_700_000_000.0, "hello", "viewer")                       # chat stamped in 2023 ...
     assert w.step(1_790_000_000.0) == [] and w.step(1_790_000_010.0) == []        # ... on a computer whose clock says 2026
     assert len(told) == 1 and "clock" in told[0]
+
+
+# ---------------------------------------------------------------- looking back at what was missed
+def fake_loudness(seconds=1800, bursts=((300, 6, 16), (900, 5, 12), (1500, 8, 20)), seed=3):
+    rng = np.random.default_rng(seed)
+    loud = list(-30 + rng.normal(0, 1.5, seconds))                      # a streamer talking at a steady level
+    for at, length, db in bursts:                                        # (when, how long, how much louder)
+        for i in range(at, min(seconds, at + length)):
+            loud[i] += db
+    return loud
+
+
+def test_loud_moments_are_found_ranked_and_spaced_out():
+    found = sc.find_loud_moments(fake_loudness(), min_score=4.0)
+    times = [m["time"] for m in found]
+    assert len(found) == 3 and all(abs(t - a) < 10 for t, a in zip(times, (303, 902, 1504)))
+    by_rating = sorted(found, key=lambda m: -m["rating"])
+    assert abs(by_rating[0]["time"] - 1504) < 10                           # the biggest jump is rated highest
+    assert all(m["source"] == "video" and 0 < m["rating"] <= 100 and m["ratio"] > 8 and "dB louder" in m["top"][0] for m in found)
+    plans = sc.plan_clips(found, 1800, lead=20, tail=12)
+    assert all(15 <= p["end"] - p["start"] <= 60 and p["start"] < p["time"] < p["end"] for p in plans)
+    # a steady loud passage, silence and too-short input are not moments
+    assert sc.find_loud_moments([-30.0] * 600) == [] and sc.find_loud_moments([-90.0] * 600) == [] and sc.find_loud_moments([-20.0] * 10) == []
+    steady = fake_loudness(bursts=((200, 600, 15),))                       # ten minutes louder: that is the new normal, not a moment
+    assert len(sc.find_loud_moments(steady, min_score=4.0)) <= 1
+    # lower sensitivity finds fewer
+    assert len(sc.find_loud_moments(fake_loudness(), min_score=12.0)) < 3
+
+
+PLAYLIST = "#EXTM3U\n#EXT-X-TARGETDURATION:5\n" + "".join(f"#EXTINF:5.000,\nhttps://x/seg{i}.ts\n" for i in range(1200))     # 100 minutes
+
+
+def test_the_rewind_option_is_worked_out_from_the_playlist():
+    assert sc.hls_window(PLAYLIST, 3600) == (720, 3600.0, 6000.0)
+    assert sc.hls_window(PLAYLIST, 99999)[0] == 1200 and sc.hls_window("", 60) == (0, 0.0, 0.0)
+    info = {"url": "https://m/hls.m3u8", "protocol": "m3u8_native", "http_headers": {"User-Agent": "x"}}
+    logs = []
+    args, got, total = sc.rewind_args(info, 3600, logs.append, fetch=lambda url, headers: PLAYLIST)
+    assert args == ["-live_start_index", "-720"] and got == 3600.0 and total == 6000.0
+    assert sc.rewind_args(info, 10, logs.append, fetch=lambda u, h: PLAYLIST)[0] == []                  # ffmpeg already starts a few segments back
+    assert sc.rewind_args({"url": "https://m/video.mp4"}, 3600, logs.append, fetch=lambda u, h: PLAYLIST) == ([], 0.0, 0.0)
+    assert sc.rewind_args(info, 3600, logs.append, fetch=lambda u, h: 1 / 0) == ([], 0.0, 0.0) and any("Could not read" in t for t in logs)
+
+
+def test_a_recording_with_a_look_back_starts_earlier_in_every_input(tmp_path, monkeypatch):
+    two = {"title": "T", "requested_formats": [{"url": "https://m/v.m3u8", "protocol": "m3u8_native"}, {"url": "https://m/a.m3u8", "protocol": "m3u8_native"}]}
+    monkeypatch.setattr(sc, "resolve_live", lambda url, q, extra=None: two)
+    seen = {}
+
+    class P:
+        def __init__(self, cmd, **k):
+            seen["cmd"] = cmd
+    monkeypatch.setattr(sc.subprocess, "Popen", P)
+    rec = sc.start_recording("https://www.youtube.com/watch?v=abc", tmp_path, 720, lambda t: None, lookback=1800, fetch=lambda u, h: PLAYLIST)
+    cmd = seen["cmd"]
+    assert cmd.count("-live_start_index") == 2 and all(cmd[i - 2] == "-live_start_index" for i, a in enumerate(cmd) if a == "-i")
+    assert rec.preroll == 1800.0 and rec.window == 6000.0
+    rec = sc.start_recording("https://www.youtube.com/watch?v=abc", tmp_path, 720, lambda t: None, fetch=lambda u, h: PLAYLIST)      # no look back
+    assert "-live_start_index" not in seen["cmd"] and rec.preroll == 0.0
+
+
+def test_missed_moments_are_numbered_and_clipped_or_flagged_by_rating(tmp_path):
+    clipped = []
+    w = sc.LiveWatcher(tmp_path, auto_rating=50, on_clip=clipped.append, log=lambda t: None)
+    plans = [{"time": 100.0, "rating": 70, "ratio": 12.0, "top": ["+12 dB louder than usual"], "rec_start": 80.0, "rec_end": 120.0, "source": "video"},
+             {"time": 50.0, "rating": 30, "ratio": 6.0, "top": [], "rec_start": 30.0, "rec_end": 70.0, "source": "video"}]
+    done = w.add_backlog(plans)
+    assert [p["n"] for p in sorted(plans, key=lambda p: p["time"])] == [1, 2] and len(done) == 1 and done[0]["time"] == 100.0
+    assert [m["state"] for m in w.all_moments()] == ["flagged", "clipped"] and len(clipped) == 1
+    assert w.clip_flagged(1) is not None and len(clipped) == 2
+
+
+def test_chat_moments_wait_while_the_recording_is_still_catching_up(tmp_path):
+    clipped = []
+    state = {"behind": True, "len": 100.0}
+    w = sc.LiveWatcher(tmp_path, warmup=0.0, min_score=3.0, lead=5.0, rec_duration=lambda: state["len"], log=lambda t: None, on_clip=clipped.append)
+    w.behind = lambda now, rec_len: state["behind"]
+    for t in range(0, 400):
+        for _ in range(10 if 300 <= t < 306 else 1):
+            w.add(1000.0 + t, "LOL", "v")
+    assert w.step(1000.0 + 400) == [] and not clipped and w.pending           # found, but held back
+    state["behind"], state["len"] = False, 500.0
+    assert len(w.step(1000.0 + 401)) >= 1 and clipped                          # the recording caught up: now it is clipped

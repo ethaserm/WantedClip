@@ -353,3 +353,91 @@ def test_a_youtube_watch_reads_chat_through_yt_dlp_end_to_end(api, recording, mo
     assert w["status"] == "recording" and w["chat"]["state"] in ("connected", "connecting", "retrying")
     api.call("POST", f"/api/streams/{w['id']}/stop", {})
     assert wait_for(lambda: next((x for x in watches(api) if x["status"] == "stopped"), None))
+
+
+class RewoundProc(FakeProc):
+    def __init__(self, stop, preroll, window=0.0):
+        super().__init__(stop)
+        self.preroll, self.window = preroll, window
+
+
+def look_back_watch(api, recording, monkeypatch, preroll, window=None, scan=None, lengths=None):
+    """A watch whose recorder says it started `preroll` seconds back; `lengths` is what the recording length reads as, one value per look."""
+    from test_streamclip import fake_loudness
+    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: stop.wait(30) or 0)
+    sw, procs = fast_watch(api, recording)
+    asked = {}
+
+    def start(url, work, quality, log, lookback=0.0):
+        asked["lookback"] = lookback
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "stream.mp4").write_bytes(recording.read_bytes())
+        procs.append(RewoundProc(threading.Event(), preroll, preroll if window is None else window))
+        return procs[-1]
+    sw.start_recorder = start
+    seq = iter(lengths or [])
+    sw.rec_duration = lambda video: next(seq, preroll + 100.0)
+    sw.scan_sound = scan or (lambda video, limit: fake_loudness(int(limit)))
+    return sw, procs, asked
+
+
+@needs_ffmpeg
+def test_joining_late_finds_moments_in_the_part_that_was_missed(api, recording, monkeypatch):
+    sw, procs, asked = look_back_watch(api, recording, monkeypatch, preroll=1800.0, lengths=[300.0, 900.0, 1700.0, 1801.0])
+    code, w, _ = api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 30, "autoclip": 40, "buildup": 20})
+    assert code == 201 and w["lookback"] == 30
+    done = wait_for(lambda: next((x for x in watches(api) if x["back"]["state"] == "done"), None))
+    assert asked["lookback"] == 1800.0 and done["status"] == "recording"
+    vids = [m for m in done["moments"] if m["source"] == "video"]
+    assert len(vids) == 3 and all("before you joined" in m["time"] for m in vids) and "Found 3 moments" in done["back"]["text"]
+    assert any(m["state"] == "clipped" for m in vids)
+    p = api.app.store.get(done["project"])
+    c = next(c for c in p["clips"] if c["scorer"] == "chat" and "loud moment" in c["title"])
+    assert "Before you joined" in c["reason"] and c["end"] > c["start"] and c["end"] <= 1800.0
+    api.call("POST", f"/api/streams/{done['id']}/stop", {})
+
+
+@needs_ffmpeg
+def test_looking_back_is_off_unless_asked_for_and_says_so_when_it_cannot(api, recording, monkeypatch):
+    sw, procs, asked = look_back_watch(api, recording, monkeypatch, preroll=0.0, window=0.0)
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})                    # no look back asked for
+    w = wait_for(lambda: next((x for x in watches(api) if x["status"] == "recording"), None))
+    assert asked.get("lookback") == 0.0 and w["back"]["state"] == "off"
+    api.call("POST", f"/api/streams/{w['id']}/stop", {})
+    wait_for(lambda: watches(api)[0]["status"] == "stopped")
+    api.call("DELETE", f"/api/streams/{w['id']}")
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 60})   # asked, but the stream cannot be rewound
+    w = wait_for(lambda: next((x for x in watches(api) if x["back"]["state"] == "unavailable"), None))
+    assert w["status"] == "recording" and "does not let anyone rewind" in w["back"]["text"]
+    api.call("POST", f"/api/streams/{w['id']}/stop", {})
+    wait_for(lambda: watches(api)[0]["status"] == "stopped")
+    api.call("DELETE", f"/api/streams/{w['id']}")
+    sw2, procs, asked = look_back_watch(api, recording, monkeypatch, preroll=0.0, window=120.0)        # a stream that only just started
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abd", "lookback": 60})
+    w = wait_for(lambda: next((x for x in watches(api) if x["back"]["state"] == "none"), None))
+    assert "only just started" in w["back"]["text"]
+    api.call("POST", f"/api/streams/{w['id']}/stop", {})
+
+
+@needs_ffmpeg
+def test_a_failed_look_back_never_stops_the_live_watch(api, recording, monkeypatch):
+    def boom(video, limit):
+        raise RuntimeError("ffmpeg could not read the file")
+    sw, procs, asked = look_back_watch(api, recording, monkeypatch, preroll=600.0, scan=boom, lengths=[610.0, 610.0, 610.0])
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 10})
+    w = wait_for(lambda: next((x for x in watches(api) if x["back"]["state"] == "failed"), None))
+    assert w["status"] == "recording" and "ffmpeg could not read" in w["back"]["text"] and any("Look back failed" in t for t in w["log"])
+    api.call("POST", f"/api/streams/{w['id']}/stop", {})
+
+
+@needs_ffmpeg
+def test_the_look_back_option_is_checked(api, recording, monkeypatch):
+    sw, procs, asked = look_back_watch(api, recording, monkeypatch, preroll=0.0, window=0.0)
+    code, w, _ = api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 99999})
+    assert code == 201 and w["lookback"] == 720
+    api.call("POST", f"/api/streams/{w['id']}/stop", {})
+    wait_for(lambda: watches(api)[0]["status"] == "stopped")
+    api.call("DELETE", f"/api/streams/{w['id']}")
+    code, w, _ = api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": "lots"})
+    assert code == 201 and w["lookback"] == 0
+    api.call("POST", f"/api/streams/{w['id']}/stop", {})

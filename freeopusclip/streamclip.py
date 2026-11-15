@@ -235,6 +235,38 @@ def plan_clips(spikes: list[dict], duration: float, *, lead: float = 15.0, tail:
     return out
 
 
+# ------------------------------------------------------------------------------------------------ looking back (sound)
+
+def find_loud_moments(loud: list[float], *, bin_s: int = 5, min_score: float = 4.0, min_gap: float = 60.0, window_s: float = 600.0) -> list[dict]:
+    """Moments where the sound jumps far above the stream's normal level (a shout, an explosion, the crowd going wild), for the part
+    of a stream there is no chat for. loud = dB per second. Each moment has the same fields as a chat spike, with `ratio` meaning
+    "dB above normal"; the score is how many typical wobbles of the sound that is."""
+    if len(loud) < bin_s * 6:
+        return []
+    x = np.maximum(np.asarray(loud, dtype=float), -60.0)                       # silence and black screens count as -60 dB, not -90
+    n = len(x) // bin_s
+    bins = x[: n * bin_s].reshape(n, bin_s).mean(axis=1)
+    half = max(6, int(window_s / bin_s / 2))
+    found = []
+    for i in range(n):
+        lo, hi = max(0, i - half), min(n, i + half + 1)
+        seg = bins[lo:hi]
+        base = float(np.median(seg))
+        mad = float(np.median(np.abs(seg - base)))
+        score = (bins[i] - base) / max(1.4826 * mad, 1.5)
+        if score >= min_score and bins[i] > -45.0:                              # a very quiet stretch is not a moment
+            found.append({"time": (i + 0.5) * bin_s, "rise": max(0.0, i * bin_s - bin_s), "score": float(score),
+                          "ratio": round(float(bins[i] - base), 1), "top": [f"{bins[i] - base:+.0f} dB louder than usual"]})
+    chosen: list[dict] = []
+    for sp in sorted(found, key=lambda s_: -s_["score"]):                      # strongest first, nothing within min_gap of a stronger one
+        if all(abs(sp["time"] - c["time"]) > min_gap for c in chosen):
+            chosen.append(sp)
+    for sp in chosen:
+        sp["rating"] = rating_of(sp["score"])
+        sp["source"] = "video"
+    return sorted(chosen, key=lambda s_: s_["time"])
+
+
 # ------------------------------------------------------------------------------------------------ cutting
 
 def hms(seconds: float) -> str:
@@ -325,6 +357,7 @@ class LiveWatcher:
         self.bin_s, self.lead, self.tail, self.min_gap, self.min_score = bin_s, lead, tail, min_gap, min_score
         self.warmup, self.latency, self.max_clips, self.log = warmup, latency, max_clips, log
         self.auto_rating, self.on_clip, self.on_flag = auto_rating, on_clip, on_flag
+        self.behind = None        # optional (now, recording length) -> True while the recording is still catching up with the live stream
         self.rec_duration = rec_duration or (lambda: 0.0)
         self.cut = cut or cut_clip
         self.video = ""
@@ -390,6 +423,8 @@ class LiveWatcher:
                 self.pending.append(sp)
         done: list[dict] = []
         rec_len = self.rec_duration()
+        if self.behind and not final and self.behind(now, rec_len):
+            return []                                                          # the recording is still catching up: its time line is not live yet
         for sp in list(self.pending):
             plan = plan_clips([sp], elapsed, lead=self.lead, tail=self.tail)[0]
             start = max(0.0, self._rec_time(plan["start"], now, rec_len))
@@ -412,6 +447,23 @@ class LiveWatcher:
                     self.on_flag(plan)
         if done and not self.on_clip:
             self.write()
+        return done
+
+    def add_backlog(self, plans: list[dict]) -> list[dict]:
+        """Moments found in the part of the recording from before the watch began (they carry rec_start/rec_end already).
+        They are numbered, then clipped or flagged by their rating like any other moment. Returns the ones clipped."""
+        done: list[dict] = []
+        for plan in sorted(plans, key=lambda p: p["time"]):
+            self.seq += 1
+            plan["n"] = self.seq
+            if plan["rating"] >= self.auto_rating and not (self.max_clips and len(self.moments) >= self.max_clips):
+                if self._do_clip(plan):
+                    done.append(plan)
+            else:
+                plan["state"] = "flagged"
+                self.flagged.append(plan)
+                if self.on_flag:
+                    self.on_flag(plan)
         return done
 
     def clip_flagged(self, n: int) -> dict | None:
@@ -478,6 +530,7 @@ class Recording:
 
     def __init__(self, proc, log_path: Path, title: str = ""):
         self.proc, self.log_path, self.title = proc, Path(log_path), title
+        self.preroll = self.window = 0.0
 
     def poll(self):
         return self.proc.poll()
@@ -540,15 +593,72 @@ def ffmpeg_inputs(info: dict) -> list[str]:
     return args
 
 
-def start_recording(url: str, work: Path, quality: int, log, extra: dict | None = None) -> Recording:
-    """Record the live stream into work/stream.ts (a .ts file can be read while it is still growing)."""
+def hls_window(playlist: str, seconds: float) -> tuple[int, float, float]:
+    """From the text of a live HLS playlist: (how many segments back from the end to start, the seconds that gives, the seconds the
+    playlist holds in all). (0, 0, total) if the playlist has no segments."""
+    durations = [float(m) for m in re.findall(r"#EXTINF:([0-9.]+)", playlist)]
+    total = sum(durations)
+    if not durations:
+        return 0, 0.0, 0.0
+    got, count = 0.0, 0
+    for d in reversed(durations):
+        if got >= seconds:
+            break
+        got += d
+        count += 1
+    return count, got, total
+
+
+def fetch_playlist(url: str, headers: dict | None = None, timeout: float = 20.0) -> str:
+    import urllib.request
+    req = urllib.request.Request(url, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=timeout) as r:                       # noqa: S310 - the address comes from yt-dlp
+        return r.read().decode("utf-8", "replace")
+
+
+def rewind_args(info: dict, seconds: float, log, fetch=None) -> tuple[list[str], float, float]:
+    """The ffmpeg option that starts a live recording `seconds` before "now" (YouTube keeps a rewind window of live streams that
+    allow it), plus how many seconds that really gives and how many the stream offers. ([], 0, 0) if it cannot be done."""
+    formats = info.get("requested_formats") or [info]
+    first = formats[0]
+    if ".m3u8" not in str(first.get("url", "")) and "m3u8" not in str(first.get("protocol", "")):
+        log("This stream cannot be rewound (it is not offered as a rewindable playlist).")
+        return [], 0.0, 0.0
+    try:
+        text = (fetch or fetch_playlist)(first["url"], first.get("http_headers") or info.get("http_headers") or {})
+        count, got, total = hls_window(text, seconds)
+    except Exception as e:  # noqa: BLE001 - the playlist could not be read: record from now on, as usual
+        log(f"Could not read how far back this stream goes ({type(e).__name__}).")
+        return [], 0.0, 0.0
+    if count <= 3:                                                                # ffmpeg already starts about 3 segments back
+        return [], 0.0, total
+    return ["-live_start_index", str(-count)], got, total
+
+
+def start_recording(url: str, work: Path, quality: int, log, extra: dict | None = None, lookback: float = 0.0, fetch=None) -> Recording:
+    """Record the live stream into work/stream.ts (a .ts file can be read while it is still growing).
+    lookback: also take this many seconds from before now, as far as the stream allows (see rewind_args)."""
     info = resolve_live(url, quality, extra)
     work.mkdir(parents=True, exist_ok=True)
     out, log_path = work / "stream.ts", work / "ffmpeg.log"
-    cmd = ["ffmpeg", "-y", "-v", "error", *ffmpeg_inputs(info), "-c", "copy", "-f", "mpegts", str(out)]
-    log("Recording the stream ...")
+    pre, got, total = [], 0.0, 0.0
+    if lookback > 0:
+        pre, got, total = rewind_args(info, lookback, log, fetch)
+    inputs = ffmpeg_inputs(info)
+    if pre:
+        patched, i = [], 0
+        while i < len(inputs):
+            if inputs[i] == "-i":
+                patched += pre
+            patched.append(inputs[i])
+            i += 1
+        inputs = patched
+    cmd = ["ffmpeg", "-y", "-v", "error", *inputs, "-c", "copy", "-f", "mpegts", str(out)]
+    log("Recording the stream ..." if not pre else f"Recording the stream, starting {int(got // 60)} min back ...")
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=open(log_path, "wb"))
-    return Recording(proc, log_path, str(info.get("title") or ""))
+    rec = Recording(proc, log_path, str(info.get("title") or ""))
+    rec.preroll, rec.window = float(got), float(total)                          # seconds of past in the file / the stream offers
+    return rec
 
 
 class ChatUnavailable(Exception):

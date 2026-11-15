@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path
 
 from .. import streamclip as sc
+from ..action import loudness_per_second
 from ..highlights import Clip
 
 MAX_WATCHES = 3
@@ -26,6 +27,12 @@ def channel_name(url: str) -> str:
         return m.group(1)
     m = re.search(r"https?://(?:www\.)?([^/]+)", url)
     return m.group(1) if m else "stream"
+
+
+def ago(seconds: float) -> str:
+    """"37 min" or "1 h 05 min" for a number of seconds."""
+    m = int(round(max(0.0, seconds) / 60))
+    return f"{m // 60} h {m % 60:02d} min" if m >= 60 else f"{m} min"
 
 
 def min_score_for(sensitivity: int) -> float:
@@ -42,7 +49,8 @@ class StreamWatches:
         self._lock = threading.RLock()
         # the parts that touch the network are attributes, so tests can swap them for fakes
         self.is_live = lambda url: sc.check_live(url, extra=self._ytdlp_extra())
-        self.start_recorder = lambda url, work, quality, log: sc.start_recording(url, work, quality, log, extra=self._ytdlp_extra())
+        self.start_recorder = lambda url, work, quality, log, lookback=0.0: sc.start_recording(url, work, quality, log, extra=self._ytdlp_extra(), lookback=lookback)
+        self.scan_sound = lambda video, limit: loudness_per_second(video, 0, limit)           # dB for each second of the first `limit` seconds
         self.find_recording = sc.find_recording
         self.chat_source = self._chat_loop
         self.chat_retry = (5.0, 60.0)                 # first and longest wait before the chat reconnects
@@ -69,7 +77,7 @@ class StreamWatches:
             return sum(1 for w in self._watches.values() if w["status"] in ("waiting", "recording", "stopping"))
 
     def start(self, url: str, *, name: str = "", sensitivity: int = 75, autoclip: int = 60, buildup: int = 15,
-              auto_export: bool = False, quality: int = 720) -> dict:
+              auto_export: bool = False, quality: int = 720, lookback: int = 0) -> dict:
         if self.active_count() >= MAX_WATCHES:
             raise ValueError(f"You can watch up to {MAX_WATCHES} streams at once. Stop one first.")
         wid = uuid.uuid4().hex[:10]
@@ -77,6 +85,7 @@ class StreamWatches:
         w = {"id": wid, "url": url, "name": (name or channel_name(url))[:60], "auto_name": auto_name, "status": "waiting", "message": "Waiting for it to go live...",
              "started": time.time(), "project": None, "moments": [], "sensitivity": int(sensitivity), "autoclip": int(autoclip),
              "buildup": max(5, min(600, int(buildup))), "auto_export": bool(auto_export), "quality": int(quality),
+             "lookback": max(0, min(720, int(lookback))), "back": {"state": "off", "text": "", "pct": 0},
              "stop": threading.Event(), "watcher": None, "lock": threading.RLock(), "log": [], "parts": [],
              "chat": {"state": "none", "text": ""}, "chat_count": 0}
         with self._lock:
@@ -129,9 +138,10 @@ class StreamWatches:
 
     @staticmethod
     def _moment_public(m: dict) -> dict:
-        return {"n": m["n"], "time": sc.hms(m["time"]), "rating": m["rating"], "ratio": round(m["ratio"], 1),
-                "top": [f"{k} ×{v}" for k, v in m.get("top", [])], "state": m.get("state", "flagged"),
-                "clip": m.get("clip_index"), "manual": bool(m.get("manual"))}
+        video = m.get("source") == "video"
+        return {"n": m["n"], "time": m.get("label") or sc.hms(m["time"]), "rating": m["rating"], "ratio": round(m["ratio"], 1),
+                "top": list(m.get("top", [])) if video else [f"{k} ×{v}" for k, v in m.get("top", [])], "state": m.get("state", "flagged"),
+                "clip": m.get("clip_index"), "manual": bool(m.get("manual")), "source": "video" if video else "chat"}
 
     def _sync_moments(self, w: dict) -> None:
         watcher = w["watcher"]
@@ -144,7 +154,7 @@ class StreamWatches:
                 "clips": sum(1 for m in w["moments"] if m["state"] == "clipped"),
                 "sensitivity": w["sensitivity"], "autoclip": w["autoclip"], "buildup": w["buildup"], "auto_export": w["auto_export"],
                 "log": w["log"][-8:], "parts": list(w["parts"]),
-                "chat": {**w["chat"], "count": w["chat_count"]}}
+                "chat": {**w["chat"], "count": w["chat_count"]}, "lookback": w["lookback"], "back": dict(w["back"])}
 
     def _log(self, w: dict, text: str) -> None:
         if w["log"] and w["log"][-1] == text:                 # the same problem again and again is one line, not thirty
@@ -170,10 +180,14 @@ class StreamWatches:
 
     def _add_clip(self, w: dict, plan: dict) -> None:
         pid = w["project"]
-        title = f"{w['name']}: chat moment at {sc.hms(plan['time'])}"
-        top = ", ".join(f"{k} x{v}" for k, v in plan.get("top", []))
-        reason = ("You pressed Clip now." if plan.get("manual") else
-                  f"Chat went {plan['ratio']:.1f}x faster than normal" + (f" ({top})" if top else "") + f". Rating {plan['rating']}.")
+        if plan.get("source") == "video":
+            title = f"{w['name']}: loud moment, {plan.get('label', sc.hms(plan['time']))}"
+            reason = f"Before you joined: the sound got {plan['ratio']:.0f} dB louder than the stream's normal level ({plan.get('label', '')}). Rating {plan['rating']}."
+        else:
+            title = f"{w['name']}: chat moment at {sc.hms(plan['time'])}"
+            top = ", ".join(f"{k} x{v}" for k, v in plan.get("top", []))
+            reason = ("You pressed Clip now." if plan.get("manual") else
+                      f"Chat went {plan['ratio']:.1f}x faster than normal" + (f" ({top})" if top else "") + f". Rating {plan['rating']}.")
         clip = Clip(start=float(plan["rec_start"]), end=float(plan["rec_end"]), score=float(plan["rating"]), title=title, hook="",
                     reason=reason, scores={"chat": plan["rating"]}, scorer="chat")
         index = {}
@@ -265,7 +279,11 @@ class StreamWatches:
             work = self.store.root / "streams" / w["id"] / (f"part{part}" if part > 1 else "")
             self._log(w, "It is live: recording ..." if part == 1 else f"Reconnecting to the live stream (part {part}) ...")
             try:
-                rec = self.start_recorder(w["url"], work, w["quality"], lambda t: self._log(w, t))
+                lookback = w["lookback"] * 60.0 if part == 1 else 0.0                 # only the first part looks back; a reconnect carries on live
+                if lookback:
+                    rec = self.start_recorder(w["url"], work, w["quality"], lambda t: self._log(w, t), lookback=lookback)
+                else:
+                    rec = self.start_recorder(w["url"], work, w["quality"], lambda t: self._log(w, t))
             except Exception as e:  # noqa: BLE001 - yt-dlp could not open the stream
                 from .ytauth import download_message
                 reason = download_message(str(e), "")[:300]
@@ -310,6 +328,16 @@ class StreamWatches:
                 on_clip=lambda plan: self._add_clip(w, plan), on_flag=lambda plan: None)
             w["watcher"] = watcher
             w["status"], w["message"] = "recording", "Recording and watching chat"
+            preroll = float(getattr(rec, "preroll", 0.0) or 0.0)
+            if preroll > 0:                                                       # the file starts before we joined: look at that part too
+                joined = self.clock()
+                watcher.behind = lambda now, rec_len: rec_len < preroll + (now - joined) - 90      # still catching up with the live stream
+                threading.Thread(target=self._look_back, args=(w, watcher, video, rec, preroll, part_stop), daemon=True).start()
+            elif part == 1 and w["lookback"] > 0:
+                if getattr(rec, "window", 0.0) > 0:
+                    w["back"] = {"state": "none", "text": "There was nothing to look back at: the stream had only just started.", "pct": 0}
+                else:
+                    w["back"] = {"state": "unavailable", "text": "This stream does not let anyone rewind it, so it is watched from now on.", "pct": 0}
 
             chat_dir = work / "chat"
 
@@ -356,6 +384,37 @@ class StreamWatches:
                     pass
             if w.get("project") and w["watcher"]:
                 self._finish_recording(w)
+
+    def _look_back(self, w: dict, watcher, video: str, rec, preroll: float, part_stop) -> None:
+        """Find moments in the stretch of the recording from before the watch began. YouTube keeps no chat for it, so this goes by
+        sound: it waits for that part of the recording to be downloaded, then finds where the sound jumped far above normal."""
+        try:
+            w["back"] = {"state": "rewinding", "text": f"Downloading the {ago(preroll)} you missed ...", "pct": 0}
+            while not part_stop.is_set():
+                have = float(self.rec_duration(video))
+                w["back"]["pct"] = int(min(99, 100 * have / preroll))
+                if have >= preroll - 5:
+                    break
+                if rec.poll() is not None:
+                    raise RuntimeError("the recording stopped before the missed part was downloaded")
+                self.sleep(3)
+            if part_stop.is_set():
+                return
+            limit = min(preroll, float(self.rec_duration(video)) - 3.0)
+            w["back"] = {"state": "scanning", "text": f"Listening to the {ago(preroll)} you missed ...", "pct": 100}
+            loud = self.scan_sound(video, limit)
+            plans = sc.plan_clips(sc.find_loud_moments(loud, min_score=min_score_for(w["sensitivity"])), limit, lead=float(w["buildup"]), tail=12.0)
+            for p in plans:
+                p.update(rec_start=p["start"], rec_end=p["end"], label=f"{ago(preroll - p['time'])} before you joined")
+            with w["lock"]:
+                done = watcher.add_backlog(plans)
+                self._sync_moments(w)
+            w["back"] = {"state": "done", "pct": 100, "text": (
+                f"Found {len(plans)} moment{'' if len(plans) == 1 else 's'} in the {ago(preroll)} before you joined"
+                + (f" and clipped {len(done)}." if done else ".") if plans else f"Nothing stood out in the {ago(preroll)} before you joined.")}
+        except Exception as e:  # noqa: BLE001 - looking back is a bonus: it must never end the live watch
+            w["back"] = {"state": "failed", "pct": 0, "text": f"Could not look back: {str(e)[:150]}"}
+            self._log(w, "Look back failed: " + str(e)[:200])
 
     def _still_live(self, w: dict) -> bool:
         try:

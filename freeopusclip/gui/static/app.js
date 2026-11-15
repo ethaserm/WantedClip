@@ -1368,6 +1368,13 @@ function downloadView() {
 
 /* ------------------------------------------------------------------ streams (watch a channel, it clips live) */
 const BUILDUPS = [[15, '15 seconds'], [30, '30 seconds'], [60, '1 minute'], [120, '2 minutes'], [300, '5 minutes']];
+function backLine(w) {
+  const b = w.back || { state: 'off' };
+  if (!w.lookback || b.state === 'off') return null;
+  if (b.state === 'rewinding') return h('div', { class: 'hint' }, `${b.text} ${b.pct}%`);
+  if (b.state === 'failed' || b.state === 'unavailable') return h('div', { class: 'hint warn' }, b.text);
+  return h('div', { class: 'hint' }, b.text);
+}
 function chatLine(w) {
   const c = w.chat || { state: 'none', count: 0 };
   if (!['recording', 'stopped', 'error'].includes(w.status) || c.state === 'none') return null;
@@ -1377,6 +1384,7 @@ function chatLine(w) {
   if (w.status === 'recording' && c.state === 'connected' && n === 0 && w.elapsed > 120) return h('div', { class: 'hint warn' }, 'Chat is connected but no messages have come through yet.');
   return h('div', { class: 'hint' }, w.status === 'recording' && c.state === 'connecting' ? 'Connecting to the chat ...' : `Chat: ${n.toLocaleString()} message${n === 1 ? '' : 's'} read`);
 }
+const LOOKBACKS = [[0, 'Off: only watch from now on'], [30, 'The last 30 minutes'], [60, 'The last hour'], [120, 'The last 2 hours'], [240, 'The last 4 hours'], [720, 'As far back as it goes']];
 const STREAM_STATUS = { waiting: ['Waiting for it to go live...', ''], recording: ['Recording and watching chat', 'good'], stopping: ['Finishing up...', ''], stopped: ['Stopped', ''], error: ['Problem', 'bad'] };
 function streamsView() {
   let dead = false, timer = null, watches = [], known = new Set();
@@ -1391,12 +1399,13 @@ function streamsView() {
   const sens = slider('Sensitivity', 50, 95, 75, 'Higher flags more moments. Lower flags only the big ones.');
   const auto = slider('Clip by itself above a rating of', 0, 100, 60, 'Moments rated higher than this become clips automatically. The rest are only flagged: you press "Clip it" on the ones you like.');
   const build = selectField('Build-up kept before the moment', BUILDUPS, 15, () => {}, 'Chat reacts after something happens, so the clip starts before the chat began to climb.');
+  const look = selectField('If the stream is already live, look back at what I missed', LOOKBACKS, 60, () => {}, 'It goes back, downloads the part you missed and finds its loudest moments (YouTube keeps no old chat, so this goes by sound). Only works on streams that allow rewinding.');
   const exportAuto = h('div', { class: 'field' }, toggle('Export every clip by itself (uses your export settings)', false, () => {}));
   const list = h('div');
   const start = h('button', { class: 'btn primary', onclick: async () => {
     if (!/^https?:\/\//.test(url.value.trim())) return toast('Paste a link that starts with https://', true);
     try {
-      await api('POST', '/api/streams', { url: url.value.trim(), sensitivity: Number(sens.input.value), autoclip: Number(auto.input.value), buildup: Number(build.querySelector('select').value), auto_export: exportAuto.querySelector('input').checked });
+      await api('POST', '/api/streams', { url: url.value.trim(), sensitivity: Number(sens.input.value), autoclip: Number(auto.input.value), buildup: Number(build.querySelector('select').value), lookback: Number(look.querySelector('select').value), auto_export: exportAuto.querySelector('input').checked });
       url.value = ''; await load(); toast('Watching. You can close this page: it keeps going while the app is open.');
     } catch (e) { toast(e.message, true); }
   } }, icon('play', 16), 'Start watching');
@@ -1409,7 +1418,7 @@ function streamsView() {
   function moment(w, m) {
     const state = m.state === 'clipped' ? h('span', { class: 'tag good' }, icon('check', 13), m.manual ? 'Clipped (you)' : 'Clipped') : h('span', { class: 'tag' }, 'Flagged');
     return h('div', { class: 'moment' },
-      h('b', {}, '#' + m.n), h('span', {}, m.time), h('span', { class: 'tag' }, 'Rating ' + m.rating), h('span', { class: 'hint' }, m.ratio ? m.ratio + 'x normal chat' + (m.top.length ? ' · ' + m.top.join(', ') : '') : 'Clip now'),
+      h('b', {}, '#' + m.n), h('span', {}, m.time), h('span', { class: 'tag' }, 'Rating ' + m.rating), h('span', { class: 'hint' }, m.source === 'video' ? 'From the sound' + (m.top.length ? ' · ' + m.top.join(', ') : '') : (m.ratio ? m.ratio + 'x normal chat' + (m.top.length ? ' · ' + m.top.join(', ') : '') : 'Clip now')),
       state, m.state === 'flagged' ? h('button', { class: 'btn small primary', onclick: async () => { try { await api('POST', `/api/streams/${w.id}/moments/${m.n}/clip`, {}); await load(); } catch (e) { toast(e.message, true); } } }, 'Clip it') : null);
   }
   function card(w) {
@@ -1421,6 +1430,7 @@ function streamsView() {
       h('div', { class: 'u' }, w.url),
       h('div', {}, h('span', { class: 'tag ' + kind }, w.status === 'error' ? w.message : text), w.status === 'recording' ? h('span', { class: 'hint', style: { marginLeft: '10px' } }, `${mins} min watched · ${w.clips} clip${w.clips === 1 ? '' : 's'}`) : null),
       (w.status === 'stopped' || w.status === 'waiting') && w.message && w.message !== text ? h('div', { class: 'hint' }, w.message) : null,
+      backLine(w),
       chatLine(w),
       h('div', { class: 'hint' }, `Sensitivity ${w.sensitivity} · clips by itself above ${w.autoclip} · build-up ${w.buildup >= 60 ? w.buildup / 60 + ' min' : w.buildup + ' s'}` + (w.auto_export ? ' · exports by itself' : '')),
       w.moments.length ? h('div', { class: 'moments' }, ...w.moments.slice().reverse().map((m) => moment(w, m))) : (w.status === 'recording' ? h('div', { class: 'hint' }, 'Learning what normal chat looks like. Moments appear after about 5 minutes.') : null),
@@ -1452,7 +1462,7 @@ function streamsView() {
         try { await api('POST', '/api/streams/install-helper', {}); await refreshStatus(true); toast('Installed. You can start watching.'); location.reload(); }
         catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Install the chat helper'; }
       } }, 'Install the chat helper')) : null,
-    h('div', { class: 'card', style: { padding: '16px', display: 'grid', gap: '12px' } }, url, sens.el, auto.el, build, exportAuto, h('div', { style: { display: 'flex', gap: '10px' } }, start, notify)),
+    h('div', { class: 'card', style: { padding: '16px', display: 'grid', gap: '12px' } }, url, sens.el, auto.el, build, look, exportAuto, h('div', { style: { display: 'flex', gap: '10px' } }, start, notify)),
     h('div', { class: 'section-title' }, h('h2', {}, 'Watching')), h('div', { class: 'card', style: { padding: '4px 16px' } }, list)].filter(Boolean));
   return {
     root,

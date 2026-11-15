@@ -38,10 +38,12 @@ def cut_times(video: str, threshold: float = 0.32) -> list[float]:
                    for m in re.findall(r"pts_time:([0-9.]+)", line)})
 
 
-def loudness_per_second(video: str, duration: float) -> list[float]:
-    """How loud each second is, in dB (higher is louder). Read in small pieces so long videos use little memory."""
+def loudness_per_second(video: str, duration: float, limit: float | None = None) -> list[float]:
+    """How loud each second is, in dB (higher is louder). Read in small pieces so long videos use little memory.
+    limit: only the first `limit` seconds (a recording that is still growing)."""
     rate = 8000
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(video), "-vn", "-ac", "1", "-ar", str(rate), "-f", "s16le", "-"]
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(video), *(["-t", f"{limit:.1f}"] if limit else []),
+           "-vn", "-ac", "1", "-ar", str(rate), "-f", "s16le", "-"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     out: list[float] = []
     try:
