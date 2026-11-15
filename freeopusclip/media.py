@@ -104,6 +104,26 @@ def make_thumb(src: str, t: float, dest, width: int = 540) -> bool:
     return dest.exists() and dest.stat().st_size > 0
 
 
+def make_clip_preview(src: str, start: float, end: float, dest, height: int = 480) -> bool:
+    """A small copy of just the part start..end of `src` that any browser can play (H.264 + AAC in an .mp4), for the "Preview cut"
+    button when the original is in a format browsers cannot play (a stream recording is an MPEG-TS file, for one). True on success."""
+    from pathlib import Path
+
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.stem + ".part.mp4")
+    r = subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-nostdin", "-ss", f"{max(0.0, start):.2f}", "-i", str(src), "-t", f"{max(1.0, end - start):.2f}",
+         "-vf", f"scale=-2:'min({height},ih)'", "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p",
+         "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(tmp)],
+        capture_output=True, text=True, errors="replace")
+    if r.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
+        tmp.unlink(missing_ok=True)
+        return False
+    tmp.replace(dest)
+    return True
+
+
 def _fraction(text: str) -> float:
     try:
         if "/" in text:

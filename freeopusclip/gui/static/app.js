@@ -1126,7 +1126,7 @@ function projectView(pid) {
     const exportBtn = (label, primary) => h('button', { class: 'btn small' + (primary ? ' primary' : ''), onclick: async () => {
       try { p = await api('POST', `/api/projects/${pid}/export`, { indexes: [idx] }); paint(); } catch (e) { toast(e.message, true); }
     } }, icon('download', 15), label);
-    const previewBtn = () => h('button', { class: 'btn small ghost', onclick: () => previewSource(pid, get()) }, icon('play', 14), 'Preview cut');
+    const previewBtn = () => h('button', { class: 'btn small ghost', onclick: () => previewSource(pid, get(), idx) }, icon('play', 14), 'Preview cut');
     const removeBtn = () => h('button', { class: 'btn small ghost danger', title: 'Remove this clip', 'aria-label': 'Remove this clip', onclick: async () => {
       if (!confirm('Remove this clip? Its exported video is deleted too.')) return;
       try { p = await api('DELETE', `/api/projects/${pid}/clips/${idx}`); paint(); } catch (e) { toast(e.message, true); }
@@ -1170,7 +1170,7 @@ function projectView(pid) {
             over = h('div', { class: 'over' }, icon('alert', 24), h('span', {}, 'Export failed'));
           } else {
             pctEl = null;
-            over = h('div', { class: 'over light' }, h('button', { class: 'btn icon', style: { borderRadius: '50%', width: '46px', height: '46px', background: 'rgba(255,255,255,.18)', backdropFilter: 'blur(6px)' }, onclick: () => previewSource(pid, get()), 'aria-label': 'Preview the cut' }, icon('play', 20)));
+            over = h('div', { class: 'over light' }, h('button', { class: 'btn icon', style: { borderRadius: '50%', width: '46px', height: '46px', background: 'rgba(255,255,255,.18)', backdropFilter: 'blur(6px)' }, onclick: () => previewSource(pid, get(), idx), 'aria-label': 'Preview the cut' }, icon('play', 20)));
           }
           phone.replaceChildren(h('img', { src: poster, alt: '', onerror: (e) => e.target.remove() }), rank, dur, over);
         }
@@ -1287,12 +1287,22 @@ function projectView(pid) {
   };
 }
 
-function previewSource(pid, clip) {
+function previewSource(pid, clip, idx) {
+  // First try the original video. If the browser cannot play it (a stream recording is an MPEG-TS file, some downloads are .mkv or
+  // HEVC), ask the app for a small playable copy of just this clip.
+  let usingCopy = false;
   const v = h('video', { controls: true, playsinline: true, src: mediaUrl(`/media/${pid}/source`) });
   const note = h('div', { class: 'hint', style: { marginTop: '10px' } }, 'This is the original video, not cropped or captioned. Export the clip to see the final version.');
-  v.addEventListener('loadedmetadata', () => { v.currentTime = clip.start; v.play().catch(() => {}); });
-  v.addEventListener('timeupdate', () => { if (v.currentTime >= clip.end) { v.currentTime = clip.start; } });
-  v.addEventListener('error', () => { note.textContent = "Your browser can't play this video format, so there's no preview. Exporting still works."; });
+  v.addEventListener('loadedmetadata', () => { if (!usingCopy) v.currentTime = clip.start; v.play().catch(() => {}); });
+  v.addEventListener('timeupdate', () => { if (!usingCopy && v.currentTime >= clip.end) v.currentTime = clip.start; });
+  v.addEventListener('ended', () => { if (usingCopy) { v.currentTime = 0; v.play().catch(() => {}); } });
+  v.addEventListener('error', () => {
+    if (usingCopy || idx == null) { note.textContent = "Your browser can't play this video format, so there's no preview. Exporting still works."; return; }
+    usingCopy = true;
+    note.textContent = 'Preparing a preview of this clip (a few seconds) ...';
+    v.src = mediaUrl(`/media/${pid}/clip-preview/${idx}`);
+    v.addEventListener('loadeddata', () => { note.textContent = 'This is the original video, not cropped or captioned. Export the clip to see the final version.'; }, { once: true });
+  });
   const m = openModal(h('div', {}, h('div', { class: 'mhead' }, h('h2', {}, 'Preview the cut'), h('button', { class: 'btn icon ghost', onclick: () => m.close() }, icon('x'))), v, note), { wide: true, onClose: () => { v.pause(); v.removeAttribute('src'); v.load(); } });
 }
 

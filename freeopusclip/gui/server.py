@@ -42,7 +42,7 @@ from ..posttext import PLATFORMS, clean_description, clean_hashtags, clean_tags,
 from ..titles import clip_text, make_hook, make_title, polish_text
 from ..transcript_edit import in_range, merge_override, retime_words, words_text
 from ..moments import moment_around, search_words
-from ..media import ffmpeg_has_filter, grab_frame, make_thumb, probe, probe_audio
+from ..media import ffmpeg_has_filter, grab_frame, make_clip_preview, make_thumb, probe, probe_audio
 from ..subtitles import build_cues, to_srt, to_vtt
 from ..tighten import caption_timeline
 from . import addons, jobs
@@ -92,6 +92,7 @@ class App:
                  max_upload_mb: int | None = None, tools: bool = False):
         self.store = store or Store()
         self.manager = jobs.Manager(self.store)
+        self.clip_preview_lock = threading.Lock()
         self.fetcher = Fetcher(self.store)
         self.streams = None if public and not tools else streams_mod.StreamWatches(self.store, self.manager)   # stream watches: your own computer only
         self.extensions: list[dict] = []          # filled in by make_server
@@ -1412,6 +1413,20 @@ class Handler(BaseHTTPRequestHandler):
         dl = f.name if (qs.get("dl") or [""])[0] == "1" else None
         self._send_file(f, "video/mp4", download=dl, cache="private, max-age=60")
 
+    def h_media_clip_preview(self, qs, pid, idx):
+        """The "Preview cut" video when the original cannot be played by a browser: a small mp4 of just this clip, made on demand."""
+        p = self._project(pid)
+        c = p["clips"][self._clip_index(p, idx)]
+        src = p.get("source")
+        if not src or not Path(src).is_file():
+            raise ApiError(404, "The original video is gone.")
+        f = self.app.store.dir(pid) / "previews" / f"{int(float(c['start']) * 10)}-{int(float(c['end']) * 10)}.mp4"
+        if not f.is_file():
+            with self.app.clip_preview_lock:
+                if not f.is_file() and not make_clip_preview(src, float(c["start"]), float(c["end"]), f):
+                    raise ApiError(500, "Could not make a preview of this clip. Exporting still works.")
+        self._send_file(f, "video/mp4", cache="private, max-age=60")
+
     def h_media_thumb(self, qs, pid):
         p = self._project(pid)
         s = _clock((qs.get("s") or ["0"])[0])
@@ -1481,6 +1496,7 @@ ROUTES = [
     ("POST", re.compile(rf"/api/projects/{PID}/clips"), Handler.h_clip_add),
     ("GET", re.compile(rf"/media/{PID}/zip"), Handler.h_media_zip),
     ("GET", re.compile(rf"/media/{PID}/source"), Handler.h_media_source),
+    ("GET", re.compile(rf"/media/{PID}/clip-preview/(\d+)"), Handler.h_media_clip_preview),
     ("GET", re.compile(rf"/media/{PID}/clip/(\d+)/captions"), Handler.h_media_captions),
     ("GET", re.compile(rf"/media/{PID}/clip/(\d+)/cover"), Handler.h_media_cover),
     ("GET", re.compile(rf"/media/{PID}/clip/(\d+)"), Handler.h_media_clip),

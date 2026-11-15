@@ -634,3 +634,61 @@ def test_a_short_rewind_says_when_the_stream_only_allows_a_few_minutes(api, reco
     w = wait_for(lambda: next((x for x in watches(api) if x["back"]["state"] == "done"), None))
     assert "only lets this stream be rewound about 15 min" in w["back"]["text"] and "whole stream" in w["back"]["text"]
     api.call("POST", f"/api/streams/{w['id']}/stop", {})
+
+
+def probe_streams(path):
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,codec_type,width,height", "-of", "json", str(path)],
+                         capture_output=True, text=True).stdout
+    return {s["codec_type"]: s for s in json.loads(out)["streams"]}
+
+
+@pytest.fixture
+def ts_recording(tmp_path):
+    """What a live recording looks like while the stream is still on: an MPEG-TS file, which a browser cannot play."""
+    f = tmp_path / "stream.ts"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=40", "-f", "lavfi", "-i", "sine=frequency=300:duration=40",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-f", "mpegts", str(f)], check=True)
+    return f
+
+
+@needs_ffmpeg
+def test_a_clip_of_a_stream_recording_can_be_previewed_in_a_browser(api, ts_recording):
+    p = api.app.store.create(title="x", source=str(ts_recording), url=None, settings={}, export={})
+    pid = p["id"]
+    api.app.store.update(pid, lambda q: q.update(status="ready", duration=40.0, clips=[{"start": 5.0, "end": 20.0, "score": 50.0, "title": "t", "hook": "", "reason": "",
+                                                                                      "scores": {}, "scorer": "chat", "render": "none", "pct": 0, "file": None, "layout": None, "error": "", "uid": 1}]))
+    code, data, hdr = api.call("GET", f"/media/{pid}/clip-preview/0?t={api.token}", raw=True)
+    assert code == 200 and hdr["Content-Type"] == "video/mp4" and len(data) > 1000
+    f = next((api.app.store.dir(pid) / "previews").glob("*.mp4"))
+    kinds = probe_streams(f)
+    assert kinds["video"]["codec_name"] == "h264" and kinds["audio"]["codec_name"] == "aac" and kinds["video"]["height"] <= 480
+    from freeopusclip.media import probe
+    assert abs(float(probe(str(f)).duration) - 15.0) < 1.0                        # just the clip, not the whole recording
+    stamp = f.stat().st_mtime_ns
+    assert api.call("GET", f"/media/{pid}/clip-preview/0?t={api.token}", headers={"Range": "bytes=0-99"}, raw=True)[0] == 206
+    assert f.stat().st_mtime_ns == stamp                                          # made once, then reused
+    assert api.call("GET", f"/media/{pid}/clip-preview/7?t={api.token}")[0] == 404
+    ts_recording.unlink()
+    api.app.store.update(pid, lambda q: q["clips"][0].update(end=22.0))           # a new cut would need the original again
+    assert api.call("GET", f"/media/{pid}/clip-preview/0?t={api.token}")[0] == 404
+
+
+@needs_ffmpeg
+def test_a_clip_exported_from_a_stream_recording_is_a_clean_vertical_video(api, ts_recording):
+    from freeopusclip.gui.server import clean_options, export_from
+    s = clean_options({"reframe": "action", "length": "short"}, api.app.store.settings())          # what a stream watch gives its project
+    p = api.app.store.create(title="x", source=str(ts_recording), url=None, settings=s, export=export_from(s))
+    pid = p["id"]
+    (api.app.store.dir(pid) / "transcript.json").write_text(json.dumps({"language": "", "duration": 0, "model": "", "words": []}), encoding="utf-8")
+    api.app.store.update(pid, lambda q: q.update(status="ready", stage="done", progress=1.0, duration=40.0, clips=[
+        {"start": 5.0, "end": 25.0, "score": 60.0, "title": "chat moment", "hook": "", "reason": "", "scores": {"chat": 60}, "scorer": "chat",
+         "render": "none", "pct": 0, "file": None, "layout": None, "error": "", "uid": 1}]))
+    assert api.call("POST", f"/api/projects/{pid}/export", {"indexes": [0]})[0] == 200
+    p = api.wait(pid, lambda q: q["clips"][0].get("render") in ("done", "error") and q["status"] == "ready", timeout=120)
+    assert p["clips"][0]["render"] == "done", p["clips"][0].get("error")
+    out = api.app.store.dir(pid) / p["clips"][0]["file"]
+    kinds = probe_streams(out)
+    assert kinds["video"]["codec_name"] == "h264" and kinds["audio"]["codec_name"] == "aac"
+    assert kinds["video"]["height"] > kinds["video"]["width"]                          # vertical
+    from freeopusclip.media import probe
+    assert abs(float(probe(str(out)).duration) - 20.0) < 1.5
