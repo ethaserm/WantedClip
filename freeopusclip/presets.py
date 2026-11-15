@@ -9,6 +9,7 @@ from .tighten import TIGHTEN  # noqa: E402,F401  ("off", "natural", "tight")
 from .zoom import ZOOMS  # noqa: E402,F401  ("off", "subtle", "dynamic")
 
 GRADES = ("off", "vivid", "punchy", "cinematic", "warm", "cool", "vintage", "bw")   # a colour look for the whole clip
+AUTO_MUSICS = ("auto", "hype", "dark", "chill", "off")     # music the app adds by itself when the original sound is removed and you chose no track
 SOUNDS = ("keep", "low", "off")             # the original sound: kept, turned down (30%), or removed (use your own music)
 TITLE_MODES = ("hook", "video")            # the on-screen title: the hook line (3 s) or the video's name (whole clip)
 ENDINGS = ("off", "card", "loop", "both")   # end card with text, loop back to the start, or both

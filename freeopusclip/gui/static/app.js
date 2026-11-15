@@ -251,6 +251,7 @@ const FADES = [['off', 'Off'], ['on', 'Fade in and out']];
 const ZOOMS = [['off', 'Off'], ['subtle', 'Slow push-in'], ['dynamic', 'Punch in on sentences']];
 const SORTS = [['found', 'Order found'], ['score', 'Best score first'], ['time', 'Order in the video']];
 const TIGHTENS = [['off', 'Off'], ['natural', 'Cut ums and long pauses'], ['tight', 'Tighter (cut more pauses)']];
+const AUTO_MUSICS = [['auto', 'Automatic (the app picks)'], ['hype', 'Hype'], ['dark', 'Dark'], ['chill', 'Chill'], ['off', 'None']];
 const MUSIC_VOLUMES = [[10, 'Very quiet'], [20, 'Quiet'], [30, 'Medium'], [45, 'Loud']];
 const POST_PLATFORMS = [['tiktok', 'TikTok'], ['instagram', 'Instagram Reels'], ['shorts', 'YouTube Shorts']];
 const RESES = [['1080', 'Full HD (sharper)'], ['720', 'Faster (HD 720)']];
@@ -391,7 +392,8 @@ function homeView() {
       selectField('Zoom', ZOOMS, o.zoom || 'off', (v) => { o.zoom = v; }, 'A slow push-in, or a punch-in that changes with each sentence.'),
       selectField('Colour look', GRADES, o.grade || 'off', (v) => { o.grade = v; }, 'Changes the colours of the whole clip.'),
       selectField('Title on screen', TITLE_MODES, o.title_mode || 'video', (v) => { o.title_mode = v; }, 'What is written at the top of the clip. The video\'s name is taken from the video\'s title and stays for the whole clip.'),
-      selectField('Original sound', SOUNDS, o.sound || 'keep', (v) => { o.sound = v; }, 'Remove it and choose your own music (in the music row of a project) so no licensed music from the video stays in your clip.'),
+      selectField('Music when the sound is removed', AUTO_MUSICS, o.auto_music || 'auto', (v) => { o.auto_music = v; }, 'With "Original sound: Remove it" and no song chosen, the app adds one of its own tracks (made inside the app, so nothing is copyrighted). Automatic picks the mood from how strong the clip is.'),
+      selectField('Original sound', SOUNDS, o.sound || 'keep', (v) => { o.sound = v; }, 'Remove it so no licensed music from the video stays in your clip. The app then adds its own music by itself (or your song, if you chose one).'),
       selectField('Ending', ENDINGS, o.ending || 'both', (v) => { o.ending = v; }, 'An end card with text over the last two seconds, and/or the last moment blending back into the first so the clip loops.'),
       h('div', { class: 'field wide' }, h('label', {}, 'End card text'),
         (() => { const i = h('input', { type: 'text', maxlength: 60, value: o.end_text == null ? 'Full trailer on the channel' : o.end_text, placeholder: 'Full trailer on the channel', 'aria-label': 'End card text' }); i.addEventListener('input', () => { o.end_text = i.value; }); return i; })(),
@@ -509,6 +511,7 @@ function projectView(pid) {
     audio.music.disabled = !brand.music;
     audio.vol.value = String([10, 20, 30, 45].reduce((best, v) => (Math.abs(v - (e.music_volume || 20)) < Math.abs(best - (e.music_volume || 20)) ? v : best), 20));
     audio.vol.disabled = !brand.music;
+    if (audio.auto) audio.auto.value = e.auto_music || 'auto';
     audio.name.textContent = brand.music ? `${brand.music.name} (${fmtDur(brand.music.duration)})` : 'No music chosen';
     audio.remove.style.display = brand.music ? '' : 'none';
   }
@@ -702,7 +705,11 @@ function projectView(pid) {
           audio.remove = h('button', { class: 'btn icon ghost small', title: 'Remove the music track', 'aria-label': 'Remove the music track', onclick: async () => {
             try { brand = await api('DELETE', '/api/music'); syncAudio(); if (p.export.music) post({ music: false }); } catch (err) { toast(err.message, true); }
           } }, icon('x', 14));
-          return h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Audio'), normTog, musTog,
+          const autoSel = h('select', { 'aria-label': 'Music the app adds when the original sound is removed', title: 'Used when Original sound is "Remove it" and no song is chosen' }, AUTO_MUSICS.map(([v, t]) => h('option', { value: v }, 'Auto music: ' + t)));
+          autoSel.value = e.auto_music || 'auto';
+          autoSel.addEventListener('change', () => post({ auto_music: autoSel.value }));
+          audio.auto = autoSel;
+          return h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Audio'), normTog, musTog, autoSel,
             h('button', { class: 'btn small', title: 'Pick a song or sound to play quietly under the speech', onclick: () => file.click() }, icon('upload', 14), 'Choose music'),
             file, audio.name, audio.remove, volSel);
         })()),

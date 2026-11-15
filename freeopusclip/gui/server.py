@@ -49,14 +49,14 @@ from . import addons, jobs
 from . import streams as streams_mod
 from .fetcher import Fetcher, QUALITIES
 from .ytauth import RUNTIMES, find_runtime
-from .store import BACKDROPS, ENDINGS, FADES, GRADES, SOUNDS, TITLE_MODES
+from .store import AUTO_MUSICS, BACKDROPS, ENDINGS, FADES, GRADES, SOUNDS, TITLE_MODES
 from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER, ZOOMS,
                     Store, render_signature, screen_title)
 
 STATIC = Path(__file__).parent / "static"
 PID = r"([0-9a-f]{10})"
 MAX_JSON = 1_000_000
-EXPORT_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "grade", "fade", "ending", "end_text", "title_mode", "sound", "normalize", "music", "music_volume")
+EXPORT_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "grade", "fade", "ending", "end_text", "title_mode", "sound", "auto_music", "normalize", "music", "music_volume")
 MAX_CLIPS = 60
 PICKS = ("auto", "text", "action")
 COOKIE_BROWSERS = ("", "chrome", "edge", "firefox", "brave", "opera", "vivaldi")
@@ -65,7 +65,7 @@ MAX_MUSIC = 60 * 1024 * 1024
 LOGO_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 MAX_LOGO = 8 * 1024 * 1024
 MAX_LOOKS = 30
-LOOK_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "grade", "fade", "ending", "end_text", "title_mode", "sound", "normalize", "music", "music_volume")
+LOOK_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "grade", "fade", "ending", "end_text", "title_mode", "sound", "auto_music", "normalize", "music", "music_volume")
 
 
 def _gpu_found() -> bool:
@@ -215,7 +215,7 @@ def clean_options(o: dict, base: dict) -> dict:
     s = {k: v for k, v in base.items() if k != "groq_key"}
     for key, allowed in (("whisper", WHISPER), ("llm", LLMS), ("caption_style", CAPTION_STYLES),
                          ("reframe", REFRAMES), ("length", LENGTHS), ("res", RESOLUTIONS), ("format", FORMATS),
-                         ("tighten", TIGHTEN), ("zoom", ZOOMS), ("pick", PICKS), ("backdrop", BACKDROPS), ("grade", GRADES), ("fade", FADES), ("ending", ENDINGS), ("title_mode", TITLE_MODES), ("sound", SOUNDS)):
+                         ("tighten", TIGHTEN), ("zoom", ZOOMS), ("pick", PICKS), ("backdrop", BACKDROPS), ("grade", GRADES), ("fade", FADES), ("ending", ENDINGS), ("title_mode", TITLE_MODES), ("sound", SOUNDS), ("auto_music", AUTO_MUSICS)):
         if o.get(key) in allowed:
             s[key] = o[key]
     if isinstance(o.get("n"), (int, float)) and not isinstance(o.get("n"), bool):
@@ -241,7 +241,7 @@ def clean_options(o: dict, base: dict) -> dict:
 def export_from(s: dict) -> dict:
     return {"caption_style": s["caption_style"], "reframe": s["reframe"], "hook": bool(s["hook"]),
             "res": s["res"], "format": s.get("format", "vertical"), "tighten": s.get("tighten", "off"),
-            "zoom": s.get("zoom", "off"), "backdrop": s.get("backdrop", "black"), "grade": s.get("grade", "off"), "fade": s.get("fade", "off"), "title_mode": s.get("title_mode", "hook"), "sound": s.get("sound", "keep"), "ending": s.get("ending", "off"), "end_text": s.get("end_text", ""), "normalize": bool(s.get("normalize")), "music": bool(s.get("music")),
+            "zoom": s.get("zoom", "off"), "backdrop": s.get("backdrop", "black"), "grade": s.get("grade", "off"), "fade": s.get("fade", "off"), "title_mode": s.get("title_mode", "hook"), "sound": s.get("sound", "keep"), "auto_music": s.get("auto_music", "auto"), "ending": s.get("ending", "off"), "end_text": s.get("end_text", ""), "normalize": bool(s.get("normalize")), "music": bool(s.get("music")),
             "music_volume": int(s.get("music_volume", 20)), "brand": clean_brand(s.get("brand")), "design": clean_design(s.get("design"))}
 
 

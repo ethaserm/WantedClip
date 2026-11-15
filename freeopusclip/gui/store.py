@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 
 from ..presets import CAPTION_STYLES, FORMATS, LENGTHS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER, ZOOMS  # noqa: F401
-from ..presets import BACKDROPS, ENDINGS, FADES, GRADES, SOUNDS, TITLE_MODES  # noqa: E402,F401
+from ..presets import AUTO_MUSICS, BACKDROPS, ENDINGS, FADES, GRADES, SOUNDS, TITLE_MODES  # noqa: E402,F401
 
 PID_RE = re.compile(r"^[0-9a-f]{10}$")
 
@@ -20,7 +20,7 @@ LLMS = ("auto", "groq", "none")
 DEFAULTS = {
     "whisper": "base", "llm": "auto", "language": "", "vocabulary": "", "base_tags": "gta 6, gta vi, grand theft auto 6, rockstar games, gta 6 trailer", "length": "medium", "n": 5,
     "caption_style": "pop", "reframe": "auto", "hook": True, "auto_render": True, "res": "1080",
-    "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "grade": "off", "fade": "off", "ending": "both", "sound": "keep", "title_mode": "video", "end_text": "Full trailer on the channel", "normalize": False, "music": False, "music_volume": 20, "cookies_browser": "", "export_folder": "", "export_subfolder": "", "export_day_start": "", "pick": "auto",
+    "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "grade": "off", "fade": "off", "ending": "both", "sound": "keep", "auto_music": "auto", "title_mode": "video", "end_text": "Full trailer on the channel", "normalize": False, "music": False, "music_volume": 20, "cookies_browser": "", "export_folder": "", "export_subfolder": "", "export_day_start": "", "pick": "auto",
     "groq_key": "",
 }
 
@@ -90,6 +90,11 @@ def render_signature(clip: dict, export: dict, brand: dict | None = None, title_
         sig["normalize"] = True
     if export.get("music") and brand.get("music"):          # a different track or volume means a different video
         sig["music"] = [int(export.get("music_volume", 20)), brand["music"].get("rev")]
+    if export.get("sound") == "off" and not (export.get("music") and brand.get("music")):      # the built-in music, when it is what plays
+        from ..automusic import VERSION, pick_style
+        style = pick_style(export.get("auto_music", "auto"), float(clip.get("score") or 0))
+        if style:
+            sig["auto_music"] = [style, VERSION]
     if export.get("design"):
         sig["design"] = export["design"]
     if clip.get("words_override") is not None:

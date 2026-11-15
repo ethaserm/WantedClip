@@ -559,13 +559,20 @@ class Manager:
                 if mine.get("words_override") is not None:   # the user fixed this clip's caption text
                     a, b = mine.get("override_range") or (mine["start"], mine["end"])
                     spoken = merge_override(words, mine["words_override"], a, b)
+                clip_music = music_path
+                if not clip_music and exp.get("sound") == "off":        # the original sound is removed and no track was chosen: the app picks one
+                    from .. import automusic
+                    style = automusic.pick_style(exp.get("auto_music", "auto"), float(mine.get("score") or 0))
+                    if style:
+                        clip_music = str(automusic.ensure_track(self.store.brand_dir / "auto", style))
+                        log(f"  music: built-in {style} track")
                 res = pipeline.render_clips(
                     src, info, spoken, clips, str(out), [idx], reframe=(mine.get("reframe") or exp["reframe"]),
                     size=output_size(exp.get("res", "1080"), exp.get("format", "vertical")),
                     caption_style=exp["caption_style"], hook=bool(exp["hook"]), detector=detector,
                     log=log, progress=progress, names=names, design=exp.get("design") or None,
                     tighten=exp.get("tighten", "off"), normalize=bool(exp.get("normalize")),
-                    music=music_path, music_volume=int(exp.get("music_volume", 20)),
+                    music=clip_music, music_volume=int(exp.get("music_volume", 20)),
                     brand=exp.get("brand") or None, logo=logo_path,
                     zoom=exp.get("zoom", "off"), backdrop=exp.get("backdrop", "black"),
                     grade=exp.get("grade", "off"), fade=exp.get("fade", "off"),
