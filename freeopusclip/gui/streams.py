@@ -491,7 +491,7 @@ class StreamWatches:
                 if free < self.min_free:
                     raise RuntimeError(f"only {free / 1e9:.1f} GB of space is left on this computer")
                 if not past.alive():
-                    raise RuntimeError("the download stopped. " + (past.error() or "No reason was given."))
+                    raise RuntimeError(sc.plain_past_error(past.error()))
                 self.sleep(3)
             if part_stop.is_set():
                 past.discard()                                                    # the watch ended first: half a download is no use
@@ -528,7 +528,7 @@ class StreamWatches:
                 f"{what}: found {len(plans)} moment{'' if len(plans) == 1 else 's'}{more}" + (f" and clipped {len(done)}." if done else ".")
                 if plans else f"{what}: nothing stood out.")}
         except Exception as e:  # noqa: BLE001 - looking back is a bonus: it must never end the live watch
-            w["back"] = {"state": "failed", "pct": 0, "text": f"Could not look back at the whole stream: {str(e)[:220]}"}
+            w["back"] = {"state": "failed", "pct": 0, "text": f"Could not look back: {str(e)[:300]}"}
             self._log(w, "Whole-stream look back failed: " + str(e)[:300])
             if past is not None:
                 past.discard()

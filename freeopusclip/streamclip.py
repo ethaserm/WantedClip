@@ -774,10 +774,10 @@ class PastDownload:
 
     def error(self) -> str:
         try:
-            tail = self.log_path.read_text(errors="replace")[-300:]
+            tail = self.log_path.read_text(errors="replace")[-1500:]
         except OSError:
             tail = ""
-        return re.sub(r"\x1b\[[0-9;]*m", "", tail).replace("ERROR:", "").strip()
+        return re.sub(r"\x1b\[[0-9;]*m", "", tail).strip()
 
     def files(self) -> list[Path]:
         return sorted(f for f in self.work.glob("past*") if f.is_file() and f.suffix not in (".log", ".ytdl", ".json") and f.name != self.log_path.name)
@@ -800,6 +800,25 @@ class PastDownload:
                 f.unlink()
             except OSError:
                 pass
+
+
+def plain_past_error(raw: str) -> str:
+    """Words a person can act on for why the download from the start of a stream stopped (yt-dlp's own text is long and full of options)."""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", raw or "").strip()
+    low = text.lower()
+    if re.search(r"subscriber|subscribers-only|sub-only", low):
+        return ("This channel only lets its subscribers watch past broadcasts, so the part before you joined cannot be downloaded. "
+                "The live part is still being recorded. Try a channel whose past broadcasts are public, or choose \"The last 15 minutes (quick)\".")
+    if re.search(r"not a bot|confirm you.re not|sign in to", low):
+        return ("YouTube is asking this computer to prove it is not a bot. Open Settings, choose the browser you are signed in to YouTube with "
+                "(YouTube login), and try again.")
+    if re.search(r"members-only|members only|join this channel|private video", low):
+        return "This stream is for members only, so its past cannot be downloaded."
+    if re.search(r"requested format is not available|no video formats", low):
+        return "The site would not give the early part of this stream. Not every stream can be watched from its start."
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    last = re.sub(r"^ERROR:\s*(\[[^\]]+\]\s*)?([\w-]+:\s+)?", "", lines[-1]) if lines else ""
+    return last[:240] or "No reason was given."
 
 
 def merge_past(files: list[Path], out_dir: Path, log=lambda t: None) -> Path:

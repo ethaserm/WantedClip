@@ -684,3 +684,15 @@ def test_stream_checks_are_quiet_and_do_not_fail_just_because_no_format_is_avail
     sc.resolve_live("https://x", 720, None)
     assert all(o.get("logger") is not None for o in seen) and seen[0]["ignore_no_formats_error"] is True
     sc._QuietLog().error("ERROR: this must not be printed")                                  # accepts and drops every message
+
+
+def test_a_stopped_download_from_the_start_is_explained_in_plain_words():
+    twitch = ("ERROR: [twitch:vod] 2814: This video is only available for subscribers. Use --cookies, --cookies-from-browser, --username and "
+              "--password, --netrc-cmd, or --netrc (twitch) to provide account credentials. See https://github.com/yt-dlp/yt-dlp/wiki/FAQ")
+    msg = sc.plain_past_error(twitch)
+    assert "only lets its subscribers" in msg and "live part is still being recorded" in msg and "--cookies" not in msg and "ERROR" not in msg
+    assert "not a bot" in sc.plain_past_error("ERROR: [youtube] abc: Sign in to confirm you're not a bot")
+    assert "members only" in sc.plain_past_error("ERROR: Join this channel to get access to members-only content")
+    assert "would not give the early part" in sc.plain_past_error("ERROR: [youtube] abc: Requested format is not available")
+    assert sc.plain_past_error("noise\nERROR: [youtube] abc: Something odd happened here") == "Something odd happened here"
+    assert sc.plain_past_error("") == "No reason was given."
