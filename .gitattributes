@@ -1,2 +1,5 @@
 *.bat text eol=crlf
 *.sh text eol=lf
+
+# Developer tooling (skills) is not part of the app that people download
+.claude/ export-ignore
