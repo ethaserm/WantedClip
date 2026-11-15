@@ -19,6 +19,7 @@ from ..highlights import Clip
 
 MAX_WATCHES = 3
 MIN_FREE_BYTES = 2 * 1024 ** 3     # a recording is stopped when the disk has less than this left
+HLS_MINUTES = 15            # a normal rewind of a live stream reaches back about this far; more needs the download from the start
 WHOLE_STREAM = 1000        # the look back value (minutes) that means "from the very start of the stream"
 MAX_MISSED_MOMENTS = 40    # how many moments a whole-stream look back keeps (the strongest)
 MAX_RETRIES = 5            # how many times in a row a dropped recording is reconnected before giving up
@@ -57,6 +58,7 @@ class StreamWatches:
         self.start_recorder = lambda url, work, quality, log, lookback=0.0: sc.start_recording(url, work, quality, log, extra=self._ytdlp_extra(), lookback=lookback)
         self.start_past = lambda url, work, quality: sc.PastDownload(url, work, quality, self._ytdlp_extra())      # the stream from its very start
         self.merge_past = sc.merge_past
+        self.trim_past = sc.trim_tail
         self.scan_sound = lambda video, limit: loudness_per_second(video, 0, limit)           # dB for each second of the first `limit` seconds
         self.find_recording = sc.find_recording
         self.chat_source = self._chat_loop
@@ -330,7 +332,7 @@ class StreamWatches:
             work = self.store.root / "streams" / w["id"] / (f"part{part}" if part > 1 else "")
             self._log(w, "It is live: recording ..." if part == 1 else f"Reconnecting to the live stream (part {part}) ...")
             try:
-                lookback = w["lookback"] * 60.0 if part == 1 and w["lookback"] < WHOLE_STREAM else 0.0                 # only the first part looks back; a reconnect carries on live
+                lookback = w["lookback"] * 60.0 if part == 1 and 0 < w["lookback"] <= HLS_MINUTES else 0.0                 # only the first part looks back; a reconnect carries on live
                 if lookback:
                     rec = self.start_recorder(w["url"], work, w["quality"], lambda t: self._log(w, t), lookback=lookback)
                 else:
@@ -380,7 +382,7 @@ class StreamWatches:
             w["watcher"] = watcher
             w["status"], w["message"] = "recording", "Recording and watching chat"
             preroll = float(getattr(rec, "preroll", 0.0) or 0.0)
-            if part == 1 and w["lookback"] >= WHOLE_STREAM:                       # the whole stream, from its start, in a separate download
+            if part == 1 and w["lookback"] > HLS_MINUTES:                        # further back than a rewind reaches: the download from the start
                 threading.Thread(target=self._look_back_all, args=(w, watcher, part_stop), daemon=True).start()
             elif preroll > 0:                                                       # the file starts before we joined: look at that part too
                 joined = self.clock()
@@ -467,7 +469,7 @@ class StreamWatches:
             w["back"] = {"state": "done", "pct": 100, "text": (
                 f"Found {len(plans)} moment{'' if len(plans) == 1 else 's'} in the {ago(preroll)} before you joined"
                 + (f" and clipped {len(done)}." if done else ".") if plans else f"Nothing stood out in the {ago(preroll)} before you joined.")
-                + (f" YouTube only lets this stream be rewound about {ago(rec.window)}. To look further back, choose \"The whole stream\"." if limited else "")}
+                + (f" YouTube only lets this stream be rewound about {ago(rec.window)}. To look further back, choose a longer option." if limited else "")}
         except Exception as e:  # noqa: BLE001 - looking back is a bonus: it must never end the live watch
             w["back"] = {"state": "failed", "pct": 0, "text": f"Could not look back: {str(e)[:150]}"}
             self._log(w, "Look back failed: " + str(e)[:200])
@@ -482,7 +484,7 @@ class StreamWatches:
             self._log(w, "Downloading the whole stream from its start (this can take a while and use many GB) ...")
             while not part_stop.is_set():
                 w["back"] = {"state": "rewinding", "pct": int(past.fraction() * 99),
-                             "text": f"Downloading the stream from its very start ... {past.size() / 1e9:.1f} GB so far."}
+                             "text": f"Downloading the stream from its start (YouTube only allows that) ... {past.size() / 1e9:.1f} GB so far."}
                 if past.done():
                     break
                 free = shutil.disk_usage(work).free
@@ -505,6 +507,11 @@ class StreamWatches:
                     except OSError:
                         pass
             duration = float(self.rec_duration(str(out)))
+            keep = w["lookback"] * 60.0 if w["lookback"] < WHOLE_STREAM else 0.0
+            if keep and duration > keep + 120:                                   # "the last hour": cut that out of everything that was downloaded
+                w["back"] = {"state": "merging", "text": f"Keeping the last {ago(keep)} of the {ago(duration)} downloaded ...", "pct": 100}
+                out = self.trim_past(out, keep, lambda t: self._log(w, t))
+                duration = float(self.rec_duration(str(out)))
             w["back"] = {"state": "scanning", "text": f"Listening to the {ago(duration)} before you joined ...", "pct": 100}
             found = sc.find_loud_moments(self.scan_sound(str(out), None), min_score=min_score_for(w["sensitivity"]))
             kept = sorted(found, key=lambda m: -m["rating"])[:MAX_MISSED_MOMENTS]
@@ -516,9 +523,10 @@ class StreamWatches:
                 done = watcher.add_backlog(plans)
                 self._sync_moments(w)
             more = f" (the {len(kept)} strongest of {len(found)})" if len(found) > len(kept) else ""
+            what = f"Looked through the {'last ' if keep else 'whole '}{ago(duration)} before you joined"
             w["back"] = {"state": "done", "pct": 100, "project": pid, "text": (
-                f"Looked through the whole {ago(duration)} before you joined: found {len(plans)} moment{'' if len(plans) == 1 else 's'}{more}"
-                + (f" and clipped {len(done)}." if done else ".") if plans else f"Looked through the whole {ago(duration)} before you joined: nothing stood out.")}
+                f"{what}: found {len(plans)} moment{'' if len(plans) == 1 else 's'}{more}" + (f" and clipped {len(done)}." if done else ".")
+                if plans else f"{what}: nothing stood out.")}
         except Exception as e:  # noqa: BLE001 - looking back is a bonus: it must never end the live watch
             w["back"] = {"state": "failed", "pct": 0, "text": f"Could not look back at the whole stream: {str(e)[:220]}"}
             self._log(w, "Whole-stream look back failed: " + str(e)[:300])

@@ -391,10 +391,10 @@ def look_back_watch(api, recording, monkeypatch, preroll, window=None, scan=None
 @needs_ffmpeg
 def test_joining_late_finds_moments_in_the_part_that_was_missed(api, recording, monkeypatch):
     sw, procs, asked = look_back_watch(api, recording, monkeypatch, preroll=1800.0, lengths=[300.0, 900.0, 1700.0, 1801.0])
-    code, w, _ = api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 30, "autoclip": 40, "buildup": 20})
-    assert code == 201 and w["lookback"] == 30
+    code, w, _ = api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 15, "autoclip": 40, "buildup": 20})
+    assert code == 201 and w["lookback"] == 15
     done = wait_for(lambda: next((x for x in watches(api) if x["back"]["state"] == "done"), None))
-    assert asked["lookback"] == 1800.0 and done["status"] == "recording"
+    assert asked["lookback"] == 900.0 and done["status"] == "recording"
     vids = [m for m in done["moments"] if m["source"] == "video"]
     assert len(vids) == 3 and all("before you joined" in m["time"] for m in vids) and "Found 3 moments" in done["back"]["text"]
     assert any(m["state"] == "clipped" for m in vids)
@@ -413,14 +413,14 @@ def test_looking_back_is_off_unless_asked_for_and_says_so_when_it_cannot(api, re
     api.call("POST", f"/api/streams/{w['id']}/stop", {})
     wait_for(lambda: watches(api)[0]["status"] == "stopped")
     api.call("DELETE", f"/api/streams/{w['id']}")
-    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 60})   # asked, but the stream cannot be rewound
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 15})   # asked, but the stream cannot be rewound
     w = wait_for(lambda: next((x for x in watches(api) if x["back"]["state"] == "unavailable"), None))
     assert w["status"] == "recording" and "does not let anyone rewind" in w["back"]["text"]
     api.call("POST", f"/api/streams/{w['id']}/stop", {})
     wait_for(lambda: watches(api)[0]["status"] == "stopped")
     api.call("DELETE", f"/api/streams/{w['id']}")
     sw2, procs, asked = look_back_watch(api, recording, monkeypatch, preroll=0.0, window=120.0)        # a stream that only just started
-    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abd", "lookback": 60})
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abd", "lookback": 15})
     w = wait_for(lambda: next((x for x in watches(api) if x["back"]["state"] == "none"), None))
     assert "only just started" in w["back"]["text"]
     api.call("POST", f"/api/streams/{w['id']}/stop", {})
@@ -565,6 +565,13 @@ def whole_stream_watch(api, recording, monkeypatch, die=False, hours=1.5):
         out.write_bytes(recording.read_bytes())
         return out
     sw.merge_past = merge
+    trimmed = []
+
+    def trim(path, keep, log=None):
+        trimmed.append(keep)
+        return path
+    sw.trim_past = trim
+    sw.trimmed = trimmed
     seconds = int(hours * 3600)
     sw.rec_duration = lambda video: float(seconds) if video.endswith("past.mp4") else 100.0
     sw.scan_sound = lambda video, limit: fake_loudness(seconds, bursts=((600, 6, 16), (3000, 5, 14), (5000, 8, 20)))
@@ -632,14 +639,14 @@ def test_a_short_rewind_says_when_the_stream_only_allows_a_few_minutes(api, reco
     def start(url, work, quality, log, lookback=0.0):
         work.mkdir(parents=True, exist_ok=True)
         (work / "stream.mp4").write_bytes(recording.read_bytes())
-        procs.append(RewoundProc(threading.Event(), 900.0, 900.0))                   # asked for an hour, the stream allows 15 minutes
+        procs.append(RewoundProc(threading.Event(), 400.0, 400.0))                   # asked for 15 minutes, the stream allows 7
         return procs[-1]
     sw.start_recorder = start
     sw.rec_duration = lambda video: 1000.0
     sw.scan_sound = lambda video, limit: fake_loudness(int(limit))
-    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 60})
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 15})
     w = wait_for(lambda: next((x for x in watches(api) if x["back"]["state"] == "done"), None))
-    assert "only lets this stream be rewound about 15 min" in w["back"]["text"] and "whole stream" in w["back"]["text"]
+    assert "only lets this stream be rewound about 7 min" in w["back"]["text"] and "longer option" in w["back"]["text"]
     api.call("POST", f"/api/streams/{w['id']}/stop", {})
 
 
@@ -730,3 +737,42 @@ def test_clips_are_exported_by_themselves_and_the_button_exports_the_rest(api, r
     api.wait(pid, lambda q: len(q["clips"]) == 3 and all(c.get("render") == "done" for c in q["clips"]) and q["status"] == "ready", timeout=120)
     api.call("POST", f"/api/streams/{wid}/stop", {})
     assert api.call("POST", "/api/streams/aaaaaaaaaa/export-all", {})[0] == 404
+
+
+@needs_ffmpeg
+def test_an_hour_goes_further_back_than_a_rewind_by_downloading_from_the_start_and_keeping_the_last_hour(api, recording, monkeypatch):
+    sw, made, asked = whole_stream_watch(api, recording, monkeypatch, hours=3.0)          # the stream has been going for 3 hours
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 60, "autoclip": 40, "buildup": 20})
+    done = wait_for(lambda: next((x for x in watches(api) if x["back"]["state"] == "done"), None))
+    assert asked["lookback"] == 0.0 and len(made) == 1                                     # not the 15-minute rewind: the download from the start
+    assert sw.trimmed == [3600.0]                                                          # and only the last hour of it is kept
+    assert done["back"]["project"] and "Looked through the last" in done["back"]["text"]
+    api.call("POST", f"/api/streams/{done['id']}/stop", {})
+
+
+@needs_ffmpeg
+def test_a_short_stream_is_not_trimmed_and_fifteen_minutes_stays_the_quick_rewind(api, recording, monkeypatch):
+    sw, made, asked = whole_stream_watch(api, recording, monkeypatch, hours=1.0)           # an hour asked, an hour of stream: nothing to cut
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 180})
+    wait_for(lambda: next((x for x in watches(api) if x["back"]["state"] == "done"), None))
+    assert sw.trimmed == [] and len(made) == 1
+    api.call("POST", f"/api/streams/{watches(api)[0]['id']}/stop", {})
+
+
+def test_the_look_back_menu_choices_map_to_the_right_method():
+    assert st.HLS_MINUTES == 15 and st.WHOLE_STREAM == 1000
+
+
+@needs_ffmpeg
+def test_the_last_part_of_a_recording_can_be_cut_out_without_re_encoding(tmp_path):
+    f = tmp_path / "past.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=30", "-f", "lavfi", "-i", "sine=frequency=300:duration=30",
+                    "-c:v", "libx264", "-g", "10", "-pix_fmt", "yuv420p", "-c:a", "aac", str(f)], check=True)
+    out = sc.trim_tail(f, 10.0)
+    from freeopusclip.media import probe
+    assert out == f and f.exists() and not (tmp_path / "trim_past.mp4").exists()
+    assert 9.0 < float(probe(str(f)).duration) < 12.0
+    kinds = probe_streams(f)
+    assert "video" in kinds and "audio" in kinds
+    with pytest.raises(RuntimeError):
+        sc.trim_tail(tmp_path / "missing.mp4", 10.0)

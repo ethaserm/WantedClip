@@ -1394,7 +1394,7 @@ function chatLine(w) {
   if (w.status === 'recording' && c.state === 'connected' && n === 0 && w.elapsed > 120) return h('div', { class: 'hint warn' }, 'Chat is connected but no messages have come through yet.');
   return h('div', { class: 'hint' }, w.status === 'recording' && c.state === 'connecting' ? 'Connecting to the chat ...' : `Chat: ${n.toLocaleString()} message${n === 1 ? '' : 's'} read`);
 }
-const LOOKBACKS = [[0, 'Off: only watch from now on'], [15, 'The last 15 minutes (quick)'], [60, 'The last hour, as far as the stream allows'], [1000, 'The whole stream, from its very start (a big download: several GB, can take a long time)']];
+const LOOKBACKS = [[0, 'Off: only watch from now on'], [15, 'The last 15 minutes (quick)'], [60, 'The last hour (downloads the stream from its start first)'], [180, 'The last 3 hours (downloads the stream from its start first)'], [1000, 'The whole stream, from its very start (a big download)']];
 const STREAM_STATUS = { waiting: ['Waiting for it to go live...', ''], recording: ['Recording and watching chat', 'good'], stopping: ['Finishing up...', ''], stopped: ['Stopped', ''], error: ['Problem', 'bad'] };
 function streamsView() {
   let dead = false, timer = null, watches = [], known = new Set();
@@ -1409,7 +1409,7 @@ function streamsView() {
   const sens = slider('Sensitivity', 50, 95, 75, 'Higher flags more moments. Lower flags only the big ones.');
   const auto = slider('Clip by itself above a rating of', 0, 100, 60, 'Moments rated higher than this become clips automatically. The rest are only flagged: you press "Clip it" on the ones you like.');
   const build = selectField('Build-up kept before the moment', BUILDUPS, 15, () => {}, 'Chat reacts after something happens, so the clip starts before the chat began to climb.');
-  const look = selectField('If the stream is already live, look back at what I missed', LOOKBACKS, 15, () => {}, 'It goes back, downloads the part you missed and finds its loudest moments (YouTube keeps no old chat, so this goes by sound). A normal rewind only reaches back a few minutes; "the whole stream" downloads it all from the start. Only works on streams that allow rewinding.');
+  const look = selectField('If the stream is already live, look back at what I missed', LOOKBACKS, 15, () => {}, 'It goes back, downloads the part you missed and finds its loudest moments (YouTube keeps no old chat, so this goes by sound). YouTube only lets a quick rewind reach back about 15 minutes. The longer choices download the stream from its start (several GB, can take a while) and keep the part you asked for.');
   const exportAuto = h('div', { class: 'field' }, toggle('Export every clip by itself, as a finished vertical video (uses your export settings and folder)', true, () => {}));
   const list = h('div');
   const start = h('button', { class: 'btn primary', onclick: async () => {

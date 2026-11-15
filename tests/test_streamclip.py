@@ -661,3 +661,26 @@ def test_picture_and_sound_files_are_joined_into_one_playable_file(tmp_path):
         sc.merge_past([], tmp_path)
     with pytest.raises(RuntimeError):
         sc.merge_past([tmp_path / "missing.mp4"], tmp_path)
+
+
+def test_stream_checks_are_quiet_and_do_not_fail_just_because_no_format_is_available(monkeypatch):
+    import yt_dlp
+    seen = []
+
+    class Fake:
+        def __init__(self, opts):
+            seen.append(opts)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=False):
+            return {"is_live": True, "live_status": "is_live", "title": "T", "url": "https://x/y.m3u8"}
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", Fake)
+    assert sc.live_state("https://x")[0] == "live"
+    sc.resolve_live("https://x", 720, None)
+    assert all(o.get("logger") is not None for o in seen) and seen[0]["ignore_no_formats_error"] is True
+    sc._QuietLog().error("ERROR: this must not be printed")                                  # accepts and drops every message

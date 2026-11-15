@@ -510,7 +510,9 @@ def live_state(url: str, extra: dict | None = None) -> tuple[str, str, str]:
     extra: yt-dlp options (the app passes its YouTube helper settings: the JavaScript runtime and your login)."""
     try:
         import yt_dlp
-        opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True, "socket_timeout": 20, **(extra or {})}
+        # ignore_no_formats_error: we only want to know whether it is live, so a stream with no usable format is still "live"
+        opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True, "socket_timeout": 20, "logger": _QuietLog(),
+                "ignore_no_formats_error": True, **(extra or {})}
         with yt_dlp.YoutubeDL(opts) as y:
             info = y.extract_info(url, download=False)
     except Exception as e:  # noqa: BLE001
@@ -584,6 +586,15 @@ class Recording:
 LIVE_FORMATS = ("best[height<={q}]/best", "best", "bv*[height<={q}]+ba/b", "bv*+ba/b", "w")      # tried in this order
 
 
+class _QuietLog:
+    """yt-dlp prints every failed attempt as a red ERROR line in the app's window. We try several formats on purpose, so say nothing."""
+
+    def debug(self, msg):
+        pass
+
+    info = warning = error = debug
+
+
 def resolve_live(url: str, quality: int, extra: dict | None = None, ydl_class=None) -> dict:
     """Ask yt-dlp how to open a live stream. Tries several format choices: YouTube changes what it offers, and a
     too-strict request is what causes "Requested format is not available"."""
@@ -591,7 +602,7 @@ def resolve_live(url: str, quality: int, extra: dict | None = None, ydl_class=No
     cls = ydl_class or yt_dlp.YoutubeDL
     last: Exception | None = None
     for fmt in LIVE_FORMATS:
-        opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True, "socket_timeout": 30,
+        opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True, "socket_timeout": 30, "logger": _QuietLog(),
                 **(extra or {}), "format": fmt.format(q=quality)}
         try:
             with cls(opts) as y:
@@ -808,6 +819,21 @@ def merge_past(files: list[Path], out_dir: Path, log=lambda t: None) -> Path:
     if r.returncode != 0 or not out.is_file() or out.stat().st_size == 0:
         raise RuntimeError("could not join the picture and sound: " + (r.stderr or "").strip()[-200:])
     return out
+
+
+def trim_tail(path: Path, keep_seconds: float, log=lambda t: None) -> Path:
+    """Keep only the last `keep_seconds` of a recording (no re-encoding), in the same file name. Returns the path."""
+    path = Path(path)
+    dur = probe_duration(str(path))
+    start = max(0.0, dur - keep_seconds)
+    tmp = path.with_name("trim_" + path.name)
+    r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-nostdin", "-ss", f"{start:.1f}", "-i", str(path), "-c", "copy", "-avoid_negative_ts", "make_zero",
+                        *(["-movflags", "+faststart"] if path.suffix.lower() == ".mp4" else []), str(tmp)], capture_output=True, text=True, errors="replace")
+    if r.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError("could not cut out the last part: " + (r.stderr or "").strip()[-200:])
+    tmp.replace(path)
+    return path
 
 
 class ChatUnavailable(Exception):
