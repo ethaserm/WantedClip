@@ -130,14 +130,15 @@ const STAGES = {
   queued: 'Waiting in line', download: 'Downloading the video', transcribe: 'Transcribing speech',
   highlights: 'Finding the best moments', render: 'Exporting clips', done: 'Done',
 };
-const scoreColor = (s) => (s >= 80 ? 'var(--good)' : s >= 60 ? '#ffa14a' : 'var(--warn)');
+const scoreColor = (s) => (s >= 80 ? 'var(--good)' : s >= 60 ? 'var(--accent)' : 'var(--warn)');
 
 function setVal(el, v) { if (document.activeElement !== el && el.value !== String(v)) el.value = v; }
 
 /* ------------------------------------------------------------------ header: status + settings */
 const statusChip = document.getElementById('status-chip');
 const settingsBtn = document.getElementById('settings-btn');
-settingsBtn.append(icon('sliders'), ' Settings');
+settingsBtn.setAttribute('aria-label', 'Settings');
+settingsBtn.append(icon('sliders'), h('span', { class: 'btn-label' }, ' Settings'));
 let lastStatus = null;
 
 async function refreshStatus() {
@@ -673,8 +674,12 @@ function projectView(pid) {
             h('button', { class: 'btn small', title: 'Save these settings as a named look, or apply one you saved', onclick: openLooks }, icon('sparkle', 15), 'Looks'),
             customTag),
           picker('Framing', REFRAMES, e.reframe, 'reframe'),
-          picker('Whole-screen background', BACKDROPS, e.backdrop || 'black', 'backdrop'),
           picker('Format', FORMATS, e.format || 'vertical', 'format'),
+          picker('Quality', RESES, e.res, 'res'),
+          toggle('Hook title', e.hook, (v) => post({ hook: v }))),
+        h('details', { class: 'more' }, h('summary', {}, 'More settings'),
+          h('div', { class: 'trow' },
+          picker('Whole-screen background', BACKDROPS, e.backdrop || 'black', 'backdrop'),
           picker('Tighten', TIGHTENS, e.tighten || 'off', 'tighten'),
           picker('Zoom', ZOOMS, e.zoom || 'off', 'zoom'),
           picker('Colour look', GRADES, e.grade || 'off', 'grade'),
@@ -684,9 +689,7 @@ function projectView(pid) {
           picker('Original sound', SOUNDS, e.sound || 'keep', 'sound'),
           h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'End card text'),
             (() => { const i = h('input', { type: 'text', maxlength: 60, value: e.end_text || '', placeholder: 'Full trailer on the channel', 'aria-label': 'End card text', style: { minWidth: '190px' } });
-              i.addEventListener('change', () => post({ end_text: i.value })); return i; })()),
-          picker('Quality', RESES, e.res, 'res'),
-          toggle('Hook title', e.hook, (v) => post({ hook: v }))),
+              i.addEventListener('change', () => post({ end_text: i.value })); return i; })()))),
         h('div', { class: 'trow' }, (() => {
           const file = h('input', { type: 'file', accept: 'audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac', style: { display: 'none' } });
           file.addEventListener('change', () => { if (file.files[0]) uploadMusic(file.files[0]); file.value = ''; });
