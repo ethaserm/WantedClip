@@ -1,0 +1,111 @@
+"""The animated name mark: on every export, off only with the owner's key."""
+import re
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from conftest import REAL_WATERMARK_ACTIVE
+from freeopusclip import captions, watermark as wm
+from freeopusclip.highlights import Clip
+from freeopusclip.media import ffmpeg_has_filter, probe
+from freeopusclip.render import RenderOptions, render_clip
+
+needs_libass = pytest.mark.skipif(subprocess.run(["which", "ffmpeg"], capture_output=True).returncode != 0 or not ffmpeg_has_filter("ass"),
+                                  reason="ffmpeg with libass not installed")
+
+
+@pytest.fixture
+def real_check(monkeypatch, tmp_path):
+    monkeypatch.setattr(wm, "active", REAL_WATERMARK_ACTIVE)
+    monkeypatch.setenv("FREEOPUSCLIP_HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    return tmp_path / "home"
+
+
+def test_the_curves_are_the_real_css_ones():
+    out = wm.bezier(*wm.EASE_OUT)
+    ys = [out(x / 20) for x in range(21)]
+    assert ys[0] == 0.0 and ys[-1] == 1.0 and ys == sorted(ys)                    # starts at 0, ends at 1, never goes backwards
+    assert out(0.1) > 0.3 and out(0.5) > 0.9                                        # a strong ease-out: most of the move happens at once
+    inout = wm.bezier(*wm.EASE_IN_OUT)
+    ys = [inout(x / 20) for x in range(21)]
+    assert ys == sorted(ys) and inout(0.25) < 0.25 and inout(0.75) > 0.75           # slow start, fast middle, slow finish
+
+
+def test_the_animation_arrives_from_nearly_there_and_never_from_nothing():
+    line = wm.dialogue_line(12.0)
+    assert line.startswith("Dialogue: 5,0:00:00.00,0:00:12.00,Mark,,0,0,0,,")
+    assert "\\fscx94\\fscy94" in line and "scale(0" not in line and "\\fscx0" not in line      # from 94%, never from zero
+    for letter in wm.WATERMARK_TEXT:
+        assert f"}}{letter}" in line
+    assert line.count("\\alpha&HFF&") == len(wm.WATERMARK_TEXT)                      # every letter starts clear ...
+    assert f"\\alpha&H{wm.REST_ALPHA:02X}&)" in line                                  # ... and settles at 85% opaque
+    assert line.count("{") == line.count("}")
+    assert "\\1c&H" in line                                                           # the light travels across the letters
+    short = wm.dialogue_line(2.5)
+    assert "\\1c&H" not in short and "\\alpha" in short                               # a very short clip only gets the arrival
+    long_ = wm.dialogue_line(60.0)
+    assert long_.count(f"\\t(") > line.count("\\t(")                                  # and it keeps repeating on a long one
+
+
+def test_the_mark_is_written_into_the_subtitle_file_only_when_asked():
+    ass = captions.build_ass([], 10.0, (1080, 1920), "pop", "Arial", watermark=True)
+    assert "Style: Mark," in ass and "Dialogue: 5," in ass and ass.index("Style: Mark,") < ass.index("[Events]")
+    plain = captions.build_ass([], 10.0, (1080, 1920), "pop", "Arial")
+    assert "Mark" not in plain
+
+
+def test_it_is_on_unless_the_owners_key_is_there(real_check, monkeypatch):
+    assert wm.active() is True
+    (real_check / wm.KEY_FILE).write_text("some other word")
+    assert wm.active() is True                                                      # a wrong word does nothing
+    (real_check / wm.KEY_FILE).write_text("")
+    assert wm.active() is True
+    monkeypatch.setattr(wm, "KEY_SHA256", wm.sha("owner-word"))                    # the real word is only in the owner's own file
+    (real_check / wm.KEY_FILE).write_text("owner-word\r\n")
+    assert wm.active() is False
+    (real_check / wm.KEY_FILE).unlink()
+    assert wm.active() is True
+
+
+def test_the_code_holds_only_a_fingerprint_and_the_off_switch_is_not_in_the_repo():
+    root = Path(__file__).resolve().parent.parent
+    assert re.fullmatch(r"[0-9a-f]{64}", wm.KEY_SHA256)
+    names = {f.name for f in root.glob("*.bat")}
+    assert "Watermark On.bat" in names and not any("off" in n.lower() and "watermark" in n.lower() for n in names)
+    on = (root / "Watermark On.bat").read_bytes()
+    assert b"\r\n" in on and b"watermark.key" in on and b"del " in on
+    for f in list(root.glob("*.bat")) + list((root / "freeopusclip").rglob("*.py")):
+        assert b"echo" not in f.read_bytes() or b">\"%H%\\watermark.key\"" not in f.read_bytes(), f"{f.name} must not write the key"
+
+
+@needs_libass
+def test_a_real_export_carries_the_mark_in_the_corner_and_the_owner_can_turn_it_off(real_check, monkeypatch, tmp_path):
+    video = tmp_path / "v.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x101820:size=640x360:rate=30:duration=6",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(video)], check=True)
+    work = tmp_path / "w"
+    work.mkdir()
+
+    def frame(path, t):
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", str(path), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "540x960", "-"],
+                             capture_output=True).stdout
+        return np.frombuffer(raw, dtype=np.uint8).reshape(960, 540).astype(float)
+
+    def render(name):
+        out = tmp_path / f"{name}.mp4"
+        render_clip(str(video), probe(str(video)), Clip(0.0, 6.0, 50), [], out, work,
+                    RenderOptions(size=(540, 960), reframe="center", hook=False, caption_style="none", ending="off"), None, name)
+        return out
+    marked = render("marked")
+    monkeypatch.setattr(wm, "KEY_SHA256", wm.sha("owner-word"))
+    (real_check / wm.KEY_FILE).write_text("owner-word")
+    bare = render("bare")
+    a, b = frame(marked, 2.0), frame(bare, 2.0)
+    corner = (slice(int(960 * 0.15), int(960 * 0.26)), slice(int(540 * 0.45), 540))             # top right, below the phone's top bar
+    assert np.abs(a[corner] - b[corner]).max() > 60 and (a[corner] > 150).sum() > 200               # bright letters are there
+    rest = (slice(int(960 * 0.35), 960), slice(0, 540))
+    assert np.abs(a[rest] - b[rest]).max() < 3                                                       # and nothing else changed
+    assert np.abs(frame(marked, 0.1)[corner] - frame(bare, 0.1)[corner]).max() < 30                  # at the very start it has not arrived yet

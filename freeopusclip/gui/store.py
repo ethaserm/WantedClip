@@ -95,6 +95,9 @@ def render_signature(clip: dict, export: dict, brand: dict | None = None, title_
         style = pick_style(export.get("auto_music", "auto"), float(clip.get("score") or 0))
         if style:
             sig["auto_music"] = [style, VERSION]
+    from .. import watermark
+    if watermark.active():                                   # switching the mark off (or on) changes the video
+        sig["mark"] = watermark.WATERMARK_TEXT
     if export.get("design"):
         sig["design"] = export["design"]
     if clip.get("words_override") is not None:

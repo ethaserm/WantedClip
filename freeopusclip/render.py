@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from .brand import apply_logo, prepare_logo, resolve_brand
+from . import watermark
 from .captions import build_ass
 from .highlights import Clip
 from .media import VideoInfo
@@ -228,16 +229,17 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
             if brand and brand["logo"] and opts.logo and Path(opts.logo).is_file() else None)
     use_card = opts.captions_available and opts.ending in ("card", "both") and bool(opts.end_text.strip()) and end_card_frames(n_frames, fps) > 0
     use_loop = opts.ending in ("loop", "both") and loop_frames(n_frames, fps) > 0
+    use_mark = opts.captions_available and watermark.active()        # the animated name mark: on every clip unless the owner's key says otherwise
     ass_name = f"{name}.ass"
     vf = None
-    if use_captions or use_hook or use_bar or use_card:
+    if use_captions or use_hook or use_bar or use_card or use_mark:
         cw = caption_words if use_captions else []
         design, title_all_clip = layout_look(plan.mode, opts.design)
         (work / ass_name).write_text(
             build_ass(cw, dur, opts.size, opts.caption_style if use_captions else "pop", opts.font,
                       hook=hook_text if use_hook else "", hook_seconds=dur if (title_all_clip or opts.title_text.strip()) else 3.0, design=design,
                       brand=brand if use_bar else None, end_text=opts.end_text if use_card else "",
-                      end_seconds=end_card_frames(n_frames, fps) / fps),
+                      end_seconds=end_card_frames(n_frames, fps) / fps, watermark=use_mark),
             encoding="utf-8",
         )
         vf = f"ass={ass_name}"  # relative name + cwd=work avoids Windows drive-letter escaping

@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, fields, replace
 
+from . import watermark as _watermark
+
 
 @dataclass(frozen=True)
 class CaptionStyle:
@@ -113,8 +115,8 @@ def group_lines(words: list[dict], max_words: int = 3, max_chars: int = 20,
 
 def build_ass(words: list[dict], duration: float, size: tuple[int, int], style: str = "pop",
               font: str = "Arial", hook: str = "", hook_seconds: float = 3.0, design=None, brand=None,
-              end_text: str = "", end_seconds: float = 2.0) -> str:
-    """words: clip-relative word list. size: (width, height) of the output video.
+              end_text: str = "", end_seconds: float = 2.0, watermark: bool = False) -> str:
+    """words: clip-relative word list. size: (width, height) of the output video. watermark: add the animated name mark (see watermark.py).
 
     style is a preset name; design holds the user's overrides (font, colours, size, position...)."""
     st = resolve_style(style, design)
@@ -145,10 +147,13 @@ def build_ass(words: list[dict], duration: float, size: tuple[int, int], style: 
         f"-1,0,0,0,100,100,0,0,3,{int(18 * k)},0,{hook_align},{int(w * 0.08)},{int(w * 0.08)},{hook_margin},1",
         f"Style: End,{font},{int(round(78 * k))},&H00{_bgr(st.hook_color)},&H000000FF,&H00{_bgr(st.hook_bg)},&H00{_bgr(st.hook_bg)},"
         f"-1,0,0,0,100,100,0,0,3,{int(22 * k)},0,5,{int(w * 0.08)},{int(w * 0.08)},0,1",
+        *([_watermark.style_line(size, font)] if watermark else []),
         "", "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
 
+    if watermark and duration >= 1.0:
+        out.append(_watermark.dialogue_line(duration))
     if hook.strip():
         out.append(f"Dialogue: 1,{_ts(0)},{_ts(min(hook_seconds, duration))},Hook,,0,0,0,,"
                    f"{{\\fad(150,250)}}{_escape(hook.strip())}")

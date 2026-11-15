@@ -1,5 +1,9 @@
 import pytest
 
+from freeopusclip import watermark as _wm
+
+REAL_WATERMARK_ACTIVE = _wm.active       # the real check, for the tests that are about the watermark
+
 VOCAB = ["the", "market", "never", "really", "story", "money", "people", "think", "about", "change"]
 
 
@@ -17,3 +21,10 @@ def make_words(seconds=300.0, wps=2.8, sentence_len=12, start=0.0):
 @pytest.fixture
 def words():
     return make_words()
+
+
+@pytest.fixture(autouse=True)
+def no_watermark_unless_testing_it(monkeypatch):
+    """Every export carries the animated name mark in the real app. Most tests are about something else (colours, captions, sound), so
+    they run without it; the tests in test_watermark.py put the real check back."""
+    monkeypatch.setattr(_wm, "active", lambda: False)
