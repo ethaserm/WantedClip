@@ -10,7 +10,7 @@ import numpy as np
 
 from .brand import apply_logo, prepare_logo, resolve_brand
 from . import watermark
-from .captions import build_ass
+from .captions import DEFAULT_HOOK_STYLE, build_ass
 from .highlights import Clip
 from .media import VideoInfo
 from .reframe import FaceDetector, plan_reframe
@@ -193,12 +193,40 @@ def _compose_squash(frame: np.ndarray, out_w: int, out_h: int) -> np.ndarray:
     return canvas
 
 
+GAME_SQUISH = 0.9           # when the corner box is cut out of the game picture, the rest is squeezed to fit a panel a little SHORTER than the whole picture would have had
+
+
+def game_crop(box: tuple, w: int, h: int, max_loss: float = 0.35) -> tuple:
+    """The part of the game picture to show above the face: everything except the corner the facecam sits in, so the streamer is not
+    seen twice. It cuts the nearest strip off (the side the box is on, or the top / bottom when the box touches that edge), whichever
+    loses less, never more than `max_loss` of the picture (a huge facecam box leaves the picture whole). Returns (x0, y0, x1, y1)."""
+    x0, y0, x1, y1 = box
+    m = max(2, int(0.01 * w))
+    options = []                                                       # (share of the picture's width or height lost, crop)
+    if (x0 + x1) / 2 < w / 2:
+        options.append(((x1 + m) / w, (min(w - 4, x1 + m), 0, w, h)))
+    else:
+        options.append(((w - x0 + m) / w, (0, 0, max(4, x0 - m), h)))
+    if y0 <= 0.05 * h:
+        options.append(((y1 + m) / h, (0, min(h - 4, y1 + m), w, h)))
+    if y1 >= 0.95 * h:
+        options.append(((h - y0 + m) / h, (0, 0, w, max(4, y0 - m))))
+    loss, crop = min(options, key=lambda o: o[0])
+    if loss > max_loss:
+        return 0, 0, w, h
+    return tuple(int(v) // 2 * 2 for v in crop)
+
+
 def _compose_facecam(frame: np.ndarray, out_w: int, out_h: int, box: tuple, face_first: bool = False) -> np.ndarray:
-    """Two panels one above the other, filling the width: the whole game picture and, in its own box, the streamer's face
-    (cut out of the corner it sat in). Black above for the title. face_first puts the face panel on top."""
+    """Two panels one above the other, filling the width: the game picture and, in its own box, the streamer's face (cut out of the
+    corner it sat in). The game picture has that corner cropped away (so the streamer is not shown twice), and what is left is
+    squeezed into a panel a little shorter than the whole picture would have filled, so it focuses on the middle of the screen without
+    taking more room. Black above for the title. face_first puts the face panel on top."""
     h, w = frame.shape[:2]
     x0, y0, x1, y1 = box
-    game_h = max(2, int(round(out_w * h / w)))
+    gx0, gy0, gx1, gy1 = game_crop(box, w, h)
+    cropped = (gx1 - gx0, gy1 - gy0) != (w, h)
+    game_h = max(2, int(round(out_w * h / w * (GAME_SQUISH if cropped else 1.0))))      # the cropped picture is squeezed into this
     face_h = max(2, int(round(out_w * (y1 - y0) / max(1, x1 - x0))))
     top_pad = int(out_h * 0.14)                                        # the title lives here
     room = out_h - top_pad - int(out_h * 0.04)
@@ -206,7 +234,7 @@ def _compose_facecam(frame: np.ndarray, out_w: int, out_h: int, box: tuple, face
     pw = max(2, int(round(out_w * k)))
     game_h, face_h = max(2, int(round(game_h * k))), max(2, int(round(face_h * k)))
     canvas = np.zeros((out_h, out_w, 3), np.uint8)
-    game = cv2.resize(frame, (pw, game_h), interpolation=cv2.INTER_AREA if pw < w else cv2.INTER_LINEAR)
+    game = cv2.resize(frame[gy0:gy1, gx0:gx1], (pw, game_h), interpolation=cv2.INTER_AREA if pw < (gx1 - gx0) else cv2.INTER_LINEAR)
     face = cv2.resize(frame[y0:y1, x0:x1], (pw, face_h), interpolation=cv2.INTER_AREA if pw < (x1 - x0) else cv2.INTER_CUBIC)
     y = top_pad + max(0, (room - game_h - face_h) // 2)
     x = (out_w - pw) // 2
@@ -237,7 +265,9 @@ def layout_look(mode: str, design: dict | None) -> tuple[dict | None, bool]:
     if mode not in ("letterbox", "squash", "facecam", "facecam_up"):
         return design, False
     middle = {"position": "middle"} if mode in ("squash", "facecam") else {}
-    look = {"hook_bg": "#000000", "hook_color": "#FFFFFF", "hook_position": "top", **middle, **(design or {})}
+    boxed = (design or {}).get("hook_style", DEFAULT_HOOK_STYLE) == "box"
+    white_on_black = {"hook_bg": "#000000", "hook_color": "#FFFFFF"} if boxed else {}      # the old white-box title is black space with white words here
+    look = {**white_on_black, "hook_position": "top", **middle, **(design or {})}
     return look, True
 
 

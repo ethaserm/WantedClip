@@ -338,6 +338,7 @@ const REFRAMES = [['auto', 'Auto (follow the face)'], ['face', 'Always follow th
 const BACKDROPS = [['black', 'Black'], ['blur', 'Blurred picture']];
 const GRADES = [['off', 'Original colours'], ['vivid', 'Vivid'], ['punchy', 'Punchy (contrast and sharper)'], ['cinematic', 'Cinematic'], ['warm', 'Warm'], ['cool', 'Cool'], ['vintage', 'Vintage'], ['bw', 'Black and white']];
 const TITLE_MODES = [['video', 'The video\'s name, all clip (like "GTA VI Trailer 1")'], ['hook', 'A hook line, first 3 seconds']];
+const HOOK_STYLE_LIST = [['clean', 'Clean: no background'], ['gold', 'Gold: no background'], ['news', 'Breaking news: red box'], ['soft', 'Soft: see-through dark box'], ['box', 'Box: white box, black words']];
 const SOUNDS = [['keep', 'Keep the video\'s sound'], ['low', 'Turn it down (30%)'], ['off', 'Remove it (use my own music)']];
 const ENDINGS = [['off', 'Just stop'], ['card', 'End card with text'], ['loop', 'Loop back to the start'], ['both', 'End card and loop']];
 const FADES = [['off', 'Off'], ['on', 'Fade in and out']];
@@ -421,6 +422,10 @@ function homeView() {
     toast(`Queued ${made} videos. They run one after another, and you can leave this page.`);
     state.url = ''; render(); refreshProjects();
   }
+
+  // every choice on the start screen is remembered at once, so it never springs back to a default when you look at another tab
+  let saveTimer = null;
+  const saveOpts = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => { api('POST', '/api/settings', { options: state.opts }).catch(() => {}); }, 300); };
 
   let upBar = null;
   function paintUpload() { if (upBar) upBar.style.width = Math.round((state.uploading || 0) * 100) + '%'; }
@@ -506,6 +511,7 @@ function homeView() {
         toggle('Show a hook title at the start', o.hook, (v) => { o.hook = v; }),
         toggle('Export clips automatically', o.auto_render, (v) => { o.auto_render = v; }),
         toggle('Even out the volume', o.normalize, (v) => { o.normalize = v; })));
+    ['change', 'input', 'click'].forEach((ev) => optsGrid.addEventListener(ev, saveOpts));
     optsGrid.style.display = state.showOpts ? '' : 'none';
     const optsToggle = h('button', { class: 'opts-toggle', type: 'button', onclick: () => {
       state.showOpts = !state.showOpts; optsGrid.style.display = state.showOpts ? '' : 'none';
@@ -593,6 +599,7 @@ function projectView(pid) {
     idxs.forEach((ci, pos) => { if (cards[ci]) cards[ci].root.style.order = pos; });
   }
   let customTag = null;
+  let titleStyleSel = null;
   let toolKey = '';
 
   // audio: even out the volume, background music (one track shared by all projects)
@@ -917,6 +924,15 @@ function projectView(pid) {
           picker('Colour look', GRADES, e.grade || 'off', 'grade'),
           picker('Fade', FADES, e.fade || 'off', 'fade'),
           picker('Title on screen', TITLE_MODES, e.title_mode || 'hook', 'title_mode'),
+          (() => {
+            const f = selectField('', HOOK_STYLE_LIST, (e.design || {}).hook_style || 'clean', (v) => {
+              const d = { ...(p.export.design || {}) }; delete d.hook_bg; delete d.hook_color;
+              if (v === 'clean') delete d.hook_style; else d.hook_style = v;
+              post({ design: d });
+            });
+            f.querySelector('label').remove(); titleStyleSel = f.querySelector('select');
+            return h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Title style'), f);
+          })(),
           picker('Ending', ENDINGS, e.ending || 'off', 'ending'),
           picker('Original sound', SOUNDS, e.sound || 'keep', 'sound'),
           h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'End card text'),
@@ -969,6 +985,7 @@ function projectView(pid) {
       chips.caption.set(e.caption_style);
     }
     syncAudio();
+    if (titleStyleSel) titleStyleSel.value = (e.design || {}).hook_style || 'clean';
     if (customTag) customTag.style.display = Object.keys(e.design || {}).length ? '' : 'none';
     const btn = document.getElementById('export-all');
     if (btn) btn.disabled = running(p);
@@ -1013,7 +1030,13 @@ function projectView(pid) {
     const draft = { style: e.caption_style === 'none' ? 'pop' : e.caption_style, design: { ...(e.design || {}) }, brand: { ...(e.brand || {}) }, clip: 0, t: 0.8,
       hook: e.hook, format: e.format || 'vertical', reframe: e.reframe, captionsOn: e.caption_style !== 'none' };
     const ctrl = {};
-    const eff = () => ({ ...meta.presets[draft.style], ...draft.design });
+    const eff = () => {
+      const f = { ...meta.presets[draft.style], ...draft.design };
+      f.hook_style = f.hook_style || meta.hook_default;
+      const hs = meta.hook_styles[f.hook_style] || meta.hook_styles[meta.hook_default];
+      f.hook_color = f.hook_color || hs.color; f.hook_bg = f.hook_bg || hs.edge;       // what the chosen title style looks like unless you picked colours
+      return f;
+    };
     const syncControls = () => { const f = eff(); Object.entries(ctrl).forEach(([k, c]) => c.set(f[k])); };
     let timer = null, seq = 0, lastUrl = null;
     const img = h('img', { alt: 'Preview of the clip with its captions' });
@@ -1053,6 +1076,19 @@ function projectView(pid) {
       const t = toggle(label, false, (v) => setDesign(key, v));
       ctrl[key] = { set: (v) => { t.querySelector('input').checked = !!v; } };
       return t;
+    };
+    const hookStyleSeg = () => {
+      const wrap = h('div', { class: 'seg' }), btns = {};
+      Object.entries(meta.hook_styles).forEach(([v, d]) => {
+        btns[v] = h('button', { type: 'button', class: 'seg-b', title: d.label, onclick: () => {
+          delete draft.design.hook_bg; delete draft.design.hook_color;               // a new style starts from its own colours
+          if (v === meta.hook_default) delete draft.design.hook_style; else draft.design.hook_style = v;
+          syncControls(); schedule();
+        } }, d.label.split(':')[0]);
+        wrap.append(btns[v]);
+      });
+      ctrl.hook_style = { set: (v) => Object.entries(btns).forEach(([k, b]) => b.classList.toggle('on', k === (v || meta.hook_default))) };
+      return wrap;
     };
     const fontSel = h('select', {}, meta.fonts.map((f) => h('option', { value: f }, f)));
     fontSel.addEventListener('change', () => setDesign('font', fontSel.value));
@@ -1113,7 +1149,7 @@ function projectView(pid) {
         brandInfo = d; draft.brand.logo = true; syncLogo(); syncBrand(); schedule();
       } catch (err) { toast(err.message, true); }
     });
-    const hookOn = toggle('Show the hook box', draft.hook, (v) => { draft.hook = v; schedule(); });
+    const hookOn = toggle('Show the title', draft.hook, (v) => { draft.hook = v; schedule(); });
     const capsOn = toggle('Show captions', draft.captionsOn, (v) => { draft.captionsOn = v; schedule(); });
 
     const save = async () => {
@@ -1139,8 +1175,9 @@ function projectView(pid) {
           h('div', { class: 'dfield colors' }, flag('upper', 'CAPITALS'), flag('highlight_on', 'Highlight the spoken word')),
           h('div', { class: 'dsep' }),
           hookOn,
-          h('div', { class: 'dfield colors' }, color('hook_bg', 'Hook box'), color('hook_color', 'Hook text')),
-          field('Hook position', seg('hook_position', [['top', 'Top'], ['middle', 'Middle']])),
+          field('Title style', hookStyleSeg()),
+          h('div', { class: 'dfield colors' }, color('hook_color', 'Title words'), color('hook_bg', 'Title edge or box')),
+          field('Title position', seg('hook_position', [['top', 'Top'], ['middle', 'Middle']])),
           h('div', { class: 'dsep' }),
           h('div', { class: 'lab' }, 'Logo'),
           h('div', { class: 'dfield colors' }, logoThumb, logoName, h('button', { class: 'btn small', onclick: () => logoFile.click() }, icon('upload', 14), 'Choose logo'), logoFile, logoRemove),

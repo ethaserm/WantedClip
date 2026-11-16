@@ -34,7 +34,7 @@ from .. import __version__, media
 from ..highlights import Clip, build_units, fmt_ts
 from ..llm import LLMError, OllamaLLM, make_llm
 from ..brand import clean_brand
-from ..captions import CAPTION_FONTS, SIZE_SCALE, STYLES, clean_design
+from ..captions import CAPTION_FONTS, DEFAULT_HOOK_STYLE, HOOK_STYLES, SIZE_SCALE, STYLES, clean_design
 from ..presets import output_size
 from ..preview import render_preview
 from .. import notes, ytupload
@@ -531,6 +531,11 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 raise ApiError(400, "Write the start date like 2026-11-12 (year-month-day).")
             patch["export_day_start"] = start
+        if isinstance(body.get("options"), dict):           # the start screen's choices: remembered the moment they change
+            kept = {**self.app.store.settings(), **patch}
+            s = clean_options(body["options"], kept)
+            own = ("groq_key", "export_folder", "export_subfolder", "export_day_start", "cookies_browser")      # the Settings window's own boxes
+            patch.update({k: v for k, v in s.items() if k in DEFAULTS and k not in own})
         now = self.app.store.settings()
         if patch.get("export_subfolder", now.get("export_subfolder")) == "day" and not patch.get("export_day_start", now.get("export_day_start")):
             import datetime
@@ -1352,7 +1357,8 @@ class Handler(BaseHTTPRequestHandler):
     def h_caption_styles(self, qs):
         """What the caption designer needs: each preset's settings, the fonts, and the size steps."""
         self._json({"presets": {name: dataclasses.asdict(st) for name, st in STYLES.items()},
-                    "fonts": list(CAPTION_FONTS), "sizes": list(SIZE_SCALE)})
+                    "fonts": list(CAPTION_FONTS), "sizes": list(SIZE_SCALE),
+                    "hook_styles": HOOK_STYLES, "hook_default": DEFAULT_HOOK_STYLE})
 
     def h_preview(self, qs, pid):
         """A picture of a clip with the captions and hook as they'd really look (nothing is saved)."""

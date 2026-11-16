@@ -18,10 +18,22 @@ class CaptionStyle:
     position: str = "bottom"     # bottom | middle | top
     words: int = 3               # most words on screen at once
     highlight_on: bool = True    # colour the word being spoken
-    hook_bg: str = "#FFFFFF"     # the hook title's box
-    hook_color: str = "#000000"  # ... and its text
-    hook_position: str = "top"   # top | middle
+    hook_bg: str | None = None     # the title's outline or box colour (None = the title style's own)
+    hook_color: str | None = None  # ... and its text colour (None = the title style's own)
+    hook_position: str = "top"     # top | middle
+    hook_style: str = "clean"      # how the title on screen looks: see HOOK_STYLES
 
+
+# How the title on screen can look. "box" styles draw the words on a coloured box; the others are plain words with a thick edge,
+# which reads on any picture. color = the words, edge = the outline (or the box).
+HOOK_STYLES = {
+    "clean": {"label": "Clean: no background", "color": "#FFFFFF", "edge": "#000000", "box": False},
+    "gold": {"label": "Gold: no background", "color": "#FFD400", "edge": "#000000", "box": False},
+    "news": {"label": "Breaking news: red box", "color": "#FFFFFF", "edge": "#D7141A", "box": True},
+    "soft": {"label": "Soft: see-through dark box", "color": "#FFFFFF", "edge": "#000000", "box": True, "alpha": 0x66},
+    "box": {"label": "Box: white box, black words", "color": "#000000", "edge": "#FFFFFF", "box": True},
+}
+DEFAULT_HOOK_STYLE = "clean"
 
 STYLES = {
     "pop": CaptionStyle(),
@@ -45,7 +57,7 @@ def clean_design(design) -> dict:
         if isinstance(v, str) and _HEX.match(v):
             out[key] = v.upper()
     choices = {"font": CAPTION_FONTS, "size": tuple(SIZE_SCALE), "position": ("bottom", "middle", "top"),
-               "hook_position": ("top", "middle")}
+               "hook_position": ("top", "middle"), "hook_style": tuple(HOOK_STYLES)}
     for key, allowed in choices.items():
         if design.get(key) in allowed:
             out[key] = design[key]
@@ -63,6 +75,23 @@ def resolve_style(name: str, design=None) -> CaptionStyle:
     base = STYLES.get(name, STYLES["pop"])
     overrides = {k: v for k, v in clean_design(design).items() if k in {f.name for f in fields(CaptionStyle)}}
     return replace(base, **overrides) if overrides else base
+
+
+def hook_look(st: CaptionStyle) -> dict:
+    """The colours and kind (box or plain words) of the title on screen: the chosen style's own, with the user's colours on top."""
+    base = HOOK_STYLES.get(st.hook_style, HOOK_STYLES[DEFAULT_HOOK_STYLE])
+    return {"color": st.hook_color or base["color"], "edge": st.hook_bg or base["edge"], "box": base["box"], "alpha": base.get("alpha", 0)}
+
+
+def _title_style(name: str, font: str, size: int, look: dict, align: int, margin_v: int, w: int, k: float, pad: int) -> str:
+    """An ASS style line for the title (or the end card): words on a box, or plain words with a thick edge and a soft shadow."""
+    col, edge = _bgr(look["color"]), _bgr(look["edge"])
+    if look["box"]:
+        a = f"{look['alpha']:02X}"
+        border, extra = f"&H{a}{edge},&H{a}{edge},-1,0,0,0,100,100,0,0,3,{int(pad * k)},0", ""
+    else:
+        border = f"&H00{edge},&H80000000,-1,0,0,0,100,100,0,0,1,{max(3, int(10 * k))},{max(2, int(4 * k))}"
+    return (f"Style: {name},{font},{size},&H00{col},&H000000FF,{border},{align},{int(w * 0.08)},{int(w * 0.08)},{margin_v},1")
 
 
 def _bgr(hex_rgb: str) -> str:
@@ -131,7 +160,9 @@ def build_ass(words: list[dict], duration: float, size: tuple[int, int], style: 
         cap_align, margin_v = 5, 0
     else:
         cap_align, margin_v = 2, int(round(h * 0.27))
-    hook_fs = int(round(62 * k))
+    look = hook_look(st)
+    hook_fs = int(round((62 if look["box"] else 80) * k))              # plain words have no box to fit in, so they can be bigger
+    end_fs = int(round((78 if look["box"] else 92) * k))
     hook_align, hook_margin = (5, 0) if st.hook_position == "middle" else (8, int(round(h * 0.09)))
 
     out = [
@@ -143,10 +174,8 @@ def build_ass(words: list[dict], duration: float, size: tuple[int, int], style: 
         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
         f"Style: Cap,{font},{fs},&H00{_bgr(st.text)},&H000000FF,&H00{_bgr(st.outline)},&H80000000,"
         f"-1,0,0,0,100,100,0,0,1,{outline},{max(1, outline // 3)},{cap_align},{int(w * 0.06)},{int(w * 0.06)},{margin_v},1",
-        f"Style: Hook,{font},{hook_fs},&H00{_bgr(st.hook_color)},&H000000FF,&H00{_bgr(st.hook_bg)},&H00{_bgr(st.hook_bg)},"
-        f"-1,0,0,0,100,100,0,0,3,{int(18 * k)},0,{hook_align},{int(w * 0.08)},{int(w * 0.08)},{hook_margin},1",
-        f"Style: End,{font},{int(round(78 * k))},&H00{_bgr(st.hook_color)},&H000000FF,&H00{_bgr(st.hook_bg)},&H00{_bgr(st.hook_bg)},"
-        f"-1,0,0,0,100,100,0,0,3,{int(22 * k)},0,5,{int(w * 0.08)},{int(w * 0.08)},0,1",
+        _title_style("Hook", font, hook_fs, look, hook_align, hook_margin, w, k, 18),
+        _title_style("End", font, end_fs, look, 5, 0, w, k, 22),
         *([_watermark.style_line(size, font)] if watermark else []),
         "", "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",

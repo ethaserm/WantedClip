@@ -6,7 +6,7 @@ import pytest
 
 from wantedclip.highlights import Clip
 from wantedclip.media import probe
-from wantedclip.render import RenderOptions, _compose_facecam, layout_look, render_clip
+from wantedclip.render import RenderOptions, _compose_facecam, game_crop, layout_look, render_clip
 from wantedclip.reframe import Face, facecam_box, plan_reframe
 from test_gui import api, create, video  # noqa: F401  (the app fixtures live in test_gui.py)
 from test_streamclip import needs_ffmpeg
@@ -118,7 +118,9 @@ def test_the_plan_finds_the_facecam_or_falls_back_to_the_whole_screen(tmp_path):
 def test_the_title_sits_above_both_panels_and_captions_go_on_the_seam_when_the_game_is_on_top():
     for mode in ("facecam", "facecam_up"):
         design, title_all = layout_look(mode, None)
-        assert title_all and design["hook_position"] == "top" and design["hook_bg"] == "#000000"
+        assert title_all and design["hook_position"] == "top" and "hook_bg" not in design              # plain white words, no box, in the black space
+        old = layout_look(mode, {"hook_style": "box"})[0]
+        assert old["hook_bg"] == "#000000" and old["hook_color"] == "#FFFFFF"                           # the box style keeps its white-on-black look here
     assert layout_look("facecam", None)[0]["position"] == "middle" and "position" not in layout_look("facecam_up", None)[0]
 
 
@@ -181,3 +183,33 @@ def test_the_box_snaps_to_the_overlays_real_edges_when_there_are_some():
     absurd = frame.copy()
     absurd[H - 306:H - 296, :] = 255                                              # a bright line that would make the box silly
     assert 0.66 < (lambda b: (b[3] - b[1]) / (b[2] - b[0]))(refine_facecam_box(absurd, guess)) < 1.2
+
+
+# ---------------------------------------------------------------- the facecam is not shown twice
+
+def test_the_game_picture_loses_the_corner_the_facecam_sits_in():
+    assert game_crop((0, H - 300, 400, H), W, H) == (412, 0, W, H)                    # bottom left, wide: cut the left strip
+    assert game_crop((W - 400, H - 300, W, H), W, H) == (0, 0, W - 412, H)            # bottom right: cut the right strip
+    assert game_crop((0, 0, 200, 300), W, H) == (212, 0, W, H)                        # a narrow box in the top corner: the strip beside it is cheaper
+    assert game_crop((0, 0, 600, 100), W, H) == (0, 112, W, H)                        # a wide, flat box along the top: cutting the top strip is cheaper
+    x0, y0, x1, y1 = game_crop((0, H - 300, 400, H), W, H)
+    assert x0 % 2 == y0 % 2 == x1 % 2 == y1 % 2 == 0
+
+
+def test_a_huge_facecam_box_leaves_the_game_picture_whole():
+    assert game_crop((0, 0, 700, 520), W, H) == (0, 0, W, H)
+
+
+def test_the_streamer_is_only_in_the_face_panel_and_the_game_is_a_little_shorter():
+    f = frame_with_facecam()
+    box = (0, H - 300, 400, H)
+    out = _compose_facecam(f, 540, 960, box)
+    face_rows = [y for y in range(960) if (out[y, 270] == (0, 0, 255)).all()]
+    assert face_rows
+    above = out[:min(face_rows)]
+    assert not (above == (0, 0, 255)).all(axis=2).any()                                # no blue (the face box) anywhere in the game panel
+    game_rows = np.where(above.sum(axis=(1, 2)) > 0)[0]
+    natural = 540 * H / W                                                              # the whole picture, uncropped, would be this tall
+    assert 0.8 * natural < len(game_rows) < natural                                    # cropped and squeezed: a little shorter than the whole picture
+    up = _compose_facecam(f, 540, 960, box, face_first=True)
+    assert not (up[max(y for y in range(960) if (up[y, 270] == (0, 0, 255)).all()) + 1:] == (0, 0, 255)).all(axis=2).any()   # and the same when the face is on top

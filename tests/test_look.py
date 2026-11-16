@@ -208,7 +208,7 @@ def test_the_video_name_stays_on_screen_for_the_whole_clip(tmp_path):
     def render(name, **kw):
         out = tmp_path / f"{name}.mp4"
         render_clip(str(video), probe(str(video)), Clip(0.0, 6.0, 50, hook="Cops unite"), [], out, work,
-                    RenderOptions(size=(360, 640), reframe="center", hook=True, caption_style="none", **kw), None, name)
+                    RenderOptions(size=(360, 640), reframe="center", hook=True, caption_style="none", design={"hook_style": "box"}, **kw), None, name)
         return out
     named = render("named", title_text="GTA VI Trailer 1")
     hooked = render("hooked")
