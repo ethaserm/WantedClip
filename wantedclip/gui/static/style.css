@@ -285,3 +285,20 @@ html[data-disguise] .hit mark{background:rgba(47,111,181,.22)}
 html[data-disguise] .phone img,html[data-disguise] .phone video{filter:grayscale(.85) opacity(.85)}
 html[data-disguise] .style-chip.on,html[data-disguise] .seg-b.on,html[data-disguise] .step.active,html[data-disguise] .drop:hover,html[data-disguise] .drop.over{background:var(--accent-soft)}
 .page > .card + .card{margin-top:14px}
+
+/* YouTube upload */
+.ytsteps{margin:10px 0 14px;padding-left:20px;line-height:1.55}
+.ytsteps li{margin-bottom:6px}
+.ytsteps a,.ytnote a{color:var(--accent2)}
+.ytnote{background:var(--warn-bg);border:1px solid #ecd49a;border-radius:var(--r-sm);padding:10px 12px;font-size:13px;line-height:1.5}
+.ytlist{display:flex;flex-direction:column;gap:8px;margin:14px 0;max-height:42vh;overflow:auto}
+.ytrow{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface2)}
+.ytrow.off{opacity:.55}
+.ytrow input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent);margin-top:3px;cursor:pointer;flex:none}
+.ytrow .yt-main{flex:1;min-width:0}
+.ytrow .yt-title{font-weight:600;overflow-wrap:anywhere}
+.ytrow details{margin-top:4px;color:var(--muted);font-size:13px}
+.ytrow details summary{cursor:pointer}
+.ytrow details pre{white-space:pre-wrap;font:inherit;margin:6px 0 0;overflow-wrap:anywhere}
+.ytbar{height:5px;border-radius:99px;background:var(--bg2);overflow:hidden;margin-top:6px}
+.ytbar i{display:block;height:100%;background:var(--accent);width:0;transition:width .2s}

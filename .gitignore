@@ -13,3 +13,8 @@ venv/
 output/
 tmp/
 dist/
+
+# Google sign-in key and login for YouTube uploads (they live in your WantedClip folder, never in the code)
+client_secret*.json
+token.json
+youtube/

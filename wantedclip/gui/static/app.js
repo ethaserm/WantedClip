@@ -196,6 +196,7 @@ async function openSettings() {
     })(),
     row('Disguise mode', 'Changes how the whole app looks and what everything is called, so it looks like a plain study notes page. Just a look. You can also press Alt+Shift+D anywhere.',
       toggle('', window.FOCDisguise && window.FOCDisguise.on(), (v) => window.FOCDisguise && window.FOCDisguise.set(v))),
+    s.public ? null : row('YouTube channel', 'Connect your channel to upload clips from the app, with their titles, descriptions and tags.', h('button', { class: 'btn small', id: 'yt-settings', onclick: () => { m.close(); openYouTube(); } }, icon('upload', 15), 'Set up')),
     s.public && !s.tools ? null : row('YouTube downloads helper', s.js_runtime ? `Found: ${s.js_runtime}. YouTube downloads can use it.` : 'Not found. YouTube downloads need a small helper program now. Double-click "Update Downloader.bat" in the app folder, or see the README.', tag(!!s.js_runtime, 'Ready', 'Missing')),
     s.public ? null : row('Graphics card (faster)', s.gpu ? 'An NVIDIA card was found, so speech recognition can use it.' : 'Optional. With an NVIDIA card, speech recognition is much faster. See Enable GPU.bat.', tag(s.gpu, 'Found', 'Not used')),
     h('div', { style: { marginTop: '16px' } },
@@ -212,6 +213,98 @@ async function openSettings() {
         h('div', { class: 'hint', style: { flex: 1, margin: 0, overflowWrap: 'anywhere' } }, `Your projects are saved in ${s.home}`),
         h('button', { class: 'btn small', onclick: () => api('POST', '/api/open-folder', {}).catch((e) => toast(e.message, true)) }, icon('folder', 15), 'Open')),
   ));
+}
+
+/* ------------------------------------------------------------------ YouTube channel (connect) */
+const YT_PRIVACIES = [['private', 'Private (only you can see it)'], ['unlisted', 'Unlisted (anyone with the link)'], ['public', 'Public']];
+const ytLink = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
+const YT_NOTE = 'Good to know: Google can keep every video that a brand-new app uploads private until Google has reviewed the app (a free form, it takes a while). '
+  + 'WantedClip tells you after each upload when that happens, and you can then set the videos to Public in YouTube Studio (select them all, Visibility, Public). '
+  + 'A new Google project can upload about 6 videos a day.';
+
+async function openYouTube(onClose) {
+  let st, lastUrl = '';
+  try { st = await api('GET', '/api/youtube'); } catch (e) { toast(e.message, true); return; }
+  const body = h('div');
+  let timer = null;
+  const stop = () => { clearInterval(timer); timer = null; };
+  const m = openModal(h('div', {},
+    h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'YouTube channel'), h('div', { class: 'hint' }, 'Connect your channel, then upload clips from the app with their titles, descriptions and tags.')),
+      h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))),
+    body), { onClose: () => { stop(); if (onClose) onClose(st); } });
+
+  const act = async (fn) => { try { st = await fn(); } catch (e) { toast(e.message, true); } draw(); };
+  const poll = () => {
+    stop();
+    timer = setInterval(async () => {
+      try { st = await api('GET', '/api/youtube'); } catch (e) { return; }
+      if (!st.connecting) { stop(); draw(); if (st.connected) toast('Connected to ' + ((st.channel && st.channel.title) || 'your channel') + '.'); }
+    }, 1500);
+  };
+  const note = () => h('div', { class: 'ytnote', style: { marginTop: '14px' } }, YT_NOTE);
+
+  function setup() {
+    const file = h('input', { type: 'file', accept: '.json,application/json', style: { display: 'none' } });
+    file.addEventListener('change', async () => {
+      const f = file.files[0]; file.value = '';
+      if (f) act(async () => api('POST', '/api/youtube/client', { json: await f.text() }));
+    });
+    return h('div', {},
+      h('div', { class: 'label' }, 'One-time setup: a sign-in key from Google (about 10 minutes, free)'),
+      h('ol', { class: 'ytsteps' },
+        h('li', {}, 'Open ', ytLink('https://console.cloud.google.com/projectcreate', 'Google Cloud'), ', signed in with the Google account that owns your channel, and create a project (any name).'),
+        h('li', {}, 'Open ', ytLink('https://console.cloud.google.com/apis/library/youtube.googleapis.com', 'YouTube Data API v3'), ' and press Enable.'),
+        h('li', {}, 'Open the ', ytLink('https://console.cloud.google.com/apis/credentials/consent', 'consent screen'), ': choose External, app name "WantedClip", your email. Add your own Google address under Test users, then press "Publish app" so your login does not run out after 7 days.'),
+        h('li', {}, 'Open ', ytLink('https://console.cloud.google.com/apis/credentials', 'Credentials'), ', press Create credentials, OAuth client ID, choose "Desktop app", Create, then Download JSON.'),
+        h('li', {}, 'Choose the downloaded file here:')),
+      h('div', {}, h('button', { class: 'btn primary', onclick: () => file.click() }, icon('upload', 16), 'Choose the .json key file'), file),
+      note());
+  }
+
+  function keyed() {
+    return h('div', {},
+      h('div', { class: 'kv' }, h('div', { class: 'k' }, h('b', {}, 'Key file saved'), h('small', {}, 'Now sign in with the Google account that owns your channel.')), h('span', { class: 'tag good' }, 'Ready')),
+      st.connecting ? h('div', { class: 'ytnote', style: { margin: '12px 0' } }, h('span', { class: 'spinner', style: { width: '13px', height: '13px', borderWidth: '2px', marginRight: '8px' } }),
+        'Finish signing in in the browser tab that just opened: pick your channel and tick every permission box. ',
+        lastUrl ? h('span', {}, 'No tab? ', ytLink(lastUrl, 'Open Google\'s page')) : null) : null,
+      st.error ? h('div', { class: 'err', style: { margin: '12px 0' } }, icon('alert', 20), h('div', {}, h('p', {}, st.error))) : null,
+      h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '12px' } },
+        h('button', { class: 'btn primary', disabled: st.connecting, onclick: async () => {
+          try { const r = await api('POST', '/api/youtube/connect', {}); lastUrl = r.url; st = r; draw(); poll(); } catch (e) { toast(e.message, true); }
+        } }, icon('link', 16), st.connecting ? 'Waiting for Google...' : 'Connect channel'),
+        st.connecting ? h('button', { class: 'btn', onclick: () => { stop(); act(() => api('POST', '/api/youtube/disconnect', {})); } }, 'Cancel') : null,
+        h('button', { class: 'btn ghost small', onclick: () => { if (confirm('Remove the saved key file and start the setup again?')) { stop(); act(() => api('DELETE', '/api/youtube/client')); } } }, 'Use a different key file')),
+      note());
+  }
+
+  function connected() {
+    const ch = st.channel || {};
+    const prefs = st.prefs || {};
+    const save = async (patch) => { try { st = await api('POST', '/api/youtube/prefs', patch); toast('Saved.'); } catch (e) { toast(e.message, true); } };
+    const privSel = h('select', { 'aria-label': 'Who can watch' }, YT_PRIVACIES.map(([v, t]) => h('option', { value: v }, t)));
+    privSel.value = prefs.privacy || 'private';
+    privSel.addEventListener('change', () => save({ privacy: privSel.value }));
+    const catSel = h('select', { 'aria-label': 'Category' }, Object.entries(st.categories || {}).map(([v, t]) => h('option', { value: v }, t)));
+    catSel.value = prefs.category || '20';
+    catSel.addEventListener('change', () => save({ category: catSel.value }));
+    const row = (title, sub, right) => h('div', { class: 'kv' }, h('div', { class: 'k' }, h('b', {}, title), h('small', {}, sub)), right);
+    return h('div', {},
+      row(ch.title || 'Your channel', [ch.handle, 'Connected. Use the "Upload to YouTube" button inside any project.'].filter(Boolean).join(' · '), h('span', { class: 'tag good' }, 'Connected')),
+      row('Who can watch by default', 'You can change it each time you upload.', privSel),
+      row('Category', 'Shown on the video page.', catSel),
+      h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '14px' } },
+        h('button', { class: 'btn', onclick: () => { if (confirm('Disconnect this channel? Clips already uploaded stay on YouTube.')) act(() => api('POST', '/api/youtube/disconnect', {})); } }, 'Disconnect'),
+        h('button', { class: 'btn ghost small', onclick: () => { if (confirm('Remove the key file and the login from this computer?')) act(() => api('DELETE', '/api/youtube/client')); } }, 'Remove key file')),
+      note());
+  }
+
+  function draw() {
+    if (st.connected) fill(body, connected());
+    else if (st.client) fill(body, keyed());
+    else fill(body, setup());
+  }
+  draw();
+  if (st.connecting) poll();
 }
 
 /* ------------------------------------------------------------------ shared UI pieces */
@@ -477,6 +570,8 @@ function homeView() {
 function projectView(pid) {
   let p = null, dead = false, timer = null, busyFetch = false;
   const cards = [];
+  const ytJobs = new Map();                        // clip uid -> the state of its YouTube upload
+  let ytWatch = null;
   const root = h('div', { class: 'page' });
   const head = h('div', { class: 'phead' });
   const meta = h('p', { class: 'pmeta2' });
@@ -568,6 +663,140 @@ function projectView(pid) {
       h('div', { class: 'go' }, h('button', { class: 'btn primary', id: 'post-all-go', onclick: async () => {
         if (await writePosts(null, sel.value)) { m.close(); document.querySelectorAll('details.post').forEach((d) => { d.open = true; }); }
       } }, icon('sparkle', 16), 'Write for all clips'))));
+  }
+
+  /* ---- upload to YouTube */
+  const ytActive = (j) => !!j && (j.state === 'queued' || j.state === 'uploading');
+  const ytPct = (j) => (j.total ? Math.round((100 * j.sent) / j.total) : 0);
+  const ytState = (uid) => { const j = ytJobs.get(uid); return j ? j.state + Math.floor(ytPct(j) / 10) : ''; };
+  const ytWhen = (y) => (y.restricted ? 'kept private by YouTube' : y.publish_at ? 'goes public ' + new Date(y.publish_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : y.privacy);
+
+  function watchUploads() {
+    if (ytWatch) return;
+    ytWatch = setInterval(async () => {
+      let st;
+      try { st = await api('GET', '/api/youtube'); } catch (e) { return; }
+      const mine = st.uploads.filter((u) => u.pid === pid);
+      ytJobs.clear(); mine.forEach((u) => ytJobs.set(u.uid, u));
+      if (mine.some(ytActive)) { cards.forEach((c) => c.update()); return; }
+      clearInterval(ytWatch); ytWatch = null;
+      try { p = await api('GET', '/api/projects/' + pid); paint(); } catch (e) { /* the page refreshes on the next change */ }
+      const done = mine.filter((u) => u.state === 'done'), failed = mine.filter((u) => u.state === 'error');
+      if (done.length) toast(`${done.length} clip${done.length > 1 ? 's' : ''} uploaded to YouTube.` + (done.some((u) => u.restricted) ? ' YouTube kept them private: see the note on each clip.' : ''), false);
+      if (failed.length) toast(failed[0].error, true);
+    }, 1200);
+  }
+
+  async function youtubeDialog(only, retry = true) {
+    let plan;
+    try { plan = await api('GET', `/api/projects/${pid}/youtube`); } catch (e) { toast(e.message, true); return; }
+    if (!plan.connected) {
+      if (retry) openYouTube((st) => { if (st && st.connected) youtubeDialog(only, false); });
+      return;
+    }
+    const clips = plan.clips.filter((c) => !only || only.includes(c.idx));
+    const picks = new Map();
+    let poller = null;
+    const priv = h('select', { 'aria-label': 'Who can watch' }, [...YT_PRIVACIES, ['schedule', 'Schedule (private until the time you choose)']].map(([v, t]) => h('option', { value: v }, t)));
+    priv.value = plan.prefs.privacy;
+    const cat = h('select', { 'aria-label': 'Category' }, Object.entries(plan.categories).map(([v, t]) => h('option', { value: v }, t)));
+    cat.value = plan.prefs.category;
+    const tomorrow = new Date(Date.now() + 86400000); tomorrow.setHours(18, 0, 0, 0);
+    const pad = (n) => String(n).padStart(2, '0');
+    const when = h('input', { type: 'datetime-local', 'aria-label': 'First publish time', value: `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}T18:00` });
+    const gap = h('input', { type: 'number', min: 1, max: 72, value: 6, 'aria-label': 'Hours between clips', style: { width: '80px' } });
+    const sched = h('div', { class: 'opts', style: { display: 'none' } },
+      h('div', { class: 'field' }, h('label', {}, 'First one goes public at'), when),
+      h('div', { class: 'field' }, h('label', {}, 'Then one more every (hours)'), gap));
+    const quota = h('div', { class: 'hint warn', style: { display: 'none' } }, 'A new Google project can upload about 6 videos a day. The rest would fail, so upload 6 now and the others tomorrow.');
+    const go = h('button', { class: 'btn primary' });
+    const stopBtn = h('button', { class: 'btn', style: { display: 'none' }, onclick: async () => { try { await api('POST', '/api/youtube/cancel', { pid }); } catch (e) { toast(e.message, true); } } }, 'Cancel uploads');
+
+    const rows = clips.map((c) => {
+      const box = h('input', { type: 'checkbox', 'aria-label': `Upload clip ${c.idx + 1}` });
+      box.checked = c.ready && !c.youtube;
+      box.disabled = !c.ready;
+      box.addEventListener('change', sync);
+      picks.set(c.idx, box);
+      const stat = h('div', { class: 'hint', style: { margin: '4px 0 0' } });
+      const bar = h('div', { class: 'ytbar', style: { display: 'none' } }, h('i'));
+      const el = h('div', { class: 'ytrow' }, box,
+        h('div', { class: 'yt-main' },
+          h('div', { class: 'yt-title' }, `#${c.idx + 1}  ${c.title}`),
+          h('div', { class: 'hint', style: { margin: '2px 0 0' } }, `${Math.round(c.seconds)} s` + (c.basic ? ' · basic text (write better text with the AI first if you like)' : '') + (c.stale ? ' · edited since it was exported' : '')),
+          stat, bar,
+          h('details', {}, h('summary', {}, 'What will be sent'),
+            h('pre', {}, c.description + (c.tags.length ? '\n\nTags: ' + c.tags.join(', ') : '')))));
+      const show = (job) => {
+        const y = c.youtube;
+        let text = '', cls = '', pct = null;
+        if (!c.ready) { text = 'Export this clip first.'; cls = 'warn'; }
+        else if (job && job.state === 'queued') text = 'Waiting in line...';
+        else if (job && job.state === 'uploading') { text = `Uploading ${ytPct(job)}%`; pct = ytPct(job); }
+        else if (job && job.state === 'error') { text = job.error; cls = 'bad'; }
+        else if (job && job.state === 'done') { text = 'Uploaded (' + ytWhen(job) + ').'; cls = job.restricted ? 'warn' : 'good'; }
+        else if (y) { text = 'Already on YouTube (' + ytWhen(y) + ').'; cls = 'good'; }
+        stat.textContent = text;
+        stat.style.color = cls === 'bad' ? 'var(--bad)' : cls === 'good' ? 'var(--good)' : cls === 'warn' ? 'var(--warn)' : '';
+        bar.style.display = pct == null ? 'none' : '';
+        if (pct != null) bar.firstChild.style.width = pct + '%';
+        el.classList.toggle('off', !c.ready);
+      };
+      show(plan.uploads.find((u) => u.pid === pid && u.uid === c.uid));
+      return { c, el, show };
+    });
+
+    function sync() {
+      const n = [...picks.values()].filter((b) => b.checked).length;
+      sched.style.display = priv.value === 'schedule' ? '' : 'none';
+      quota.style.display = n > 6 ? '' : 'none';
+      const busy = plan.uploads.some((u) => u.pid === pid && ytActive(u));
+      go.replaceChildren(icon('upload', 16), n ? `Upload ${n} clip${n > 1 ? 's' : ''}` : 'Upload');
+      go.disabled = !n;
+      stopBtn.style.display = busy ? '' : 'none';
+    }
+    priv.addEventListener('change', sync);
+
+    go.addEventListener('click', async () => {
+      const idxs = clips.filter((c) => picks.get(c.idx).checked).map((c) => c.idx);
+      if (!idxs.length) return;
+      const scheduled = priv.value === 'schedule';
+      let items = idxs.map((idx) => ({ idx }));
+      if (scheduled) {
+        const start = new Date(when.value).getTime(), every = Math.max(1, Math.min(72, Number(gap.value) || 6));
+        if (!isFinite(start) || start < Date.now() + 120000) { toast('Pick a first publish time in the future.', true); return; }
+        items = idxs.map((idx, i) => ({ idx, publish_at: new Date(start + i * every * 3600000).toISOString() }));
+      }
+      go.disabled = true;
+      try {
+        const r = await api('POST', `/api/projects/${pid}/youtube`, { items, privacy: scheduled ? 'private' : priv.value, category: cat.value, again: idxs.some((i) => clips.find((c) => c.idx === i).youtube) });
+        plan.uploads = r.uploads;
+        if (r.skipped && r.skipped.length) toast(r.skipped.map((s) => s.reason).join(' '), true);
+        if (r.queued) { toast(`Uploading ${r.queued} clip${r.queued > 1 ? 's' : ''}. You can close this window: it carries on while the app is open.`); watchUploads(); }
+      } catch (e) { toast(e.message, true); }
+      sync();
+    });
+
+    const m = openModal(h('div', {},
+      h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'Upload to YouTube'),
+        h('div', { class: 'hint' }, `Channel: ${(plan.channel && plan.channel.title) || 'your channel'}. Each clip goes with its own title, description, hashtags and tags (edit them under the clip, "Post text").`)),
+        h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))),
+      h('div', { class: 'opts' }, h('div', { class: 'field' }, h('label', {}, 'Who can watch'), priv), h('div', { class: 'field' }, h('label', {}, 'Category'), cat)),
+      sched, quota,
+      h('div', { class: 'ytnote', style: { margin: '12px 0 0' } }, 'Tip: try one clip first. Google can keep videos from a brand-new app private until it has reviewed the app. If that happens, WantedClip says so, and you can set the video to Public in YouTube Studio.'),
+      h('div', { class: 'ytlist' }, rows.map((r) => r.el)),
+      h('div', { class: 'dfoot' }, go, stopBtn,
+        h('button', { class: 'btn ghost small', style: { marginLeft: 'auto' }, onclick: () => { m.close(); openYouTube(() => {}); } }, 'Channel settings'))),
+      { wide: true, onClose: () => clearInterval(poller) });
+    sync();
+    poller = setInterval(async () => {
+      try {
+        const st = await api('GET', '/api/youtube');
+        plan.uploads = st.uploads;
+        rows.forEach((r) => r.show(st.uploads.find((u) => u.pid === pid && u.uid === r.c.uid)));
+        sync();
+      } catch (e) { /* try again next time */ }
+    }, 1200);
   }
 
   function viewLog() {
@@ -719,6 +948,7 @@ function projectView(pid) {
           h('button', { class: 'btn', title: 'Add a clip from any moment you choose', onclick: addClipDialog }, icon('scissors', 16), 'Add a clip'),
           h('button', { class: 'btn', id: 'write-text', title: 'Keep the same moments, but have the AI write catchier titles and hook lines', onclick: () => writeText(null) }, icon('sparkle', 16), 'Titles & hooks with AI'),
           h('button', { class: 'btn', id: 'post-all', title: 'Write a description and hashtags for every clip, ready to paste into TikTok, Reels or Shorts', onclick: postAllDialog }, icon('copy', 16), 'Post text'),
+          isPublic() ? null : h('button', { class: 'btn', id: 'yt-upload', title: 'Upload the exported clips to your YouTube channel with their titles, descriptions and tags', onclick: () => youtubeDialog(null) }, icon('upload', 16), 'Upload to YouTube'),
           h('a', { class: 'btn', id: 'zip-all', href: mediaUrl(`/media/${pid}/zip`), download: '', title: 'All exported clips in one zip, with a list of titles and hooks' }, icon('download', 16), 'Download all (.zip)'),
           h('button', { class: 'btn primary', id: 'export-all', onclick: async () => {
             try { p = await api('POST', `/api/projects/${pid}/export`, selected.size ? { indexes: exportTargets() } : {}); paint(); } catch (err) { toast(err.message, true); }
@@ -1185,7 +1415,7 @@ function projectView(pid) {
       }
 
       // tags + actions
-      const akey = [c.render, c.stale, c.file, c.error, c.captions_edited, c.tightened, c.saved_to, c.copy_error].join('|');
+      const akey = [c.render, c.stale, c.file, c.error, c.captions_edited, c.tightened, c.saved_to, c.copy_error, JSON.stringify(c.youtube || ''), ytState(c.uid)].join('|');
       if (actionKey !== akey) {
         actionKey = akey;
         const busy = c.render === 'queued' || c.render === 'rendering';
@@ -1194,6 +1424,10 @@ function projectView(pid) {
           c.captions_edited ? h('span', { class: 'tag' }, 'Captions edited') : null,
           c.saved_to ? h('span', { class: 'tag good', title: c.saved_to }, 'Copied to your folder') : null,
           c.copy_error ? h('span', { class: 'tag bad', title: c.copy_error }, 'Copy to folder failed') : null,
+          ytActive(ytJobs.get(c.uid)) ? h('span', { class: 'tag' }, h('span', { class: 'spinner', style: { width: '11px', height: '11px', borderWidth: '2px' } }), ytJobs.get(c.uid).state === 'queued' ? 'Waiting to upload' : `Uploading to YouTube ${ytPct(ytJobs.get(c.uid))}%`) : null,
+          c.youtube ? h('a', { class: 'tag ' + (c.youtube.restricted ? 'warn' : 'good'), href: c.youtube.url, target: '_blank', rel: 'noopener',
+            title: c.youtube.restricted ? 'YouTube kept this video private because Google has not reviewed WantedClip yet. Open YouTube Studio and set it to Public.' : 'Open it on YouTube' }, 'On YouTube · ' + ytWhen(c.youtube)) : null,
+          c.youtube && c.youtube.restricted ? h('a', { class: 'tag', href: c.youtube.studio, target: '_blank', rel: 'noopener' }, 'Open in Studio') : null,
           c.render === 'done' && c.tightened > 0 ? h('span', { class: 'tag', title: 'Ums and long pauses were cut out' }, `Tightened: ${c.tightened.toFixed(1)}s shorter`) : null,
           c.render === 'done' && !c.stale ? h('span', { class: 'tag good' }, icon('check', 13), 'Exported' + (c.layout ? ' · ' + ({ face: 'face-tracked', action: 'followed the action', fit: 'blurred fit', letterbox: 'whole screen', squash: 'squeezed to fit', facecam: 'game + facecam', facecam_up: 'facecam + game', center: 'centered' }[c.layout] || c.layout) : '')) : null,
           c.render === 'error' ? h('span', { class: 'tag bad', title: c.error }, 'Export failed') : null);
@@ -1201,7 +1435,7 @@ function projectView(pid) {
         if (busy) actions.append(h('button', { class: 'btn small', disabled: true }, 'Exporting...'));
         else if (c.render === 'done') actions.append(
           h('a', { class: 'btn small' + (c.stale ? '' : ' primary'), href: mediaUrl(`/media/${pid}/clip/${idx}`, { dl: 1 }), download: '' }, icon('download', 15), 'Download'),
-          exportBtn('Re-export', c.stale), previewBtn(), rewriteBtn(), removeBtn());
+          exportBtn('Re-export', c.stale), isPublic() ? null : h('button', { class: 'btn small', title: 'Upload this clip to your YouTube channel with its title, description and tags', onclick: () => youtubeDialog([idx]) }, icon('upload', 15), 'YouTube'), previewBtn(), rewriteBtn(), removeBtn());
         else actions.append(exportBtn(c.render === 'error' ? 'Try again' : 'Export clip', true), previewBtn(), rewriteBtn(), removeBtn());
       }
       errEl.textContent = c.render === 'error' ? (c.error || 'Export failed.') : '';
@@ -1289,8 +1523,9 @@ function projectView(pid) {
       loadBrand();
       timer = setInterval(tick, 1000);
       document.addEventListener('visibilitychange', onVisible);
+      watchUploads();
     },
-    destroy() { dead = true; clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); },
+    destroy() { dead = true; clearInterval(timer); clearInterval(ytWatch); ytWatch = null; document.removeEventListener('visibilitychange', onVisible); },
   };
 }
 

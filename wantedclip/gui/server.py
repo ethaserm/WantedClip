@@ -37,7 +37,7 @@ from ..brand import clean_brand
 from ..captions import CAPTION_FONTS, SIZE_SCALE, STYLES, clean_design
 from ..presets import output_size
 from ..preview import render_preview
-from .. import notes
+from .. import notes, ytupload
 from ..posttext import PLATFORMS, clean_description, clean_hashtags, clean_tags, clean_title, rule_based_post, write_post_text_with_fallbacks, FALLBACK_MODELS
 from ..titles import clip_text, make_hook, make_title, polish_text
 from ..transcript_edit import in_range, merge_override, retime_words, words_text
@@ -95,6 +95,8 @@ class App:
         self.clip_preview_lock = threading.Lock()
         self.fetcher = Fetcher(self.store)
         self.streams = None if public and not tools else streams_mod.StreamWatches(self.store, self.manager)   # stream watches: your own computer only
+        self.youtube = ytupload.Account(self.store.root / "youtube")          # your channel's login: your own computer only, never in a zip
+        self.uploads = ytupload.UploadQueue(self.youtube, on_done=self._youtube_saved)
         self.extensions: list[dict] = []          # filled in by make_server
         self.addon_routes: list = []              # routes added by this app's own add-ons (never shared between apps)
         self.token = secrets.token_urlsafe(16)
@@ -161,6 +163,19 @@ class App:
         }
         self._status = (time.time(), data)
         return data
+
+    def _youtube_saved(self, job: dict, video: dict) -> None:
+        """A clip reached YouTube: remember where, so the clip shows it (and isn't uploaded twice by mistake)."""
+        vid = job["video_id"]
+        channel = (self.youtube.status().get("channel") or {}).get("title", "")
+
+        def apply(q):
+            for c in q["clips"]:
+                if c.get("uid") == job["uid"]:
+                    c["youtube"] = {"id": vid, "url": f"https://www.youtube.com/shorts/{vid}", "studio": f"https://studio.youtube.com/video/{vid}/edit",
+                                    "privacy": job["privacy"], "asked": job["asked"], "restricted": job["restricted"],
+                                    "publish_at": job["publish_at"], "uploaded": time.time(), "channel": channel}
+        self.store.update(job["pid"], apply)
 
     def writing_llm(self):
         """An AI for writing titles: Groq if a key is saved, otherwise a local Ollama. Raises LLMError."""
@@ -1405,6 +1420,137 @@ class Handler(BaseHTTPRequestHandler):
             self.app.manager.submit_render(pid, idxs)
         self._json(self.app.serialize(self.app.store.get(pid)))
 
+    # -- YouTube: connect a channel, upload clips with their details
+    def _yt(self):
+        if self.app.public:
+            raise ApiError(403, "Uploading to YouTube only works in the app on your own computer.")
+        return self.app.youtube
+
+    def _yt_status(self) -> dict:
+        return {**self._yt().status(), "uploads": self.app.uploads.states(), "categories": ytupload.CATEGORIES}
+
+    def h_yt_status(self, qs):
+        self._json(self._yt_status())
+
+    def h_yt_client(self, qs):
+        acct = self._yt()
+        text = self._body().get("json")
+        if not isinstance(text, str) or len(text) > 20000:
+            raise ApiError(400, "Choose the key file you downloaded from Google.")
+        try:
+            acct.save_client(text)
+        except ytupload.YouTubeError as e:
+            raise ApiError(400, str(e))
+        self._json(self._yt_status())
+
+    def h_yt_forget(self, qs):
+        self.app.uploads.cancel()
+        self._yt().forget_client()
+        self._json(self._yt_status())
+
+    def h_yt_connect(self, qs):
+        try:
+            url = self._yt().connect(open_browser=True)
+        except ytupload.YouTubeError as e:
+            raise ApiError(400, str(e))
+        self._json({**self._yt_status(), "url": url})
+
+    def h_yt_disconnect(self, qs):
+        self.app.uploads.cancel()
+        self._yt().disconnect()
+        self._json(self._yt_status())
+
+    def h_yt_prefs(self, qs):
+        body = self._body()
+        self._yt().save_prefs(body.get("privacy"), body.get("category"))
+        self._json(self._yt_status())
+
+    def h_yt_cancel(self, qs):
+        self._yt()
+        body = self._body()
+        uid = body.get("uid")
+        self.app.uploads.cancel(body.get("pid") if isinstance(body.get("pid"), str) else None, uid if isinstance(uid, int) and not isinstance(uid, bool) else None)
+        self._json(self._yt_status())
+
+    def _yt_ready(self, pid: str, c: dict) -> Path | None:
+        """The exported video of a clip, when it exists."""
+        folder = self.app.store.dir(pid).resolve()
+        if c.get("render") != "done" or not c.get("file"):
+            return None
+        f = (folder / c["file"]).resolve()
+        return f if f.parent == folder and f.is_file() else None
+
+    def _yt_words(self, pid: str) -> list[dict]:
+        try:
+            return json.loads((self.app.store.dir(pid) / "transcript.json").read_text(encoding="utf-8"))["words"]
+        except (OSError, ValueError, KeyError):
+            return []
+
+    def h_yt_plan(self, qs, pid):
+        """What would be uploaded for each clip of this project, and where each one stands."""
+        acct = self._yt()
+        p = self._project(pid)
+        words, tags = self._yt_words(pid), self.app.store.settings().get("base_tags", "")
+        states = {s["uid"]: s for s in self.app.uploads.states(pid)}
+        prefs = acct.prefs()
+        shown = self.app.serialize(p)["clips"]
+        clips = []
+        for i, c in enumerate(p["clips"]):
+            f = ytupload.clip_fields(c, p.get("title", ""), words, tags)
+            meta = ytupload.video_metadata(f, category=prefs["category"], seconds=float(c["end"]) - float(c["start"]))
+            clips.append({"idx": i, "uid": c.get("uid"), "ready": self._yt_ready(pid, c) is not None, "stale": bool(shown[i].get("stale")),
+                          "title": meta["snippet"]["title"], "description": meta["snippet"]["description"], "tags": meta["snippet"].get("tags", []),
+                          "basic": f["basic"], "seconds": round(float(c["end"]) - float(c["start"]), 1), "youtube": c.get("youtube"),
+                          "state": states.get(c.get("uid"))})
+        self._json({**self._yt_status(), "clips": clips})
+
+    def h_yt_upload(self, qs, pid):
+        """Queue clips for upload. items: [{idx, publish_at?}]. Each clip's own post text, hashtags and tags go with it."""
+        acct = self._yt()
+        if not acct.status()["connected"]:
+            raise ApiError(400, "Connect your YouTube channel first.")
+        p = self._project(pid)
+        body = self._body()
+        prefs = acct.prefs()
+        privacy = body.get("privacy") if body.get("privacy") in ytupload.PRIVACIES else prefs["privacy"]
+        category = body.get("category") if body.get("category") in ytupload.CATEGORIES else prefs["category"]
+        items = body.get("items")
+        if not isinstance(items, list) or not items:
+            raise ApiError(400, "Choose at least one clip.")
+        acct.save_prefs(privacy, category)
+        words, base_tags = self._yt_words(pid), self.app.store.settings().get("base_tags", "")
+        queued, skipped, seen = 0, [], set()
+        for it in items[:60]:
+            idx = it.get("idx") if isinstance(it, dict) else None
+            if not isinstance(idx, int) or isinstance(idx, bool) or not 0 <= idx < len(p["clips"]) or idx in seen:
+                continue
+            seen.add(idx)
+            c = p["clips"][idx]
+            name = f"Clip {idx + 1}"
+            f = self._yt_ready(pid, c)
+            if f is None:
+                skipped.append({"idx": idx, "reason": f"{name} isn't exported yet."})
+                continue
+            if self.app.uploads.busy(pid, c["uid"]):
+                skipped.append({"idx": idx, "reason": f"{name} is already being uploaded."})
+                continue
+            if c.get("youtube") and not body.get("again"):
+                skipped.append({"idx": idx, "reason": f"{name} is already on YouTube."})
+                continue
+            when = None
+            if it.get("publish_at"):
+                try:
+                    when = ytupload.parse_publish_at(it["publish_at"])
+                except ytupload.YouTubeError as e:
+                    raise ApiError(400, f"{name}: {e}")
+            fields = ytupload.clip_fields(c, p.get("title", ""), words, base_tags)
+            meta = ytupload.video_metadata(fields, category=category, privacy=privacy, publish_at=when, seconds=float(c["end"]) - float(c["start"]))
+            self.app.uploads.submit(pid, c["uid"], f, meta, title=meta["snippet"]["title"])
+            queued += 1
+        if not queued and not skipped:
+            raise ApiError(400, "Choose at least one clip.")
+        self._json({**self._yt_status(), "queued": queued, "skipped": skipped})
+
     # -- media
     def h_media_source(self, qs, pid):
         p = self._project(pid)
@@ -1473,6 +1619,15 @@ ROUTES = [
     ("POST", re.compile(rf"/api/downloads/{PID}/open-folder"), Handler.h_download_open),
     ("DELETE", re.compile(rf"/api/downloads/{PID}"), Handler.h_download_delete),
     ("GET", re.compile(rf"/media/downloads/{PID}/file"), Handler.h_media_download),
+    ("GET", re.compile(r"/api/youtube"), Handler.h_yt_status),
+    ("POST", re.compile(r"/api/youtube/client"), Handler.h_yt_client),
+    ("DELETE", re.compile(r"/api/youtube/client"), Handler.h_yt_forget),
+    ("POST", re.compile(r"/api/youtube/connect"), Handler.h_yt_connect),
+    ("POST", re.compile(r"/api/youtube/disconnect"), Handler.h_yt_disconnect),
+    ("POST", re.compile(r"/api/youtube/prefs"), Handler.h_yt_prefs),
+    ("POST", re.compile(r"/api/youtube/cancel"), Handler.h_yt_cancel),
+    ("GET", re.compile(rf"/api/projects/{PID}/youtube"), Handler.h_yt_plan),
+    ("POST", re.compile(rf"/api/projects/{PID}/youtube"), Handler.h_yt_upload),
     ("GET", re.compile(r"/api/brand"), Handler.h_brand_get),
     ("POST", re.compile(r"/api/music"), Handler.h_music_post),
     ("DELETE", re.compile(r"/api/music"), Handler.h_music_delete),
