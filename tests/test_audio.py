@@ -5,9 +5,9 @@ import subprocess
 
 import pytest
 
-from reelhound.highlights import Clip
-from reelhound.media import probe
-from reelhound.render import RenderOptions, _audio_graph, render_clip
+from wantedclip.highlights import Clip
+from wantedclip.media import probe
+from wantedclip.render import RenderOptions, _audio_graph, render_clip
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 
@@ -150,9 +150,9 @@ def _ffmpeg_ok():
 @pytest.mark.skipif(not _ffmpeg_ok(), reason="ffmpeg not installed")
 def test_a_clip_with_the_sound_removed_has_only_my_music_or_none(tmp_path):
     import subprocess
-    from reelhound.highlights import Clip
-    from reelhound.media import probe
-    from reelhound.render import RenderOptions, render_clip
+    from wantedclip.highlights import Clip
+    from wantedclip.media import probe
+    from wantedclip.render import RenderOptions, render_clip
     video, music = tmp_path / "v.mp4", tmp_path / "m.wav"
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x203040:size=320x180:rate=30:duration=6", "-f", "lavfi", "-i",
                     "sine=frequency=1000:duration=6", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(video)], check=True)

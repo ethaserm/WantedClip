@@ -1,9 +1,9 @@
 @echo off
 title Watermark ON
-if defined REELHOUND_HOME (
-  if exist "%REELHOUND_HOME%\watermark.key" del "%REELHOUND_HOME%\watermark.key"
+if defined WANTEDCLIP_HOME (
+  if exist "%WANTEDCLIP_HOME%\watermark.key" del "%WANTEDCLIP_HOME%\watermark.key"
 ) else (
-  if exist "%USERPROFILE%\Reelhound\watermark.key" del "%USERPROFILE%\Reelhound\watermark.key"
+  if exist "%USERPROFILE%\WantedClip\watermark.key" del "%USERPROFILE%\WantedClip\watermark.key"
   if exist "%USERPROFILE%\FreeOpusClip\watermark.key" del "%USERPROFILE%\FreeOpusClip\watermark.key"
 )
 echo.

@@ -1,8 +1,8 @@
 from conftest import make_words
 
-from reelhound.highlights import (Clip, build_units, combine_scores, find_highlights, fit_range,
+from wantedclip.highlights import (Clip, build_units, combine_scores, find_highlights, fit_range,
                                      make_windows, pick_top)
-from reelhound.llm import LLMError
+from wantedclip.llm import LLMError
 
 
 def test_build_units_splits_on_punctuation_and_pauses():

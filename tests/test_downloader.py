@@ -136,7 +136,7 @@ def test_a_finished_download_can_be_made_into_clips(api, fake_ytdlp, tmp_path):
 
 
 def test_items_survive_a_restart_and_unfinished_ones_are_marked(api, fake_ytdlp):
-    from reelhound.gui.fetcher import Fetcher
+    from wantedclip.gui.fetcher import Fetcher
     api.call("POST", "/api/downloads", {"urls": ["https://youtu.be/abc123"]})
     wait_for(api, lambda it: it and it[0]["status"] == "done")
     api.app.fetcher._items.append({"id": "aaaaaaaaaa", "url": "https://x/y", "quality": "best", "status": "downloading",
@@ -160,8 +160,8 @@ def test_a_failed_download_does_not_stop_the_next_one(api, fake_ytdlp):
 
 import subprocess  # noqa: E402
 
-from reelhound.gui import fetcher as fetcher_mod  # noqa: E402
-from reelhound.media import probe  # noqa: E402
+from wantedclip.gui import fetcher as fetcher_mod  # noqa: E402
+from wantedclip.media import probe  # noqa: E402
 
 
 @pytest.fixture
@@ -247,8 +247,8 @@ def test_if_joining_picture_and_sound_fails_a_one_piece_download_is_tried(api, m
 
 
 def test_a_project_made_from_a_link_also_falls_back_when_joining_fails(tmp_path, monkeypatch):
-    from reelhound.gui import jobs as jobs_mod
-    from reelhound.gui.store import Store
+    from wantedclip.gui import jobs as jobs_mod
+    from wantedclip.gui.store import Store
     formats = []
 
     class YDL:
@@ -278,7 +278,7 @@ def test_a_project_made_from_a_link_also_falls_back_when_joining_fails(tmp_path,
 
 
 def test_downloads_switch_on_every_javascript_runtime_that_can_be_found(api, fake_ytdlp, tmp_path, monkeypatch):
-    from reelhound.gui import ytauth
+    from wantedclip.gui import ytauth
     fake_bin = tmp_path / "Scripts"
     fake_bin.mkdir()
     exe = fake_bin / ("deno.exe" if ytauth.os.name == "nt" else "deno")
@@ -294,7 +294,7 @@ def test_downloads_switch_on_every_javascript_runtime_that_can_be_found(api, fak
 
 
 def test_without_any_runtime_a_youtube_failure_points_to_the_one_click_fix(monkeypatch):
-    from reelhound.gui import ytauth
+    from wantedclip.gui import ytauth
     monkeypatch.setattr(ytauth, "find_runtime", lambda name: None)
     msg = ytauth.download_message("ERROR: [youtube] abc: Video unavailable")
     assert "isn't available" in msg and "Update Downloader.bat" in msg and "JavaScript runtime" in msg
@@ -310,11 +310,11 @@ def test_the_install_files_ask_for_the_helper_parts():
     req = (root / "requirements.txt").read_text()
     assert "yt-dlp[default]" in req and "deno;" in req and "AMD64" in req
     assert "yt-dlp[default]" in (root / "Update Downloader.bat").read_text() and "deno" in (root / "Update Downloader.bat").read_text()
-    assert "yt_dlp_ejs" in (root / "Start Reelhound.bat").read_text()
+    assert "yt_dlp_ejs" in (root / "Start WantedClip.bat").read_text()
 
 
 def test_a_helper_in_the_tools_folder_next_to_the_app_is_found_and_the_status_reports_it(api, tmp_path, monkeypatch):
-    from reelhound.gui import ytauth
+    from wantedclip.gui import ytauth
     tools = tmp_path / "tools"
     tools.mkdir()
     (tools / ("node.exe" if ytauth.os.name == "nt" else "node")).write_bytes(b"x")
@@ -332,5 +332,5 @@ def test_the_helper_installer_and_the_disguise_leave_file_names_alone():
     root = Path(__file__).resolve().parent.parent
     bat = (root / "Install Download Helper.bat").read_text()
     assert "SHASUMS256.txt" in bat and "Get-FileHash" in bat and "tools\\node.exe" in bat and "win-arm64" in bat and "ExecutionPolicy" not in bat
-    assert "FILE_NAME" in (root / "reelhound" / "gui" / "static" / "disguise.js").read_text(encoding="utf-8")
-    assert "YouTube downloads helper" in (root / "reelhound" / "gui" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "FILE_NAME" in (root / "wantedclip" / "gui" / "static" / "disguise.js").read_text(encoding="utf-8")
+    assert "YouTube downloads helper" in (root / "wantedclip" / "gui" / "static" / "app.js").read_text(encoding="utf-8")

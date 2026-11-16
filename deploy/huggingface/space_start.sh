@@ -1,5 +1,5 @@
 #!/bin/bash
-# Start Reelhound as a website on port 7860 (the port Hugging Face Spaces expects).
+# Start WantedClip as a website on port 7860 (the port Hugging Face Spaces expects).
 # Needs the APP_PASSWORD secret; it refuses to start without one.
 
 # Let faster-whisper find the CUDA libraries installed by pip (harmless on CPU-only hardware).
@@ -19,4 +19,4 @@ if [ -n "$NV_LIBS" ]; then
   export LD_LIBRARY_PATH="$NV_LIBS:${LD_LIBRARY_PATH}"
 fi
 
-exec python -m reelhound.gui --host 0.0.0.0 --port 7860 --no-browser
+exec python -m wantedclip.gui --host 0.0.0.0 --port 7860 --no-browser

@@ -1,16 +1,16 @@
 @echo off
-title Update Reelhound
+title Update WantedClip
 cd /d "%~dp0"
 call "%~dp0find_python.bat"
 if errorlevel 1 exit /b 1
 
 echo.
-echo  Updating Reelhound to the latest version...
-echo  Your projects are NOT touched: they live in your own Reelhound folder in your user folder.
+echo  Updating WantedClip to the latest version...
+echo  Your projects are NOT touched: they live in your own WantedClip folder in your user folder.
 echo.
 
-set "ZIP=%TEMP%\Reelhound-latest.zip"
-set "OUT=%TEMP%\Reelhound-latest"
+set "ZIP=%TEMP%\WantedClip-latest.zip"
+set "OUT=%TEMP%\WantedClip-latest"
 
 powershell -NoProfile -Command "try { [Net.ServicePointManager]::SecurityProtocol = 'Tls12'; Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/ethaserm/FreeOpusClip/archive/refs/heads/main.zip' -OutFile '%ZIP%' } catch { exit 1 }"
 if errorlevel 1 (
@@ -30,9 +30,9 @@ if errorlevel 1 (
 )
 
 rem the zip holds one folder (FreeOpusClip-main): copy what is inside it over this folder
-robocopy "%OUT%\FreeOpusClip-main" "%~dp0." /E /NFL /NDL /NJH /NJS /NP /XF "Update Reelhound.bat" >nul
+robocopy "%OUT%\FreeOpusClip-main" "%~dp0." /E /NFL /NDL /NJH /NJS /NP /XF "Update WantedClip.bat" >nul
 if errorlevel 8 (
-  echo  Some files could not be replaced. Close Reelhound first, then run this again.
+  echo  Some files could not be replaced. Close WantedClip first, then run this again.
   pause
   exit /b 1
 )
@@ -44,6 +44,6 @@ del "%ZIP%" >nul 2>nul
 rmdir /s /q "%OUT%" >nul 2>nul
 
 echo.
-echo  Done. Start Reelhound as usual.
+echo  Done. Start WantedClip as usual.
 echo.
 pause

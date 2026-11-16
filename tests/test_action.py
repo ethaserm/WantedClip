@@ -5,8 +5,8 @@ import subprocess
 import numpy as np
 import pytest
 
-from reelhound import action
-from reelhound.highlights import Clip
+from wantedclip import action
+from wantedclip.highlights import Clip
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 
@@ -122,8 +122,8 @@ def test_motion_is_read_from_a_real_video_and_cuts_do_not_count(tmp_path):
 
 from test_gui import api, create  # noqa: E402,F401  (the app fixture lives in test_gui.py)
 
-from reelhound import pipeline  # noqa: E402
-from reelhound.pipeline import process, resolve_pick  # noqa: E402
+from wantedclip import pipeline  # noqa: E402
+from wantedclip.pipeline import process, resolve_pick  # noqa: E402
 
 
 def test_the_automatic_choice_follows_how_much_is_said():
@@ -191,8 +191,8 @@ def test_dead_air_before_and_after_the_action_is_trimmed_but_not_below_the_minim
 
 @needs_ffmpeg
 def test_the_crop_follows_movement_when_there_is_no_face(tmp_path):
-    from reelhound.media import probe
-    from reelhound.reframe import plan_reframe, sample_motion_focus
+    from wantedclip.media import probe
+    from wantedclip.reframe import plan_reframe, sample_motion_focus
     out = tmp_path / "box.mp4"
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=320x180:r=15:d=8",
                     "-f", "lavfi", "-i", "color=c=white:s=40x40:r=15:d=8",

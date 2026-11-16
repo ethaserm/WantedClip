@@ -1,7 +1,7 @@
 from conftest import make_words
 
-from reelhound.highlights import Clip, build_units
-from reelhound.moments import more_clips, moment_around, search_words
+from wantedclip.highlights import Clip, build_units
+from wantedclip.moments import more_clips, moment_around, search_words
 
 
 def W(text, s, e):
@@ -85,7 +85,7 @@ def test_more_clips_respects_the_focus_through_the_ai():
 
 
 def test_speech_hints_use_the_names_and_the_video_name_but_never_a_download_sites_file_name():
-    from reelhound.transcribe import speech_hints
+    from wantedclip.transcribe import speech_hints
     assert speech_hints("Lucia, Jason, Vice City", "GTA_VI-Trailer-2 [dQw4w9WgXcQ]") == \
         "Names and words in this video: Lucia, Jason, Vice City. Video: GTA VI Trailer 2."
     assert speech_hints("", "YTDown.com_YouTube_Media_IdaOv5rF3Pk_The-Griffins") == ""
@@ -95,7 +95,7 @@ def test_speech_hints_use_the_names_and_the_video_name_but_never_a_download_site
 def test_the_names_are_passed_to_the_speech_step_and_a_change_makes_it_listen_again(tmp_path, monkeypatch):
     import subprocess
 
-    from reelhound import pipeline
+    from wantedclip import pipeline
     video = tmp_path / "GTA_VI_Trailer.mp4"
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=8", "-f", "lavfi", "-i", "sine=frequency=300:duration=8",
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(video)], check=True)

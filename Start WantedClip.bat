@@ -1,5 +1,5 @@
 @echo off
-title Reelhound
+title WantedClip
 cd /d "%~dp0"
 
 if not exist "requirements.txt" (
@@ -10,7 +10,7 @@ if not exist "requirements.txt" (
   echo    1. Close this window.
   echo    2. Right-click the zip file and choose "Extract All..." then Extract.
   echo    3. Open the new folder. If it holds another folder, open that too.
-  echo    4. Double-click "Start Reelhound.bat" there.
+  echo    4. Double-click "Start WantedClip.bat" there.
   echo.
   pause
   exit /b 1
@@ -22,7 +22,7 @@ if errorlevel 1 exit /b 1
 %PY% -c "import faster_whisper, cv2, yt_dlp_ejs" >nul 2>nul
 if errorlevel 1 (
   echo.
-  echo  First run: installing the parts Reelhound needs.
+  echo  First run: installing the parts WantedClip needs.
   echo  This takes a few minutes, please wait...
   echo.
   %PY% -m pip install -r requirements.txt
@@ -40,6 +40,6 @@ if errorlevel 1 (
   )
 )
 
-%PY% -m reelhound.gui
+%PY% -m wantedclip.gui
 echo.
 pause

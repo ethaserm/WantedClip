@@ -9,7 +9,7 @@ from pathlib import Path
 
 NOTES_NAME = "post notes.txt"
 RULE = "-" * 40
-HEADER = ("POST NOTES (made by Reelhound)\n"
+HEADER = ("POST NOTES (made by WantedClip)\n"
           "One block per clip: copy the title, description and tags into YouTube Studio.\n"
           "Each block starts at its FILE line and ends at the dashed line.\n")
 

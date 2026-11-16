@@ -5,7 +5,7 @@ import pytest
 from conftest import make_words
 from test_gui import api, create  # noqa: F401  (fixtures live in test_gui.py)
 
-from reelhound import pipeline
+from wantedclip import pipeline
 
 
 @pytest.fixture
@@ -76,7 +76,7 @@ def test_find_more_with_auto_export_renders_only_the_new_clips(api, long_video):
 def test_find_more_when_there_is_nothing_new_just_says_so_in_the_result(api, long_video, monkeypatch):
     pid = create(api, long_video, auto_render=False, n=1, length="short")
     api.wait(pid, lambda p: p["status"] == "ready")
-    from reelhound import moments
+    from wantedclip import moments
     monkeypatch.setattr(moments, "more_clips", lambda *a, **k: [])
     api.call("POST", f"/api/projects/{pid}/find-more", {"n": 3})
     p = api.wait(pid, lambda p: p["status"] == "ready")

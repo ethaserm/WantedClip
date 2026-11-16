@@ -1,5 +1,5 @@
 @echo off
-title Reelhound - schedule auto clip
+title WantedClip - schedule auto clip
 cd /d "%~dp0"
 echo.
 echo  This sets up a Windows task that runs "Auto Clip.bat" for you.

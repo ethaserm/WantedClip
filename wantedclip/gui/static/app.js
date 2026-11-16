@@ -163,7 +163,7 @@ async function openSettings() {
   const row = (title, sub, right) => h('div', { class: 'kv' }, h('div', { class: 'k' }, h('b', {}, title), h('small', {}, sub)), right);
   const tag = (ok, yes, no) => h('span', { class: 'tag ' + (ok ? 'good' : 'warn') }, ok ? yes : no);
   const m = openModal(h('div', {},
-    h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'Settings'), h('div', { class: 'hint' }, `Reelhound v${s.version || ''}`)),
+    h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'Settings'), h('div', { class: 'hint' }, `WantedClip v${s.version || ''}`)),
       h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))),
     s.public ? null : row('Local AI (Ollama)', s.ollama.ok ? `Using ${s.ollama.model}` : 'Free and private. Install Ollama from ollama.com and download a model, then reopen this.', tag(s.ollama.ok, 'Ready', 'Not found')),
     row('Video tools (ffmpeg)', 'Needed to cut and export clips.', tag(s.ffmpeg, 'Ready', 'Missing')),

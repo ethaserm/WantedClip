@@ -23,7 +23,7 @@ def bundle(tmp_path_factory):
     spec.loader.exec_module(mod)
     out = tmp_path_factory.mktemp("space")
     archive = mod.build(out)
-    return out / "Reelhound-Space", archive
+    return out / "WantedClip-Space", archive
 
 
 def test_bundle_has_everything_a_space_needs(bundle):
@@ -31,9 +31,9 @@ def test_bundle_has_everything_a_space_needs(bundle):
     for name in ("Dockerfile", "README.md", "requirements.txt", "space_start.sh"):
         assert (folder / name).is_file(), name
     names = zipfile.ZipFile(archive).namelist()
-    for needed in ("reelhound/gui/server.py", "reelhound/gui/static/index.html",
-                   "reelhound/gui/static/login.html", "reelhound/gui/static/app.js",
-                   "reelhound/gui/static/style.css", "reelhound/colab.py"):
+    for needed in ("wantedclip/gui/server.py", "wantedclip/gui/static/index.html",
+                   "wantedclip/gui/static/login.html", "wantedclip/gui/static/app.js",
+                   "wantedclip/gui/static/style.css", "wantedclip/colab.py"):
         assert needed in names, needed
     assert not any("__pycache__" in n or n.endswith(".pyc") or n.startswith("tests/") for n in names)
 
@@ -67,8 +67,8 @@ def free_port():
 def test_bundle_refuses_to_start_without_a_password(bundle, tmp_path):
     folder, _ = bundle
     env = {k: v for k, v in os.environ.items() if k != "APP_PASSWORD"}
-    r = subprocess.run([sys.executable, "-m", "reelhound.gui", "--host", "0.0.0.0", "--port", str(free_port())],
-                       cwd=folder, env={**env, "PYTHONPATH": str(folder), "REELHOUND_HOME": str(tmp_path)},
+    r = subprocess.run([sys.executable, "-m", "wantedclip.gui", "--host", "0.0.0.0", "--port", str(free_port())],
+                       cwd=folder, env={**env, "PYTHONPATH": str(folder), "WANTEDCLIP_HOME": str(tmp_path)},
                        capture_output=True, text=True, timeout=60)
     assert r.returncode != 0 and "APP_PASSWORD" in (r.stdout + r.stderr)
 
@@ -77,21 +77,21 @@ def test_bundle_starts_like_the_container_and_shows_the_login_page(bundle, tmp_p
     folder, _ = bundle
     port = free_port()
     proc = subprocess.Popen(
-        [sys.executable, "-m", "reelhound.gui", "--host", "0.0.0.0", "--port", str(port), "--no-browser"],
+        [sys.executable, "-m", "wantedclip.gui", "--host", "0.0.0.0", "--port", str(port), "--no-browser"],
         cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-        env={**os.environ, "PYTHONPATH": str(folder), "APP_PASSWORD": "pw", "REELHOUND_HOME": str(tmp_path)})
+        env={**os.environ, "PYTHONPATH": str(folder), "APP_PASSWORD": "pw", "WANTEDCLIP_HOME": str(tmp_path)})
     try:
         page = None
         for _ in range(100):
             try:
-                req = urllib.request.Request(f"http://127.0.0.1:{port}/", headers={"Host": "me-reelhound.hf.space"})
+                req = urllib.request.Request(f"http://127.0.0.1:{port}/", headers={"Host": "me-wantedclip.hf.space"})
                 page = urllib.request.urlopen(req, timeout=2).read().decode()
                 break
             except (urllib.error.URLError, ConnectionError):
                 time.sleep(0.2)
         assert page and "Sign in" in page, "server didn't come up"
         # the health check a host would use: the front page answers 200 with no login
-        assert urllib.request.urlopen(f"http://127.0.0.1:{port}/ping", timeout=2).read() == b"reelhound"
+        assert urllib.request.urlopen(f"http://127.0.0.1:{port}/ping", timeout=2).read() == b"wantedclip"
     finally:
         proc.terminate()
         out = proc.communicate(timeout=10)[0]

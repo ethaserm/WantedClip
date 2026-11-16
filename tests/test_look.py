@@ -7,12 +7,12 @@ import cv2
 import numpy as np
 import pytest
 
-from reelhound.gui.server import clean_options, export_from
-from reelhound.gui.store import DEFAULTS, render_signature
-from reelhound.highlights import Clip
-from reelhound.media import probe
-from reelhound.render import GRADE_FILTERS, RenderOptions, _finish_filters, _with_audio_fade, render_clip
-from reelhound.presets import FADES, GRADES
+from wantedclip.gui.server import clean_options, export_from
+from wantedclip.gui.store import DEFAULTS, render_signature
+from wantedclip.highlights import Clip
+from wantedclip.media import probe
+from wantedclip.render import GRADE_FILTERS, RenderOptions, _finish_filters, _with_audio_fade, render_clip
+from wantedclip.presets import FADES, GRADES
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 
@@ -92,7 +92,7 @@ def test_settings_for_the_look_are_saved_checked_and_part_of_the_signature():
 
 def test_disguise_mode_is_shipped_and_wired_into_the_page():
     from pathlib import Path
-    static = Path(__file__).resolve().parent.parent / "reelhound" / "gui" / "static"
+    static = Path(__file__).resolve().parent.parent / "wantedclip" / "gui" / "static"
     assert "/static/disguise.js" in (static / "index.html").read_text(encoding="utf-8")
     js = (static / "disguise.js").read_text(encoding="utf-8")
     assert "foc_disguise" in js and "altKey" in js
@@ -103,7 +103,7 @@ def test_disguise_mode_is_shipped_and_wired_into_the_page():
 def test_the_backup_download_site_is_offered_when_a_link_fails_and_batch_files_keep_windows_line_endings():
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent
-    js = (root / "reelhound" / "gui" / "static" / "app.js").read_text(encoding="utf-8")
+    js = (root / "wantedclip" / "gui" / "static" / "app.js").read_text(encoding="utf-8")
     assert "BACKUP_SITE = 'https://ytdown.com/'" in js and "backupButtons(p.source_url)" in js and "backupButtons(it.url)" in js
     assert "rel: 'noopener'" in js
     for bat in root.glob("*.bat"):
@@ -115,7 +115,7 @@ def test_the_backup_download_site_is_offered_when_a_link_fails_and_batch_files_k
 
 def test_end_effects_dim_for_the_card_and_blend_back_to_the_first_frame():
     import numpy as np
-    from reelhound import render
+    from wantedclip import render
     first = np.full((20, 10, 3), 200, np.uint8)
     frame = np.full((20, 10, 3), 100, np.uint8)
     n, fps = 90, 30
@@ -128,7 +128,7 @@ def test_end_effects_dim_for_the_card_and_blend_back_to_the_first_frame():
 
 
 def test_the_end_card_text_is_added_to_the_subtitles_for_the_last_seconds():
-    from reelhound.captions import build_ass
+    from wantedclip.captions import build_ass
     ass = build_ass([], 20.0, (1080, 1920), end_text="Full trailer on the channel", end_seconds=2.0)
     line = [ln for ln in ass.splitlines() if ",End," in ln and ln.startswith("Dialogue")][0]
     assert "Full trailer on the channel" in line and "0:00:18.00" in line
@@ -178,7 +178,7 @@ def test_the_ending_settings_are_saved_checked_and_part_of_the_signature():
 # ---------------------------------------------------------------- the video's name as the on-screen title
 
 def test_the_video_name_is_cleaned_into_a_short_on_screen_title():
-    from reelhound.titles import video_label
+    from wantedclip.titles import video_label
     assert video_label("Grand Theft Auto VI Trailer 1") == "GTA VI Trailer 1"
     assert video_label("Grand Theft Auto VI Trailer 2 | Rockstar Games [Official 4K]") == "GTA VI Trailer 2"
     assert video_label("GTA_6_gameplay_leak.mp4") == "GTA 6 gameplay leak"
@@ -188,7 +188,7 @@ def test_the_video_name_is_cleaned_into_a_short_on_screen_title():
 
 
 def test_the_video_name_replaces_the_hook_for_the_whole_clip_and_is_part_of_the_signature():
-    from reelhound.gui.store import screen_title
+    from wantedclip.gui.store import screen_title
     base = dict(DEFAULTS)
     assert base["title_mode"] == "video" and screen_title(export_from(base), "Grand Theft Auto VI Trailer 1") == "GTA VI Trailer 1"
     assert screen_title(export_from(dict(base, title_mode="hook")), "Grand Theft Auto VI Trailer 1") == ""
@@ -226,10 +226,10 @@ def test_every_launcher_that_needs_python_finds_a_suitable_one_first():
     assert "py install 3.12" in finder and 'print(12345)' in finder and '"%%A"=="12345"' in finder      # judged by what it prints: the manager's "py" can exit 0 on "No runtime installed"
     assert "errorlevel" not in finder.split(":detect")[1].split("if defined PY exit")[0]                  # no exit-code checks while looking for a Python
     assert b"\r\n" in (root / "find_python.bat").read_bytes()
-    for name in ["Start Reelhound.bat", "Auto Clip.bat", "Stream Clip.bat", "Live Stream Clip.bat", "Update Downloader.bat", "Update Reelhound.bat", "Enable GPU.bat"]:
+    for name in ["Start WantedClip.bat", "Auto Clip.bat", "Stream Clip.bat", "Live Stream Clip.bat", "Update Downloader.bat", "Update WantedClip.bat", "Enable GPU.bat"]:
         text = (root / name).read_bytes().decode()
         assert 'call "%~dp0find_python.bat"' in text, name
         assert not re.search(r"(?m)^\s*python\s", text) and not re.search(r"where python", text), f"{name} still runs a bare python"
         assert "%PY%" in text, name
-    start = (root / "Start Reelhound.bat").read_bytes().decode()
+    start = (root / "Start WantedClip.bat").read_bytes().decode()
     assert start.count("import faster_whisper, cv2, yt_dlp_ejs") == 2            # checked again after the install: no crash on a half-finished setup

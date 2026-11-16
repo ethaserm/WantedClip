@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from test_gui import api, create, video  # noqa: F401
 
-from reelhound.gui import server as srv
+from wantedclip.gui import server as srv
 
 
 def decode(jpg):

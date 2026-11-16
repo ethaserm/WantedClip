@@ -1,6 +1,6 @@
-"""The old name of Reelhound. Kept only so private add-ons written for it still import: it hands everything over to reelhound."""
+"""The old name of WantedClip. Kept only so private add-ons written for it still import: it hands everything over to wantedclip."""
 import sys
 
-import reelhound  # noqa: F401  (installs the alias finder)
+import wantedclip  # noqa: F401  (installs the alias finder)
 
-sys.modules[__name__] = reelhound
+sys.modules[__name__] = wantedclip

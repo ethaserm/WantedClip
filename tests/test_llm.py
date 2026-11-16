@@ -1,6 +1,6 @@
 import pytest
 
-from reelhound.llm import LLMError, extract_json, make_llm
+from wantedclip.llm import LLMError, extract_json, make_llm
 
 
 def test_plain_json():
@@ -37,7 +37,7 @@ def test_make_llm_groq_with_key(monkeypatch):
 
 
 def test_complete_json_retries_on_bad_reply():
-    from reelhound.llm import _Base
+    from wantedclip.llm import _Base
 
     class Flaky(_Base):
         calls = 0
@@ -56,7 +56,7 @@ def test_requests_do_not_use_pythons_default_user_agent():
     import json
     import threading
 
-    from reelhound.llm import USER_AGENT, _request
+    from wantedclip.llm import USER_AGENT, _request
     seen = {}
 
     class H(http.server.BaseHTTPRequestHandler):
@@ -77,4 +77,4 @@ def test_requests_do_not_use_pythons_default_user_agent():
         assert _request(f"http://127.0.0.1:{server.server_address[1]}/x", {"a": 1}, {"Authorization": "Bearer k"}, timeout=5) == {"ok": True}
     finally:
         server.shutdown()
-    assert seen["ua"] == USER_AGENT and "Python-urllib" not in seen["ua"] and seen["ua"].startswith("Mozilla/5.0") and "Reelhound/" in seen["ua"]
+    assert seen["ua"] == USER_AGENT and "Python-urllib" not in seen["ua"] and seen["ua"].startswith("Mozilla/5.0") and "WantedClip/" in seen["ua"]

@@ -1,4 +1,4 @@
-/* Reelhound: a calm, light, minimal tool UI. Tokens first, then components (see DESIGN.md). */
+/* WantedClip: a calm, light, minimal tool UI. Tokens first, then components (see DESIGN.md). */
 :root{
   --bg:#f7f6f3; --bg2:#efede8; --surface:#ffffff; --surface2:#f7f6f3; --border:#e4e1da; --border2:#cfcac0;
   --text:#1c1b19; --muted:#6b665e;

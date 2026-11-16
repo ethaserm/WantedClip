@@ -1,6 +1,6 @@
 import pytest
 
-from reelhound.transcript_edit import (fingerprint, in_range, merge_override, retime_words, words_text)
+from wantedclip.transcript_edit import (fingerprint, in_range, merge_override, retime_words, words_text)
 
 
 def W(text, s, e):

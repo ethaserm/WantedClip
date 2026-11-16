@@ -1,5 +1,5 @@
 ---
-title: Reelhound
+title: WantedClip
 emoji: 🎬
 colorFrom: purple
 colorTo: pink
@@ -9,7 +9,7 @@ pinned: false
 short_description: Turn long videos into short captioned vertical clips
 ---
 
-# Reelhound
+# WantedClip
 
 Turn a long video into short vertical clips with captions.
 

@@ -1,9 +1,9 @@
 import pytest
 from conftest import make_words
 
-from reelhound.highlights import Clip, find_highlights
-from reelhound.llm import LLMError
-from reelhound.titles import (clean_phrase, clean_written, clip_text, make_hook, make_title, polish_text,
+from wantedclip.highlights import Clip, find_highlights
+from wantedclip.llm import LLMError
+from wantedclip.titles import (clean_phrase, clean_written, clip_text, make_hook, make_title, polish_text,
                                  shorten)
 
 

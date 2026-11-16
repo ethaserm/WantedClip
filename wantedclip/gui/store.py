@@ -1,4 +1,4 @@
-"""On-disk storage for the app: settings and projects. Everything lives in ~/Reelhound."""
+"""On-disk storage for the app: settings and projects. Everything lives in ~/WantedClip."""
 from __future__ import annotations
 
 import json
@@ -158,8 +158,8 @@ class Store:
             if "llm" not in saved:
                 merged["llm"] = "groq"
         # hosted copies can pick their own defaults (e.g. 720p exports, a bigger speech model on a GPU)
-        for env_name, key, allowed in (("REELHOUND_DEFAULT_RES", "res", RESOLUTIONS),
-                                       ("REELHOUND_DEFAULT_WHISPER", "whisper", WHISPER)):
+        for env_name, key, allowed in (("WANTEDCLIP_DEFAULT_RES", "res", RESOLUTIONS),
+                                       ("WANTEDCLIP_DEFAULT_WHISPER", "whisper", WHISPER)):
             value = os.environ.get(env_name, "")
             if value in allowed and key not in saved:
                 merged[key] = value

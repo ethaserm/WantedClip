@@ -1,9 +1,9 @@
 """Sponsor reads and subscribe requests are never picked as highlights, and loud moments are favoured."""
 import pytest
 
-from reelhound import highlights as H
-from reelhound.ads import ad_regions, has_cta, is_ad, line_signals
-from reelhound.highlights import Clip, build_units, find_highlights, screen_and_boost
+from wantedclip import highlights as H
+from wantedclip.ads import ad_regions, has_cta, is_ad, line_signals
+from wantedclip.highlights import Clip, build_units, find_highlights, screen_and_boost
 
 STORY = ("I never thought this would happen to me. Last week I lost everything I owned in one single night. "
          "Why did nobody warn me about the biggest mistake of my life? Then I opened the door and the truth was shocking.")
@@ -86,5 +86,5 @@ def test_loud_moments_are_favoured_and_scores_stay_in_range():
 def test_the_picker_version_makes_old_saved_picks_be_redone(tmp_path):
     import inspect
 
-    from reelhound import pipeline
+    from wantedclip import pipeline
     assert '"picker": 2' in inspect.getsource(pipeline.analyze)

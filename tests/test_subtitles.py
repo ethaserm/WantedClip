@@ -1,7 +1,7 @@
 import re
 
-from reelhound.subtitles import build_cues, to_srt, to_vtt
-from reelhound.tighten import caption_timeline
+from wantedclip.subtitles import build_cues, to_srt, to_vtt
+from wantedclip.tighten import caption_timeline
 
 
 def W(text, s, e):

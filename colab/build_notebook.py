@@ -1,4 +1,4 @@
-"""Build colab/Reelhound.ipynb.  Run:  python colab/build_notebook.py
+"""Build colab/WantedClip.ipynb.  Run:  python colab/build_notebook.py
 
 The notebook carries its own copy of the app's code (as a compressed blob in the setup cell), so a
 person only has to upload one file to Colab: no GitHub access, no zip uploads.
@@ -13,12 +13,12 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = Path(__file__).resolve().parent / "Reelhound.ipynb"
+OUT = Path(__file__).resolve().parent / "WantedClip.ipynb"
 
 
 def embedded_files() -> list[Path]:
     """Everything the app needs at run time: the engine, the app server, and its web pages."""
-    pkg = ROOT / "reelhound"
+    pkg = ROOT / "wantedclip"
     files = sorted(pkg.glob("*.py")) + sorted((pkg / "gui").glob("*.py")) + sorted((pkg / "gui" / "static").glob("*"))
     return [f for f in files if f.is_file()]
 
@@ -51,7 +51,7 @@ def code(text: str, form: bool = True) -> dict:
 
 
 INTRO = """
-# Reelhound on Colab
+# WantedClip on Colab
 
 Turn a long video into short vertical clips with captions. Free, and nothing to install on your computer.
 Colab does the heavy work on a free Google graphics card; **you use the normal app in your browser.**
@@ -91,7 +91,7 @@ _sh("apt-get", "-qq", "-y", "install", "fonts-liberation")  # caption font that 
 _CODE = """
 __CODE__
 """
-code_dir = BASE / "_reelhound"
+code_dir = BASE / "_wantedclip"
 zipfile.ZipFile(io.BytesIO(base64.b64decode("".join(_CODE.split())))).extractall(code_dir)
 sys.path.insert(0, str(code_dir))
 
@@ -104,7 +104,7 @@ except OSError:
 print("graphics card:", gpu.split(" (UUID")[0] if gpu else
       "none found. It will still work, just slower. (Runtime > Change runtime type > T4 GPU)")
 try:
-    from reelhound.cuda import preload_pip_cuda_libs
+    from wantedclip.cuda import preload_pip_cuda_libs
     preload_pip_cuda_libs()
     import ctranslate2
     print("speech recognition can use the graphics card:",
@@ -121,8 +121,8 @@ ADDONS = '''
 #@markdown `cookies.txt` becomes the YouTube login for the Downloader. Everything here is deleted when the session ends,
 #@markdown so run this each time. YouTube often blocks Colab, so lookups may fail without a `cookies.txt`.
 
-from reelhound import colab
-colab.install_addons(str(BASE / "reelhound_data"))
+from wantedclip import colab
+colab.install_addons(str(BASE / "wantedclip_data"))
 '''
 
 APP = '''
@@ -136,14 +136,14 @@ keep_original_videos = False #@param {type:"boolean"}
 #@markdown **open_with**: how the link is made. If one doesn't work, try the other.
 #@markdown **speech**: speech-recognition model. `small` is a good balance on the free graphics card.
 #@markdown **tabs**: show the **Downloader** tab (save videos from a link) and any add-on tabs you added in step 1b, like **Today**.
-#@markdown **save_in_google_drive**: keep your projects, finished clips, settings and add-ons in a `Reelhound` folder in your Google Drive, so they are still there next time. Google asks you to allow it the first time.
+#@markdown **save_in_google_drive**: keep your projects, finished clips, settings and add-ons in a `WantedClip` folder in your Google Drive, so they are still there next time. Google asks you to allow it the first time.
 #@markdown **keep_original_videos**: also keep the big videos you put in. Leave this OFF to use much less Drive space (finished clips still work; you just can't change a clip's start/end later without putting the video in again).
 #@markdown **groq_key**: optional free key from console.groq.com that turns on the AI clip picker. **Better: save it once in Colab Secrets** (the key icon on the left, name `GROQ_API_KEY`, switch on Notebook access) and leave this box empty. Then it works every time. Don't share this notebook with a key typed in.
 #@markdown
 #@markdown **This step keeps running while you use the app. That is normal.** Press the stop button on it to turn the app off.
 
-from reelhound import colab
-colab.serve_app(open_with, whisper=speech, groq_key=groq_key, home=str(BASE / "reelhound_data"), tabs=tabs,
+from wantedclip import colab
+colab.serve_app(open_with, whisper=speech, groq_key=groq_key, home=str(BASE / "wantedclip_data"), tabs=tabs,
                  save_in_drive=save_in_google_drive, keep_originals=keep_original_videos)
 '''
 
@@ -163,7 +163,7 @@ drive_path = "" #@param {type:"string"}
 #@markdown **Paste a link**: put the link above. YouTube sometimes blocks Colab, so if it fails, upload instead.
 #@markdown **Google Drive file**: type the path inside My Drive, like `Videos/talk.mp4` (best for very big files).
 
-from reelhound import colab
+from wantedclip import colab
 video = colab.get_video(how, link, drive_path, dest=str(BASE / "videos"))
 print("\\nUsing:", video)
 '''
@@ -187,7 +187,7 @@ quality = "720" #@param ["720", "1080"]
 #@markdown **language**: leave blank to auto-detect, or a code like `en`, `es`, `fr`.
 #@markdown **use_gpu**: untick this if Colab says "Your session crashed" (then it uses the slower processor).
 
-from reelhound import colab
+from wantedclip import colab
 session = colab.analyze(
     video, str(BASE / "output"), clips=clips, length=length, find=topic, whisper=speech, language=language,
     ai=ai, groq_key=groq_key, caption_style=caption_style, reframe=framing, hook=hook_title, res=quality,
@@ -226,11 +226,11 @@ HELP = """
 def build() -> dict:
     sha = version()
     return {
-        "cells": [md(INTRO + f"\n<sub>Reelhound build {sha}</sub>"),
+        "cells": [md(INTRO + f"\n<sub>WantedClip build {sha}</sub>"),
                   code(SETUP.replace("__CODE__", code_blob())), code(ADDONS), code(APP),
                   md(ALT), code(PICK), code(RUN), code(TRIM), code(DOWNLOAD), md(HELP)],
         "metadata": {
-            "colab": {"provenance": [], "name": "Reelhound.ipynb"},
+            "colab": {"provenance": [], "name": "WantedClip.ipynb"},
             "kernelspec": {"name": "python3", "display_name": "Python 3"},
             "accelerator": "GPU",
         },

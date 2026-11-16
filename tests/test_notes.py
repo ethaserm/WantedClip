@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from reelhound import notes
-from reelhound.gui import jobs as jobs_mod
-from reelhound.gui.store import Store
+from wantedclip import notes
+from wantedclip.gui import jobs as jobs_mod
+from wantedclip.gui.store import Store
 
 
 def _clip(title="Cops unite, guns arrive", description="Cops get guns.\nWatch till the end.", tags=("#gta6", "#shorts")):
@@ -130,7 +130,7 @@ def test_ai_text_is_used_when_a_groq_key_is_saved(tmp_path, monkeypatch):
 # ---------------------------------------------------------------- AI titles when the simple picker named the clips
 
 def _clips(scorer="heuristic"):
-    from reelhound.highlights import Clip
+    from wantedclip.highlights import Clip
     return [Clip(5, 30, 50.0, title="You see her", hook="Do you know why you're here?", scorer=scorer),
             Clip(40, 70, 48.0, title="Bad luck I guess", hook="x", scorer=scorer)]
 
@@ -191,8 +191,8 @@ def test_if_the_ai_fails_the_old_titles_stay_and_other_models_are_tried(tmp_path
 
 
 def test_the_title_prompt_includes_the_video_name():
-    from reelhound import titles
-    from reelhound.highlights import Clip
+    from wantedclip import titles
+    from wantedclip.highlights import Clip
     sent = []
 
     class LLM:

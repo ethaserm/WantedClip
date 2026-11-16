@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "reelhound"
+name = "wantedclip"
 version = "0.1.0"
 description = "Free, local Opus Clip alternative: long video in, short vertical captioned clips out."
 readme = "README.md"
@@ -19,16 +19,16 @@ url = ["yt-dlp[default]"]
 dev = ["pytest"]
 
 [project.scripts]
-reelhound = "reelhound.cli:main"
+wantedclip = "wantedclip.cli:main"
 
 [project.gui-scripts]
-reelhound-app = "reelhound.gui.server:main"
+wantedclip-app = "wantedclip.gui.server:main"
 
 [tool.setuptools.packages.find]
-include = ["reelhound*"]
+include = ["wantedclip*"]
 
 [tool.setuptools.package-data]
-"reelhound.gui" = ["static/*"]
+"wantedclip.gui" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

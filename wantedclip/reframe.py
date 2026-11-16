@@ -14,7 +14,7 @@ from .winpath import ascii_path
 
 YUNET_URL = ("https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/"
              "face_detection_yunet_2023mar.onnx")
-CACHE_DIR = Path.home() / ".cache" / "reelhound"
+CACHE_DIR = Path.home() / ".cache" / "wantedclip"
 
 
 @dataclass

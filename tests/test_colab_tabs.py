@@ -7,9 +7,9 @@ import zipfile
 
 import pytest
 
-from reelhound.colab import extract_addon_zip
-from reelhound.gui import server as srv
-from reelhound.gui.store import Store
+from wantedclip.colab import extract_addon_zip
+from wantedclip.gui import server as srv
+from wantedclip.gui.store import Store
 
 PASSWORD = "pw12345678"
 GOOD = "def setup(ctx):\n    ctx.add_route('GET', r'hello', lambda req, qs: req._json({'hi': 1}))\n"

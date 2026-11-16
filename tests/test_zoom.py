@@ -5,10 +5,10 @@ import cv2
 import numpy as np
 import pytest
 
-from reelhound.highlights import Clip
-from reelhound.media import probe
-from reelhound.render import RenderOptions, render_clip
-from reelhound.zoom import MIN_HOLD, PUNCH, SUBTLE_END, zoom_curve
+from wantedclip.highlights import Clip
+from wantedclip.media import probe
+from wantedclip.render import RenderOptions, render_clip
+from wantedclip.zoom import MIN_HOLD, PUNCH, SUBTLE_END, zoom_curve
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 

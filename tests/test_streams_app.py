@@ -7,8 +7,8 @@ import time
 
 import pytest
 
-from reelhound import streamclip as sc
-from reelhound.gui import streams as st
+from wantedclip import streamclip as sc
+from wantedclip.gui import streams as st
 from test_gui import api, video  # noqa: F401  (the app fixtures live in test_gui.py)
 from test_streamclip import fake_stream_chat, needs_ffmpeg
 
@@ -171,7 +171,7 @@ def test_a_failed_recording_is_reported_not_crashed(api):
 
 
 def test_the_chat_helper_can_be_installed_with_one_click(api, monkeypatch):
-    from reelhound.gui import server as srv
+    from wantedclip.gui import server as srv
     status = api.call("GET", "/api/status")[1]
     assert isinstance(status["chat_helper"], bool)
     calls = []
@@ -676,7 +676,7 @@ def test_a_clip_of_a_stream_recording_can_be_previewed_in_a_browser(api, ts_reco
     f = next((api.app.store.dir(pid) / "previews").glob("*.mp4"))
     kinds = probe_streams(f)
     assert kinds["video"]["codec_name"] == "h264" and kinds["audio"]["codec_name"] == "aac" and kinds["video"]["height"] <= 480
-    from reelhound.media import probe
+    from wantedclip.media import probe
     assert abs(float(probe(str(f)).duration) - 15.0) < 1.0                        # just the clip, not the whole recording
     stamp = f.stat().st_mtime_ns
     assert api.call("GET", f"/media/{pid}/clip-preview/0?t={api.token}", headers={"Range": "bytes=0-99"}, raw=True)[0] == 206
@@ -689,7 +689,7 @@ def test_a_clip_of_a_stream_recording_can_be_previewed_in_a_browser(api, ts_reco
 
 @needs_ffmpeg
 def test_a_clip_exported_from_a_stream_recording_is_a_clean_vertical_video(api, ts_recording):
-    from reelhound.gui.server import clean_options, export_from
+    from wantedclip.gui.server import clean_options, export_from
     s = clean_options({"reframe": "action", "length": "short"}, api.app.store.settings())          # what a stream watch gives its project
     p = api.app.store.create(title="x", source=str(ts_recording), url=None, settings=s, export=export_from(s))
     pid = p["id"]
@@ -704,7 +704,7 @@ def test_a_clip_exported_from_a_stream_recording_is_a_clean_vertical_video(api, 
     kinds = probe_streams(out)
     assert kinds["video"]["codec_name"] == "h264" and kinds["audio"]["codec_name"] == "aac"
     assert kinds["video"]["height"] > kinds["video"]["width"]                          # vertical
-    from reelhound.media import probe
+    from wantedclip.media import probe
     assert abs(float(probe(str(out)).duration) - 20.0) < 1.5
 
 
@@ -769,7 +769,7 @@ def test_the_last_part_of_a_recording_can_be_cut_out_without_re_encoding(tmp_pat
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=30", "-f", "lavfi", "-i", "sine=frequency=300:duration=30",
                     "-c:v", "libx264", "-g", "10", "-pix_fmt", "yuv420p", "-c:a", "aac", str(f)], check=True)
     out = sc.trim_tail(f, 10.0)
-    from reelhound.media import probe
+    from wantedclip.media import probe
     assert out == f and f.exists() and not (tmp_path / "trim_past.mp4").exists()
     assert 9.0 < float(probe(str(f)).duration) < 12.0
     kinds = probe_streams(f)

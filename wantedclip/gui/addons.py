@@ -1,6 +1,6 @@
 """Private add-ons: extra tabs and features kept in a folder on your own computer, outside the app.
 
-Each add-on is a folder in <your Reelhound folder>/extras/<name>/ with, optionally:
+Each add-on is a folder in <your WantedClip folder>/extras/<name>/ with, optionally:
   extension.py   def setup(ctx): ...        (ctx.add_route(method, pattern, handler), ctx.app, ctx.store)
   extension.js   runs in the page; can add a tab with FOC.addTab({id, label, view})
   extension.css  extra styling

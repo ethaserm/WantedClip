@@ -15,7 +15,7 @@ import hashlib
 import os
 from pathlib import Path
 
-WATERMARK_TEXT = "Reelhound"
+WATERMARK_TEXT = "WantedClip"
 KEY_FILE = "watermark.key"
 # SHA-256 of the owner's secret word. The word itself is only in the owner's own "Watermark Off" file, never in the code.
 KEY_SHA256 = "cec7d6acf465bb28b1f0c011679cd518db0a22355ba975be82c6b8ba2232d3aa"
@@ -39,8 +39,8 @@ def home() -> Path:
 
 def key_files() -> list[Path]:
     """Every place the owner's key may be: the app's folder, under the new name and under the old one."""
-    chosen = os.environ.get("REELHOUND_HOME")
-    return [Path(chosen) / KEY_FILE] if chosen else [home() / KEY_FILE, Path.home() / "Reelhound" / KEY_FILE, Path.home() / "FreeOpusClip" / KEY_FILE]
+    chosen = os.environ.get("WANTEDCLIP_HOME")
+    return [Path(chosen) / KEY_FILE] if chosen else [home() / KEY_FILE, Path.home() / "WantedClip" / KEY_FILE, Path.home() / "FreeOpusClip" / KEY_FILE]
 
 
 def sha(word: str) -> str:

@@ -1,6 +1,6 @@
 # Product
 
-**Reelhound** turns long videos (and live streams) into short vertical clips with captions, titles and post text, and helps the owner post them. It runs on the owner's own computer in a browser tab.
+**WantedClip** turns long videos (and live streams) into short vertical clips with captions, titles and post text, and helps the owner post them. It runs on the owner's own computer in a browser tab.
 
 **Users:** a solo creator (a school student) running a small YouTube Shorts channel about GTA 6. Not technical. Often on a slow school laptop, short on time, and mid-task: pasting a link, checking clips, exporting, posting.
 

@@ -2,7 +2,7 @@
 import os
 import time
 
-from reelhound.colab import DriveSync, folder_mb, sync_tree
+from wantedclip.colab import DriveSync, folder_mb, sync_tree
 
 
 def _write(path, text="x", age=0):

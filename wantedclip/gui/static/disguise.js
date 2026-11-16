@@ -20,7 +20,7 @@
   const NOTE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%232f6fb5'/%3E%3Crect x='9' y='7' width='14' height='18' rx='2' fill='white'/%3E%3Cpath d='M12 12h8M12 16h8M12 20h5' stroke='%232f6fb5' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E";
 
   const WORDS = [
-    [/\bReelhound\b/g, 'Study Notes'], [/\bProjects\b/g, 'Notebooks'], [/\bProject\b/g, 'Notebook'], [/\bprojects\b/g, 'notebooks'], [/\bproject\b/g, 'notebook'],
+    [/\bWantedClip\b/g, 'Study Notes'], [/\bProjects\b/g, 'Notebooks'], [/\bProject\b/g, 'Notebook'], [/\bprojects\b/g, 'notebooks'], [/\bproject\b/g, 'notebook'],
     [/\bDownloader\b/g, 'Files'], [/^(\s*)Today(\s*)$/, '$1Planner$2'], [/\bSettings\b/g, 'Options'],
     [/\bClips\b/g, 'Notes'], [/\bclips\b/g, 'notes'], [/\bClip\b/g, 'Note'], [/\bclip\b/g, 'note'],
     [/\bVideos\b/g, 'Files'], [/\bvideos\b/g, 'files'], [/\bVideo\b/g, 'File'], [/\bvideo\b/g, 'file'],

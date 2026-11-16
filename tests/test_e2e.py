@@ -6,8 +6,8 @@ import subprocess
 import pytest
 from conftest import make_words
 
-from reelhound.media import ffmpeg_has_filter, probe
-from reelhound.pipeline import process
+from wantedclip.media import ffmpeg_has_filter, probe
+from wantedclip.pipeline import process
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 

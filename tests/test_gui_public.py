@@ -9,9 +9,9 @@ import time
 import pytest
 from conftest import make_words
 
-from reelhound import pipeline
-from reelhound.gui import server as srv
-from reelhound.gui.store import Store
+from wantedclip import pipeline
+from wantedclip.gui import server as srv
+from wantedclip.gui.store import Store
 
 PASSWORD = "correct horse"
 
@@ -206,12 +206,12 @@ def test_groq_key_from_the_environment_is_used_but_never_written_to_disk(tmp_pat
 
 
 def test_default_export_size_can_be_set_by_the_environment(tmp_path, monkeypatch):
-    monkeypatch.setenv("REELHOUND_DEFAULT_RES", "720")
+    monkeypatch.setenv("WANTEDCLIP_DEFAULT_RES", "720")
     store = Store(tmp_path / "home")
     assert store.settings()["res"] == "720"
     store.save_settings({"res": "1080"})                                       # the user's own choice wins
     assert store.settings()["res"] == "1080"
-    monkeypatch.setenv("REELHOUND_DEFAULT_RES", "nonsense")
+    monkeypatch.setenv("WANTEDCLIP_DEFAULT_RES", "nonsense")
     assert Store(tmp_path / "other").settings()["res"] == "1080"
 
 

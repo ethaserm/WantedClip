@@ -6,11 +6,11 @@ import cv2
 import numpy as np
 import pytest
 
-from reelhound.brand import DEFAULTS, apply_logo, clean_brand, prepare_logo, resolve_brand
-from reelhound.captions import build_ass
-from reelhound.highlights import Clip
-from reelhound.media import ffmpeg_has_filter, probe
-from reelhound.render import RenderOptions, render_clip
+from wantedclip.brand import DEFAULTS, apply_logo, clean_brand, prepare_logo, resolve_brand
+from wantedclip.captions import build_ass
+from wantedclip.highlights import Clip
+from wantedclip.media import ffmpeg_has_filter, probe
+from wantedclip.render import RenderOptions, render_clip
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 needs_ass = pytest.mark.skipif(shutil.which("ffmpeg") is None or not ffmpeg_has_filter("ass"), reason="no libass")

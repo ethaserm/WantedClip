@@ -1,6 +1,6 @@
 import pytest
 
-from reelhound.tighten import (LEVELS, MAX_PIECES, is_filler, kept_seconds, plan_segments,
+from wantedclip.tighten import (LEVELS, MAX_PIECES, is_filler, kept_seconds, plan_segments,
                                   words_on_cut_timeline)
 
 
@@ -106,9 +106,9 @@ import json  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
 
-from reelhound.highlights import Clip  # noqa: E402
-from reelhound.media import ffmpeg_has_filter, probe  # noqa: E402
-from reelhound.render import RenderOptions, render_clip  # noqa: E402
+from wantedclip.highlights import Clip  # noqa: E402
+from wantedclip.media import ffmpeg_has_filter, probe  # noqa: E402
+from wantedclip.render import RenderOptions, render_clip  # noqa: E402
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 

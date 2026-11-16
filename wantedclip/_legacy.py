@@ -1,8 +1,8 @@
-"""The old name still works: `import freeopusclip.x.y` gives the very same module as `import reelhound.x.y`.
+"""The old name still works: `import freeopusclip.x.y` gives the very same module as `import wantedclip.x.y`.
 
 Private add-ons (the Today tab, for one) were written when the app was called FreeOpusClip and import it by that name. A small
 placeholder package called freeopusclip (see the folder of that name) loads this file; the alias finder then maps every
-freeopusclip.* import onto reelhound.* WITHOUT making a second copy of any module."""
+freeopusclip.* import onto wantedclip.* WITHOUT making a second copy of any module."""
 from __future__ import annotations
 
 import importlib
@@ -10,7 +10,7 @@ import importlib.abc
 import importlib.util
 import sys
 
-OLD, NEW = "freeopusclip", "reelhound"
+OLD, NEW = "freeopusclip", "wantedclip"
 
 
 class _Alias(importlib.abc.MetaPathFinder, importlib.abc.Loader):
