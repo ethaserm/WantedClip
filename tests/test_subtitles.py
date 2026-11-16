@@ -1,7 +1,7 @@
 import re
 
-from freeopusclip.subtitles import build_cues, to_srt, to_vtt
-from freeopusclip.tighten import caption_timeline
+from reelhound.subtitles import build_cues, to_srt, to_vtt
+from reelhound.tighten import caption_timeline
 
 
 def W(text, s, e):

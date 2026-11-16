@@ -1,5 +1,5 @@
 ---
-title: FreeOpusClip
+title: Reelhound
 emoji: 🎬
 colorFrom: purple
 colorTo: pink
@@ -9,7 +9,7 @@ pinned: false
 short_description: Turn long videos into short captioned vertical clips
 ---
 
-# FreeOpusClip
+# Reelhound
 
 Turn a long video into short vertical clips with captions.
 

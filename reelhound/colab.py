@@ -137,7 +137,7 @@ class Session:
                 print(f"  (saved as {p.name}; use the download cell below)")
 
     def zip(self) -> str:
-        target = Path(self.out_dir).parent / "FreeOpusClip_clips.zip"
+        target = Path(self.out_dir).parent / "Reelhound_clips.zip"
         with zipfile.ZipFile(target, "w", zipfile.ZIP_STORED) as z:
             for i in sorted(self.files):
                 z.write(self.path(i), self.files[i])
@@ -216,14 +216,14 @@ def start_cloudflare_tunnel(port: int, binary: str | Path | None = None, timeout
 
 
 def _show_link(url: str, password: str) -> None:
-    text = (f"\nFreeOpusClip is ready.\n  1. Open this link: {url}\n  2. Password: {password}\n"
+    text = (f"\nReelhound is ready.\n  1. Open this link: {url}\n  2. Password: {password}\n"
             "Keep this notebook tab open while you use it. Press stop on this step to turn it off.\n")
     try:
         from IPython.display import HTML, display
         display(HTML(
             "<div style='font-family:Segoe UI,Arial,sans-serif;padding:18px 20px;border-radius:14px;"
             "background:#15151f;color:#f2f2f8;max-width:680px;border:1px solid #2a2a3c'>"
-            "<div style='font-size:19px;font-weight:700;margin-bottom:10px'>FreeOpusClip is ready</div>"
+            "<div style='font-size:19px;font-weight:700;margin-bottom:10px'>Reelhound is ready</div>"
             f"<div style='margin:8px 0'>1. Open this link: <a href='{html.escape(url)}' target='_blank' "
             f"style='color:#b5a3ff;font-size:16px'>{html.escape(url)}</a></div>"
             "<div style='margin:8px 0'>2. Password: "
@@ -268,7 +268,7 @@ def extract_addon_zip(data: bytes, extras_root: Path, max_bytes: int = 5_000_000
     return sorted(names)
 
 
-def install_addons(home: str = "/content/freeopusclip_data", log=print) -> list[str]:
+def install_addons(home: str = "/content/reelhound_data", log=print) -> list[str]:
     """Upload an add-on zip (like the Today installer) and/or a cookies.txt from your computer into this session."""
     from google.colab import files
     home_dir = Path(home)
@@ -297,7 +297,7 @@ def serve_app(open_with: str = "Cloudflare link (recommended)", *, port: int = 8
               groq_key: str = "", home: str | None = None, block: bool = True,
               cloudflared: str | None = None, tabs: bool = True, save_in_drive: bool = False,
               keep_originals: bool = False, log=print):
-    """Run the FreeOpusClip app in this notebook and give you a link and a password for it.
+    """Run the Reelhound app in this notebook and give you a link and a password for it.
 
     The app does its work on this machine (so it uses Colab's graphics card) while you use it in a normal
     browser tab. With block=True (the notebook default) this keeps running until you press stop.
@@ -305,22 +305,22 @@ def serve_app(open_with: str = "Cloudflare link (recommended)", *, port: int = 8
     """
     from .gui import server, store
 
-    os.environ["FREEOPUSCLIP_DEFAULT_RES"] = "720"            # encoding runs on a small CPU: 720p is much quicker
-    os.environ["FREEOPUSCLIP_DEFAULT_WHISPER"] = whisper
+    os.environ["REELHOUND_DEFAULT_RES"] = "720"            # encoding runs on a small CPU: 720p is much quicker
+    os.environ["REELHOUND_DEFAULT_WHISPER"] = whisper
     key = groq_key.strip() or colab_secret("GROQ_API_KEY")
     if key:
         os.environ["GROQ_API_KEY"] = key
         log("Using your Groq key" + ("" if groq_key.strip() else " (saved in Colab Secrets)") + ".")
 
     password = "".join(secrets.choice(PASSWORD_CHARS) for _ in range(8))
-    home = home or "/content/freeopusclip_data"
+    home = home or "/content/reelhound_data"
     sync = None
     if save_in_drive:
         try:
-            drive_dir = mount_drive() / "FreeOpusClip"
+            drive_dir = mount_drive() / "Reelhound"
             sync = DriveSync(Path(home), drive_dir, keep_originals=keep_originals, log=log)
             n = sync.restore()
-            log(f"Google Drive connected. Brought back {n} saved files. Your work is copied to Drive in the 'FreeOpusClip' folder "
+            log(f"Google Drive connected. Brought back {n} saved files. Your work is copied to Drive in the 'Reelhound' folder "
                 f"(now {folder_mb(drive_dir):.0f} MB).")
         except Exception as e:  # noqa: BLE001  (no Drive access is not a reason to stop: carry on without it)
             sync = None
@@ -364,7 +364,7 @@ def serve_app(open_with: str = "Cloudflare link (recommended)", *, port: int = 8
     def stop():
         if sync:
             sync.stop()
-            log(f"Saved to Google Drive ({folder_mb(sync.drive):.0f} MB used in the 'FreeOpusClip' folder).")
+            log(f"Saved to Google Drive ({folder_mb(sync.drive):.0f} MB used in the 'Reelhound' folder).")
         httpd.shutdown()
         httpd.server_close()
         if tunnel:

@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 from test_gui import api, create, video  # noqa: F401  (the fixtures live in test_gui.py)
 
-from freeopusclip.gui.store import render_signature
-from freeopusclip.media import probe
-from freeopusclip.presets import output_size
+from reelhound.gui.store import render_signature
+from reelhound.media import probe
+from reelhound.presets import output_size
 
 
 @pytest.mark.parametrize("res,fmt,expected", [
@@ -198,8 +198,8 @@ def test_caption_edit_survives_trimming_and_validates_input(api, video):
 def test_post_text_works_without_an_ai_and_with_one(api, video, monkeypatch):
     from test_gui import FakeWriter
 
-    from freeopusclip import llm as llm_mod
-    from freeopusclip.gui import server as srv
+    from reelhound import llm as llm_mod
+    from reelhound.gui import server as srv
 
     pid = create(api, video, auto_render=False, n=1)
     api.wait(pid, lambda p: p["status"] == "ready")
@@ -285,7 +285,7 @@ def test_tighten_setting_marks_clips_stale_and_ignores_junk(api, video):
 
 
 def test_exporting_with_tighten_makes_a_shorter_clip_with_matching_captions(api, video, monkeypatch):
-    from freeopusclip import pipeline
+    from reelhound import pipeline
     speech = [{"w": w, "s": round(s, 2), "e": round(s + 0.35, 2)} for w, s in [
         ("here", 0.6), ("is", 1.0), ("the", 1.4), ("thing.", 1.8), ("People", 2.4), ("forget", 2.8),
         ("sleep", 8.6), ("matters", 9.0), ("most", 9.4), ("of", 9.8), ("all.", 10.2)]]
@@ -312,7 +312,7 @@ def test_exporting_with_tighten_makes_a_shorter_clip_with_matching_captions(api,
 
 
 def test_status_reports_whether_a_gpu_was_found(api, monkeypatch):
-    from freeopusclip.gui import server as srv
+    from reelhound.gui import server as srv
     api.app._status = None
     monkeypatch.setattr(srv, "_gpu_found", lambda: True)
     assert api.call("GET", "/api/status")[1]["gpu"] is True
@@ -574,7 +574,7 @@ def test_names_you_type_are_remembered_and_cleaned(api):
 
 def test_the_day_folder_is_named_from_the_date_or_counted_from_a_start_date():
     import datetime
-    from freeopusclip.gui.store import export_subfolder_name
+    from reelhound.gui.store import export_subfolder_name
     today = datetime.date(2026, 11, 14)
     assert export_subfolder_name({}, today) == "" and export_subfolder_name({"export_subfolder": ""}, today) == ""
     assert export_subfolder_name({"export_subfolder": "date"}, today) == "2026-11-14"

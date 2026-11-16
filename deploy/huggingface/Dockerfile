@@ -1,4 +1,4 @@
-# FreeOpusClip as a website on Hugging Face Spaces (Docker).
+# Reelhound as a website on Hugging Face Spaces (Docker).
 # Runs on the free CPU hardware; if you switch the Space to a GPU it is used automatically.
 FROM python:3.11-slim
 
@@ -20,8 +20,8 @@ ENV HOME=/home/user \
     PATH=/home/user/.local/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    FREEOPUSCLIP_HOME=/home/user/data \
-    FREEOPUSCLIP_DEFAULT_RES=720
+    REELHOUND_HOME=/home/user/data \
+    REELHOUND_DEFAULT_RES=720
 
 WORKDIR /home/user/app
 

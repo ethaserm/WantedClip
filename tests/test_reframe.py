@@ -1,7 +1,7 @@
 import numpy as np
 
-from freeopusclip.media import VideoInfo
-from freeopusclip.reframe import Face, choose_targets, crop_size, plan_reframe, smooth_path
+from reelhound.media import VideoInfo
+from reelhound.reframe import Face, choose_targets, crop_size, plan_reframe, smooth_path
 
 
 def test_crop_size_landscape_to_vertical():
@@ -81,7 +81,7 @@ def test_plan_fit_mode():
 def test_a_stalled_model_download_gives_up_instead_of_freezing(monkeypatch, tmp_path):
     import io
     import pytest
-    from freeopusclip import reframe
+    from reelhound import reframe
 
     class Slow(io.BytesIO):
         def read(self, n=-1):

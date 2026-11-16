@@ -4,7 +4,7 @@ import subprocess
 import numpy as np
 import pytest
 
-from freeopusclip import automusic as am
+from reelhound import automusic as am
 from test_gui import api, create, video  # noqa: F401  (the app fixtures live in test_gui.py)
 from test_streamclip import needs_ffmpeg
 

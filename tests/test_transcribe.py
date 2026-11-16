@@ -5,7 +5,7 @@ import types
 import numpy as np
 import pytest
 
-from freeopusclip import transcribe as tr
+from reelhound import transcribe as tr
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 
@@ -99,7 +99,7 @@ def test_error_message_only_blames_the_network_when_it_looks_like_the_network(mo
 
 
 def test_after_the_gpu_fails_once_it_is_not_tried_again(monkeypatch):
-    from freeopusclip import transcribe as tr
+    from reelhound import transcribe as tr
     calls = []
 
     def fake_run(path, model, lang, device, compute, log, on_progress=None, hints=""):
@@ -117,7 +117,7 @@ def test_after_the_gpu_fails_once_it_is_not_tried_again(monkeypatch):
 
 def test_on_windows_missing_nvidia_libraries_mean_no_gpu_attempt(monkeypatch):
     import ctypes
-    from freeopusclip import transcribe as tr
+    from reelhound import transcribe as tr
     monkeypatch.setattr(tr, "_gpu_failed", False)
     monkeypatch.setattr(tr, "_cuda_available", lambda: True)
     monkeypatch.setattr(tr.sys, "platform", "win32")

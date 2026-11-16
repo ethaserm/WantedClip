@@ -3,7 +3,7 @@ import sys
 
 import pytest
 
-from freeopusclip import cuda
+from reelhound import cuda
 
 
 @pytest.fixture
@@ -62,7 +62,7 @@ def test_transcribe_preloads_before_loading_the_model_on_gpu(monkeypatch, tmp_pa
     import types
     import numpy as np
     import faster_whisper
-    from freeopusclip import transcribe as tr
+    from reelhound import transcribe as tr
 
     order = []
     monkeypatch.setattr(cuda, "preload_pip_cuda_libs", lambda: order.append("preload") or [])
@@ -142,7 +142,7 @@ def test_the_gpu_helper_batch_file_is_windows_ready():
 
 def test_the_update_batch_file_is_windows_ready_and_leaves_projects_alone():
     from pathlib import Path
-    bat = (Path(__file__).resolve().parent.parent / "Update FreeOpusClip.bat").read_bytes()
+    bat = (Path(__file__).resolve().parent.parent / "Update Reelhound.bat").read_bytes()
     text = bat.decode()
     assert b"\r\n" in bat and b"\n" not in bat.replace(b"\r\n", b"")
     assert "archive/refs/heads/main.zip" in text and "robocopy" in text and "FreeOpusClip-main" in text
@@ -151,7 +151,7 @@ def test_the_update_batch_file_is_windows_ready_and_leaves_projects_alone():
 
 def test_the_start_file_explains_what_to_do_when_run_from_inside_the_zip():
     from pathlib import Path
-    bat = (Path(__file__).resolve().parent.parent / "Start FreeOpusClip.bat").read_bytes()
+    bat = (Path(__file__).resolve().parent.parent / "Start Reelhound.bat").read_bytes()
     text = bat.decode()
     assert b"\r\n" in bat and b"\n" not in bat.replace(b"\r\n", b"")
     assert text.index('if not exist "requirements.txt"') < text.index('call "%~dp0find_python.bat"') < text.index("pip install")

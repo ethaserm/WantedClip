@@ -1,5 +1,5 @@
 @echo off
-title FreeOpusClip - stream clipper
+title Reelhound - stream clipper
 cd /d "%~dp0"
 echo.
 echo  STREAM CLIPPER: finds the moments the chat went wild and clips them. You never watch the stream.
@@ -15,9 +15,9 @@ set EXTRA=
 set /p V="Make vertical Shorts instead of plain cuts? (y/n): "
 if /i "%V%"=="y" set EXTRA=--shorts
 if "%C%"=="" (
-  %PY% -m freeopusclip.streamclip %S% -o clips %EXTRA%
+  %PY% -m reelhound.streamclip %S% -o clips %EXTRA%
 ) else (
-  %PY% -m freeopusclip.streamclip %S% --chat %C% -o clips %EXTRA%
+  %PY% -m reelhound.streamclip %S% --chat %C% -o clips %EXTRA%
 )
 echo.
 echo  Done. Open the "clips" folder here: the clips and moments.txt are inside.

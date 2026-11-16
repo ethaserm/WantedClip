@@ -1,6 +1,6 @@
 import pytest
 
-from freeopusclip import watermark as _wm
+from reelhound import watermark as _wm
 
 REAL_WATERMARK_ACTIVE = _wm.active       # the real check, for the tests that are about the watermark
 

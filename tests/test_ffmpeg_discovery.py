@@ -1,7 +1,7 @@
 import os
 import time
 
-from freeopusclip import media
+from reelhound import media
 
 
 def make_ffmpeg_folder(path):

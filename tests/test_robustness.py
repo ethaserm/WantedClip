@@ -6,8 +6,8 @@ import pytest
 from conftest import make_words
 from test_gui import api, create  # noqa: F401
 
-from freeopusclip import pipeline
-from freeopusclip.gui.jobs import download_message
+from reelhound import pipeline
+from reelhound.gui.jobs import download_message
 
 AGE = "\x1b[0;31mERROR:\x1b[0m [youtube] tJbzMqJGH4k: Sign in to confirm your age. This video may be inappropriate"
 
@@ -97,7 +97,7 @@ def _make_video(path, w=320, h=180, secs=2, audio=True, fps=25, extra=()):
 def test_without_ffprobe_the_video_is_read_with_ffmpeg_alone_and_gives_the_same_answers(tmp_path, monkeypatch):
     import subprocess
 
-    from freeopusclip import media
+    from reelhound import media
     if not (media.shutil.which("ffmpeg") and media.shutil.which("ffprobe")):
         pytest.skip("needs ffmpeg and ffprobe to compare")
     files = [_make_video(tmp_path / "a.mp4"), _make_video(tmp_path / "b.mp4", 640, 360, 3, audio=False, fps=30),
@@ -123,7 +123,7 @@ def test_without_ffprobe_the_video_is_read_with_ffmpeg_alone_and_gives_the_same_
 def test_a_rotated_phone_video_is_read_the_same_way_without_ffprobe(tmp_path, monkeypatch):
     import subprocess
 
-    from freeopusclip import media
+    from reelhound import media
     if not (media.shutil.which("ffmpeg") and media.shutil.which("ffprobe")):
         pytest.skip("needs ffmpeg and ffprobe to compare")
     f = _make_video(tmp_path / "r.mp4", 320, 180, 2, extra=("-display_rotation:v", "90")) if False else None
@@ -140,6 +140,6 @@ def test_a_rotated_phone_video_is_read_the_same_way_without_ffprobe(tmp_path, mo
 
 
 def test_a_missing_program_without_a_file_name_gets_a_plain_message():
-    from freeopusclip.gui.jobs import friendly
+    from reelhound.gui.jobs import friendly
     assert "ffmpeg" in friendly(FileNotFoundError(2, "The system cannot find the file specified"))
     assert "x.mp4" in friendly(FileNotFoundError(2, "No such file", "x.mp4"))          # a missing FILE keeps its own message

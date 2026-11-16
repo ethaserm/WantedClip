@@ -4,12 +4,12 @@ import subprocess
 import numpy as np
 import pytest
 
-from freeopusclip import notes
-from freeopusclip.highlights import Clip
-from freeopusclip.media import probe
-from freeopusclip.presets import REFRAMES
-from freeopusclip.render import SQUASH_CENTRE, RenderOptions, _compose_squash, layout_look, render_clip
-from freeopusclip.reframe import plan_reframe
+from reelhound import notes
+from reelhound.highlights import Clip
+from reelhound.media import probe
+from reelhound.presets import REFRAMES
+from reelhound.render import SQUASH_CENTRE, RenderOptions, _compose_squash, layout_look, render_clip
+from reelhound.reframe import plan_reframe
 from test_gui import api, create, video  # noqa: F401  (the app fixtures live in test_gui.py)
 from test_streamclip import needs_ffmpeg
 

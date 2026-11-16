@@ -1,4 +1,4 @@
-"""Command line: python -m freeopusclip VIDEO_OR_URL"""
+"""Command line: python -m reelhound VIDEO_OR_URL"""
 from __future__ import annotations
 
 import argparse
@@ -34,7 +34,7 @@ def _download(url: str, dest: Path) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="freeopusclip",
+        prog="reelhound",
         description="Turn a long video into short vertical clips with captions. Free and local.")
     p.add_argument("video", help="video file, or a URL (needs yt-dlp)")
     p.add_argument("-o", "--out", help="output folder (default: output/<video name>)")
@@ -85,7 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-hook", action="store_true", help="don't show the hook title at the start")
     p.add_argument("--dry-run", action="store_true", help="only transcribe + pick clips, don't render")
     p.add_argument("--redo", action="store_true", help="ignore cached transcript/highlights")
-    p.add_argument("--version", action="version", version=f"freeopusclip {__version__}")
+    p.add_argument("--version", action="version", version=f"reelhound {__version__}")
     return p
 
 

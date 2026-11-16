@@ -1,4 +1,4 @@
-"""Web server for the FreeOpusClip app.
+"""Web server for the Reelhound app.
 
 By default it only answers to this computer. Started on a public address (the website version) it
 refuses to run without a password (APP_PASSWORD) and requires a login for everything.
@@ -387,7 +387,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/":
                     return self._index()
                 if path == "/ping":
-                    return self._send(200, b"freeopusclip", "text/plain")
+                    return self._send(200, b"reelhound", "text/plain")
                 if path.startswith("/static/"):
                     return self._static(path[len("/static/"):])
             if method == "POST" and path == "/login":
@@ -1331,7 +1331,7 @@ class Handler(BaseHTTPRequestHandler):
                 lines.append(entry)
             z.writestr("clips.txt", "\n".join(lines))
             z.writestr(notes.NOTES_NAME, notes.merge("", [notes.entry_for(c, c["file"], p["title"], p.get("export")) for _, c in ready]))
-        name = re.sub(r"[^A-Za-z0-9._-]+", "_", p["title"]).strip("_")[:40] or "FreeOpusClip"
+        name = re.sub(r"[^A-Za-z0-9._-]+", "_", p["title"]).strip("_")[:40] or "Reelhound"
         self._send_file(target, "application/zip", download=f"{name}_clips.zip", cache="no-store")
 
     def h_caption_styles(self, qs):
@@ -1553,7 +1553,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8795) -> Threadin
 def _already_running(port: int) -> bool:
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/ping", timeout=0.7) as r:
-            return r.read() == b"freeopusclip"
+            return r.read() == b"reelhound"
     except Exception:  # noqa: BLE001
         return False
 
@@ -1562,7 +1562,7 @@ LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
 def main(argv: list[str] | None = None) -> None:
-    ap = argparse.ArgumentParser(prog="freeopusclip.gui", description="Open the FreeOpusClip app.")
+    ap = argparse.ArgumentParser(prog="reelhound.gui", description="Open the Reelhound app.")
     ap.add_argument("--port", type=int, default=8795)
     ap.add_argument("--host", default="127.0.0.1",
                     help="address to listen on. Anything other than this computer makes it a public website "
@@ -1577,13 +1577,13 @@ def main(argv: list[str] | None = None) -> None:
                  "Set the APP_PASSWORD environment variable (on Hugging Face: Settings > Secrets), then try again.")
 
     if local and _already_running(args.port):
-        print("FreeOpusClip is already running; opening it in your browser.")
+        print("Reelhound is already running; opening it in your browser.")
         if not args.no_browser:
             webbrowser.open(f"http://127.0.0.1:{args.port}/")
         return
 
     try:
-        max_mb = int(os.environ["FREEOPUSCLIP_MAX_UPLOAD_MB"]) if os.environ.get("FREEOPUSCLIP_MAX_UPLOAD_MB") else None
+        max_mb = int(os.environ["REELHOUND_MAX_UPLOAD_MB"]) if os.environ.get("REELHOUND_MAX_UPLOAD_MB") else None
     except ValueError:
         max_mb = None
     app = App(password=password, public=not local, max_upload_mb=max_mb)
@@ -1598,8 +1598,8 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(f"Couldn't start: port {args.port} is not available.")
     url = f"http://{'127.0.0.1' if local else args.host}:{port}/"
     if local and port != args.port:
-        print(f"\n  (Port {args.port} is used by another program, so FreeOpusClip is using {port} instead.)")
-    print(f"\n  FreeOpusClip is running at {url}" + ("" if local else "  (password protected)"))
+        print(f"\n  (Port {args.port} is used by another program, so Reelhound is using {port} instead.)")
+    print(f"\n  Reelhound is running at {url}" + ("" if local else "  (password protected)"))
     print(f"  Your projects are saved in: {app.store.root}")
     if media.LOCAL_FFMPEG:
         print(f"  Using the ffmpeg found in: {media.LOCAL_FFMPEG}")

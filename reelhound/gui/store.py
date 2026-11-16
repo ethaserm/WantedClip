@@ -1,4 +1,4 @@
-"""On-disk storage for the app: settings and projects. Everything lives in ~/FreeOpusClip."""
+"""On-disk storage for the app: settings and projects. Everything lives in ~/Reelhound."""
 from __future__ import annotations
 
 import json
@@ -26,7 +26,8 @@ DEFAULTS = {
 
 
 def default_home() -> Path:
-    return Path(os.environ.get("FREEOPUSCLIP_HOME") or (Path.home() / "FreeOpusClip"))
+    from ..home import default_home as home
+    return home()
 
 
 def export_subfolder_name(settings: dict, today=None) -> str:
@@ -157,8 +158,8 @@ class Store:
             if "llm" not in saved:
                 merged["llm"] = "groq"
         # hosted copies can pick their own defaults (e.g. 720p exports, a bigger speech model on a GPU)
-        for env_name, key, allowed in (("FREEOPUSCLIP_DEFAULT_RES", "res", RESOLUTIONS),
-                                       ("FREEOPUSCLIP_DEFAULT_WHISPER", "whisper", WHISPER)):
+        for env_name, key, allowed in (("REELHOUND_DEFAULT_RES", "res", RESOLUTIONS),
+                                       ("REELHOUND_DEFAULT_WHISPER", "whisper", WHISPER)):
             value = os.environ.get(env_name, "")
             if value in allowed and key not in saved:
                 merged[key] = value

@@ -1,9 +1,9 @@
 import pytest
 from conftest import make_words
 
-from freeopusclip.highlights import Clip
-from freeopusclip.llm import LLMError
-from freeopusclip.posttext import (PLATFORMS, clean_description, clean_hashtags, keywords, rule_based_post,
+from reelhound.highlights import Clip
+from reelhound.llm import LLMError
+from reelhound.posttext import (PLATFORMS, clean_description, clean_hashtags, keywords, rule_based_post,
                                    write_post_text)
 
 TEXT = ("Here is the secret nobody tells you about money. Most people think saving every penny is the answer. "
@@ -92,7 +92,7 @@ def test_ai_post_text_only_asks_for_the_clips_requested_and_reports_total_failur
 # ---------------------------------------------------------------- the YouTube Shorts pack: title, description, hashtags, tags
 
 def test_youtube_tags_are_clean_unique_and_under_the_500_character_limit():
-    from freeopusclip.posttext import clean_tags, clean_title
+    from reelhound.posttext import clean_tags, clean_title
     assert clean_tags("GTA 6, #gta vi, gta 6, , a, Rockstar  Games") == ["gta 6", "gta vi", "rockstar games"]
     many = clean_tags([f"keyword number {i} here" for i in range(200)], limit=100)
     assert len(many) > 15 and sum(len(t) + 1 for t in many) <= 480
@@ -125,7 +125,7 @@ def test_the_ai_is_asked_for_a_title_and_tags_and_given_the_video_name():
 
 
 def test_a_renamed_clip_beats_an_old_generated_title_but_not_one_you_typed():
-    from freeopusclip import notes
+    from reelhound import notes
     gen = {"title": "Generated title", "for_title": "Old clip name", "description": "d", "hashtags": ["#a"]}
     renamed = {"title": "New clip name", "start": 0, "end": 5, "post": gen}
     assert "TITLE: New clip name" in notes.entry_for(renamed, "x.mp4")[1]                     # the clip was renamed since: its name wins
@@ -136,7 +136,7 @@ def test_a_renamed_clip_beats_an_old_generated_title_but_not_one_you_typed():
 
 
 def test_the_notes_file_carries_the_shorts_title_and_tags(tmp_path):
-    from freeopusclip import notes
+    from reelhound import notes
     clip = {"title": "old clip title", "hook": "h", "start": 5, "end": 40,
             "post": {"title": "Lucia and Jason on the run", "description": "Line one.\nLine two.", "hashtags": ["#gta6", "#shorts"],
                      "tags": ["gta 6", "gta vi trailer", "rockstar games"], "platform": "shorts"}}
@@ -159,7 +159,7 @@ def test_the_no_ai_shorts_description_is_about_the_video_and_never_quotes_dialog
 
 # ---------------------------------------------------------------- the AI every time
 
-from freeopusclip.posttext import write_post_text_with_fallbacks  # noqa: E402
+from reelhound.posttext import write_post_text_with_fallbacks  # noqa: E402
 
 
 def test_a_clip_with_no_speech_is_still_sent_to_the_ai_with_its_title_and_the_video_name():

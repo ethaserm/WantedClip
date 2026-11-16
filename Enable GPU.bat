@@ -1,10 +1,10 @@
 @echo off
-title FreeOpusClip - turn on the graphics card
+title Reelhound - turn on the graphics card
 cd /d "%~dp0"
 
 echo.
 echo  This makes speech recognition much faster on a computer with an NVIDIA graphics card.
-echo  It is optional. FreeOpusClip works fine without it.
+echo  It is optional. Reelhound works fine without it.
 echo.
 
 where nvidia-smi >nul 2>nul
@@ -31,9 +31,9 @@ if errorlevel 1 (
 )
 
 echo.
-%PY% -c "import ctranslate2; n = ctranslate2.get_cuda_device_count(); print('  Graphics cards FreeOpusClip can use:', n)"
+%PY% -c "import ctranslate2; n = ctranslate2.get_cuda_device_count(); print('  Graphics cards Reelhound can use:', n)"
 echo.
-echo  Done. Start FreeOpusClip as usual. Open Settings in the app: "Graphics card" should say Found.
+echo  Done. Start Reelhound as usual. Open Settings in the app: "Graphics card" should say Found.
 echo  If a GPU run ever fails, the app quietly falls back to the processor, so nothing breaks.
 echo.
 pause

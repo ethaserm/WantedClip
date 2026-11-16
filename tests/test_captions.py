@@ -1,4 +1,4 @@
-from freeopusclip.captions import _bgr, _ts, build_ass, clip_words, group_lines
+from reelhound.captions import _bgr, _ts, build_ass, clip_words, group_lines
 
 
 def W(text, s, e):
@@ -82,7 +82,7 @@ def test_no_hook_line_when_empty():
 
 # ---------------------------------------------------------------- caption designer
 
-from freeopusclip.captions import CAPTION_FONTS, STYLES, clean_design, resolve_style  # noqa: E402
+from reelhound.captions import CAPTION_FONTS, STYLES, clean_design, resolve_style  # noqa: E402
 
 
 def test_clean_design_keeps_only_valid_values():

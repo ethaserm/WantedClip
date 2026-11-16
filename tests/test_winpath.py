@@ -4,9 +4,9 @@ import types
 import cv2
 import numpy as np
 
-from freeopusclip import winpath
-from freeopusclip.brand import prepare_logo
-from freeopusclip.winpath import ascii_path, read_image, write_image
+from reelhound import winpath
+from reelhound.brand import prepare_logo
+from reelhound.winpath import ascii_path, read_image, write_image
 
 
 def test_images_round_trip_through_a_folder_with_accents(tmp_path):

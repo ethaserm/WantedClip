@@ -15,7 +15,7 @@ import hashlib
 import os
 from pathlib import Path
 
-WATERMARK_TEXT = "WantedClip"
+WATERMARK_TEXT = "Reelhound"
 KEY_FILE = "watermark.key"
 # SHA-256 of the owner's secret word. The word itself is only in the owner's own "Watermark Off" file, never in the code.
 KEY_SHA256 = "cec7d6acf465bb28b1f0c011679cd518db0a22355ba975be82c6b8ba2232d3aa"
@@ -33,7 +33,14 @@ EASE_IN_OUT = (0.77, 0.0, 0.175, 1.0)
 
 
 def home() -> Path:
-    return Path(os.environ.get("FREEOPUSCLIP_HOME") or (Path.home() / "FreeOpusClip"))
+    from .home import default_home
+    return default_home()
+
+
+def key_files() -> list[Path]:
+    """Every place the owner's key may be: the app's folder, under the new name and under the old one."""
+    chosen = os.environ.get("REELHOUND_HOME")
+    return [Path(chosen) / KEY_FILE] if chosen else [home() / KEY_FILE, Path.home() / "Reelhound" / KEY_FILE, Path.home() / "FreeOpusClip" / KEY_FILE]
 
 
 def sha(word: str) -> str:
@@ -42,11 +49,14 @@ def sha(word: str) -> str:
 
 def active() -> bool:
     """True unless the owner's key file holds the right word."""
-    try:
-        word = (home() / KEY_FILE).read_text(encoding="utf-8", errors="replace").strip()
-    except OSError:
-        return True
-    return not (word and sha(word) == KEY_SHA256)
+    for f in key_files():
+        try:
+            word = f.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        if word and sha(word) == KEY_SHA256:
+            return False
+    return True
 
 
 def bezier(x1: float, y1: float, x2: float, y2: float):

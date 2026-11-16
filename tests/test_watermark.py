@@ -7,10 +7,10 @@ import numpy as np
 import pytest
 
 from conftest import REAL_WATERMARK_ACTIVE
-from freeopusclip import captions, watermark as wm
-from freeopusclip.highlights import Clip
-from freeopusclip.media import ffmpeg_has_filter, probe
-from freeopusclip.render import RenderOptions, render_clip
+from reelhound import captions, watermark as wm
+from reelhound.highlights import Clip
+from reelhound.media import ffmpeg_has_filter, probe
+from reelhound.render import RenderOptions, render_clip
 
 needs_libass = pytest.mark.skipif(subprocess.run(["which", "ffmpeg"], capture_output=True).returncode != 0 or not ffmpeg_has_filter("ass"),
                                   reason="ffmpeg with libass not installed")
@@ -19,7 +19,7 @@ needs_libass = pytest.mark.skipif(subprocess.run(["which", "ffmpeg"], capture_ou
 @pytest.fixture
 def real_check(monkeypatch, tmp_path):
     monkeypatch.setattr(wm, "active", REAL_WATERMARK_ACTIVE)
-    monkeypatch.setenv("FREEOPUSCLIP_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("REELHOUND_HOME", str(tmp_path / "home"))
     (tmp_path / "home").mkdir()
     return tmp_path / "home"
 
@@ -77,7 +77,7 @@ def test_the_code_holds_only_a_fingerprint_and_the_off_switch_is_not_in_the_repo
     assert "Watermark On.bat" in names and not any("off" in n.lower() and "watermark" in n.lower() for n in names)
     on = (root / "Watermark On.bat").read_bytes()
     assert b"\r\n" in on and b"watermark.key" in on and b"del " in on
-    for f in list(root.glob("*.bat")) + list((root / "freeopusclip").rglob("*.py")):
+    for f in list(root.glob("*.bat")) + list((root / "reelhound").rglob("*.py")):
         assert b"echo" not in f.read_bytes() or b">\"%H%\\watermark.key\"" not in f.read_bytes(), f"{f.name} must not write the key"
 
 

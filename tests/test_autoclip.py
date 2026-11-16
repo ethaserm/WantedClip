@@ -1,7 +1,7 @@
 """The auto-clipper: reads a list of videos, clips each with a different recipe per clip, and tidies up."""
 from pathlib import Path
 
-from freeopusclip import autoclip, notes
+from reelhound import autoclip, notes
 from test_gui import api, video  # noqa: F401  (the app fixtures live in test_gui.py)
 
 

@@ -11,9 +11,9 @@ import urllib.request
 import pytest
 from conftest import make_words
 
-from freeopusclip import pipeline
-from freeopusclip.gui import server as srv
-from freeopusclip.gui.store import Store
+from reelhound import pipeline
+from reelhound.gui import server as srv
+from reelhound.gui.store import Store
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 
@@ -220,7 +220,7 @@ class FakeWriter:
 
 
 def test_write_titles_needs_an_ai_and_then_keeps_the_same_moments(api, video, monkeypatch):
-    from freeopusclip import llm as llm_mod
+    from reelhound import llm as llm_mod
     pid = create(api, video, auto_render=False)
     p = api.wait(pid, lambda p: p["status"] == "ready")
     before = [(c["start"], c["end"], c["score"]) for c in p["clips"]]
@@ -242,7 +242,7 @@ def test_write_titles_needs_an_ai_and_then_keeps_the_same_moments(api, video, mo
 
 
 def test_write_titles_for_one_clip_and_errors(api, video, monkeypatch):
-    from freeopusclip import llm as llm_mod
+    from reelhound import llm as llm_mod
     pid = create(api, video, auto_render=False, n=2)
     p = api.wait(pid, lambda p: p["status"] == "ready")
     api.call("POST", "/api/settings", {"groq_key": "gsk_test"})

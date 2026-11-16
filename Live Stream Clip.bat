@@ -1,5 +1,5 @@
 @echo off
-title FreeOpusClip - live stream clipper
+title Reelhound - live stream clipper
 cd /d "%~dp0"
 echo.
 echo  LIVE STREAM CLIPPER: records a stream that is live right now and clips the moments the chat goes wild.
@@ -13,7 +13,7 @@ if errorlevel 1 (
   %PY% -m pip install chat-downloader
 )
 set /p S="Paste the link of the live stream, then press Enter: "
-%PY% -m freeopusclip.streamclip %S% --live -o clips
+%PY% -m reelhound.streamclip %S% --live -o clips
 echo.
 echo  Stopped. Open the "clips" folder: the clips and moments.txt are inside.
 pause

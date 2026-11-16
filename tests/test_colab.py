@@ -14,8 +14,8 @@ from pathlib import Path
 import pytest
 from conftest import make_words
 
-from freeopusclip import colab, pipeline
-from freeopusclip.media import probe
+from reelhound import colab, pipeline
+from reelhound.media import probe
 
 ROOT = Path(__file__).resolve().parent.parent
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
@@ -24,7 +24,7 @@ pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg n
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
     """serve_app sets environment variables for the app; don't let them leak into other tests."""
-    for name in ("FREEOPUSCLIP_DEFAULT_RES", "FREEOPUSCLIP_DEFAULT_WHISPER", "GROQ_API_KEY"):
+    for name in ("REELHOUND_DEFAULT_RES", "REELHOUND_DEFAULT_WHISPER", "GROQ_API_KEY"):
         monkeypatch.setenv(name, "")  # (delenv records nothing to undo when the variable is absent)
 
 
@@ -115,19 +115,19 @@ def test_embedded_code_is_self_contained(notebook, tmp_path):
     b64 = blob.split('_CODE = """')[1].split('"""')[0]
     z = zipfile.ZipFile(io.BytesIO(base64.b64decode("".join(b64.split()))))
     names = z.namelist()
-    for needed in ("freeopusclip/colab.py", "freeopusclip/presets.py", "freeopusclip/cuda.py",
-                   "freeopusclip/gui/server.py", "freeopusclip/gui/static/index.html",
-                   "freeopusclip/gui/static/login.html", "freeopusclip/gui/static/app.js",
-                   "freeopusclip/gui/static/style.css"):
+    for needed in ("reelhound/colab.py", "reelhound/presets.py", "reelhound/cuda.py",
+                   "reelhound/gui/server.py", "reelhound/gui/static/index.html",
+                   "reelhound/gui/static/login.html", "reelhound/gui/static/app.js",
+                   "reelhound/gui/static/style.css"):
         assert needed in names, needed
     z.extractall(tmp_path)
     r = subprocess.run([sys.executable, "-I", "-c",
                         f"import sys; sys.path.insert(0, {str(tmp_path)!r}); "
-                        "import freeopusclip.colab as c, freeopusclip.gui.server as s; print(s.STATIC)"],
+                        "import reelhound.colab as c, reelhound.gui.server as s; print(s.STATIC)"],
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert str(tmp_path) in r.stdout                        # imported the embedded copy, not the repo
-    assert (tmp_path / "freeopusclip" / "gui" / "static" / "login.html").is_file()
+    assert (tmp_path / "reelhound" / "gui" / "static" / "login.html").is_file()
 
 
 def test_notebook_cells_run_in_order(notebook, video, tmp_path, monkeypatch, fake_whisper):
@@ -173,7 +173,7 @@ def test_committed_notebook_matches_the_current_code():
     spec = importlib.util.spec_from_file_location("build_notebook", ROOT / "colab" / "build_notebook.py")
     builder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(builder)
-    committed = json.loads((ROOT / "colab" / "FreeOpusClip.ipynb").read_text(encoding="utf-8"))
+    committed = json.loads((ROOT / "colab" / "Reelhound.ipynb").read_text(encoding="utf-8"))
     blob = next(s for s in code_cells(committed) if "_CODE" in s)
     b64 = blob.split('_CODE = """')[1].split('"""')[0]
     z = zipfile.ZipFile(io.BytesIO(base64.b64decode("".join(b64.split()))))
@@ -198,7 +198,7 @@ def test_serve_app_gives_a_working_password_protected_site(tmp_path, monkeypatch
         conn.request("POST", "/login", body=json.dumps({"password": handle.password}),
                      headers={"Content-Type": "application/json", "Host": "anything.trycloudflare.com"})
         assert conn.getresponse().status == 200
-        assert os.environ["FREEOPUSCLIP_DEFAULT_RES"] == "720"
+        assert os.environ["REELHOUND_DEFAULT_RES"] == "720"
     finally:
         handle.stop()
 

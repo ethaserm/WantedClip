@@ -34,9 +34,9 @@ def friendly(e: BaseException) -> str:
         return str(e.code)
     if isinstance(e, FileNotFoundError) and not getattr(e, "filename", None):      # a program that was not found (no file named)
         return ("A program the app needs (ffmpeg or ffprobe) was not found. Install ffmpeg so that both are there "
-                "(Windows: run  winget install Gyan.FFmpeg ), then close and restart FreeOpusClip.")
+                "(Windows: run  winget install Gyan.FFmpeg ), then close and restart Reelhound.")
     if isinstance(e, ModuleNotFoundError):
-        return f"A required package is missing ({e.name}). Close this window and run Start FreeOpusClip again."
+        return f"A required package is missing ({e.name}). Close this window and run Start Reelhound again."
     return f"{type(e).__name__}: {e}"
 
 
@@ -355,7 +355,7 @@ class Manager:
         _, _, clips = pipeline.analyze(
             src, str(out), n=s["n"], min_s=s["min_s"], max_s=s["max_s"], find=s.get("find", ""),
             whisper_model=s["whisper"], language=s.get("language") or None,
-            device=os.environ.get("FREEOPUSCLIP_DEVICE", "auto"), llm_provider=provider,
+            device=os.environ.get("REELHOUND_DEVICE", "auto"), llm_provider=provider,
             llm_api_key=key, pick=s.get("pick", "auto"), vocabulary=s.get("vocabulary", ""), log=log, progress=progress)
         self._ai_titles(pid, clips, s, log)
 

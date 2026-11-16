@@ -2,7 +2,7 @@
 import os
 import time
 
-from freeopusclip.colab import DriveSync, folder_mb, sync_tree
+from reelhound.colab import DriveSync, folder_mb, sync_tree
 
 
 def _write(path, text="x", age=0):

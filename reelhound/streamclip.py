@@ -7,7 +7,7 @@ You do not have to watch the stream. The chat is the signal:
   3. a slot that is far above normal is a spike; rank the spikes, strongest first,
   4. chat reacts AFTER something happens, so each clip starts a little before the spike began to rise.
 
-One command:  python -m freeopusclip.streamclip STREAM_VIDEO --chat CHAT_FILE      (or a link: it downloads both)
+One command:  python -m reelhound.streamclip STREAM_VIDEO --chat CHAT_FILE      (or a link: it downloads both)
 Result: a clips/ folder of the top moments, plus moments.txt and moments.csv (when, how strong, how many times normal)."""
 from __future__ import annotations
 
@@ -925,7 +925,7 @@ def read_chat_ytdlp(url: str, add, stop, log=lambda text: None, on_open=None, wo
     Returns how many messages arrived. Raises ChatUnavailable if yt-dlp ended without producing any chat."""
     import subprocess
     import tempfile
-    work = Path(work) if work else Path(tempfile.mkdtemp(prefix="freeopusclip_chat_"))
+    work = Path(work) if work else Path(tempfile.mkdtemp(prefix="reelhound_chat_"))
     work.mkdir(parents=True, exist_ok=True)
     for old in work.glob("chat*live_chat*"):
         try:

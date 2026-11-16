@@ -1,3 +1,6 @@
-"""FreeOpusClip: a free, local alternative to Opus Clip."""
+"""The old name of Reelhound. Kept only so private add-ons written for it still import: it hands everything over to reelhound."""
+import sys
 
-__version__ = "0.1.0"
+import reelhound  # noqa: F401  (installs the alias finder)
+
+sys.modules[__name__] = reelhound

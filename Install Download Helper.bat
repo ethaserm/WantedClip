@@ -15,6 +15,6 @@ if errorlevel 1 (
   exit /b 1
 )
 echo.
-echo  Done. Close FreeOpusClip, start it again, and open Options: "YouTube downloads helper" should say Ready.
+echo  Done. Close Reelhound, start it again, and open Options: "YouTube downloads helper" should say Ready.
 echo.
 pause

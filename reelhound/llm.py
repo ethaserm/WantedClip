@@ -31,7 +31,7 @@ def extract_json(text: str):
 
 from . import __version__  # noqa: E402
 
-USER_AGENT = f"Mozilla/5.0 (compatible; FreeOpusClip/{__version__}; +https://github.com/ethaserm/FreeOpusClip)"
+USER_AGENT = f"Mozilla/5.0 (compatible; Reelhound/{__version__}; +https://github.com/ethaserm/FreeOpusClip)"
 
 
 def _request(url: str, body: dict | None, headers: dict | None, timeout: float):

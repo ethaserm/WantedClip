@@ -6,8 +6,8 @@ import urllib.request
 
 import pytest
 
-from freeopusclip.gui import server as srv
-from freeopusclip.gui.store import Store
+from reelhound.gui import server as srv
+from reelhound.gui.store import Store
 
 GOOD = '''
 def setup(ctx):

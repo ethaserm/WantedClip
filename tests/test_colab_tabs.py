@@ -7,9 +7,9 @@ import zipfile
 
 import pytest
 
-from freeopusclip.colab import extract_addon_zip
-from freeopusclip.gui import server as srv
-from freeopusclip.gui.store import Store
+from reelhound.colab import extract_addon_zip
+from reelhound.gui import server as srv
+from reelhound.gui.store import Store
 
 PASSWORD = "pw12345678"
 GOOD = "def setup(ctx):\n    ctx.add_route('GET', r'hello', lambda req, qs: req._json({'hi': 1}))\n"

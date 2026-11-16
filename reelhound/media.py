@@ -154,7 +154,7 @@ def probe_audio(path) -> float | None:
         return None
 
 
-MISSING_TOOL = "ffmpeg was not found. Install ffmpeg, then close and restart FreeOpusClip."
+MISSING_TOOL = "ffmpeg was not found. Install ffmpeg, then close and restart Reelhound."
 
 
 def _ffmpeg_info(path) -> dict | None:

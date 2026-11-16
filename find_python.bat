@@ -1,5 +1,5 @@
 @echo off
-rem Finds a Python that all of FreeOpusClip's parts can be installed on (3.10 to 3.13 are the safe ones, 3.12 is the best choice).
+rem Finds a Python that all of Reelhound's parts can be installed on (3.10 to 3.13 are the safe ones, 3.12 is the best choice).
 rem Sets PY to the command to use, for example  py -3.12  . If there is none it explains what to install, offers to do it, and exits with an error.
 rem Whether a Python works is decided by what it PRINTS, never by its exit code: the Python install manager's "py" can report success while saying
 rem "No runtime installed that matches 3.12".
@@ -27,7 +27,7 @@ if defined PY exit /b 0
 if defined TRIED goto manual
 
 echo.
-echo  FreeOpusClip needs Python 3.12 (3.10 to 3.13 also work). The Python on this computer is:
+echo  Reelhound needs Python 3.12 (3.10 to 3.13 also work). The Python on this computer is:
 python --version 2>nul
 echo  (the newest Pythons are too new: some parts of the app are not made for them yet)
 echo.
