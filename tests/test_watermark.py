@@ -1,6 +1,8 @@
 """The animated name mark: on every export, off only with the owner's key."""
+import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -63,22 +65,57 @@ def test_it_is_on_unless_the_owners_key_is_there(real_check, monkeypatch):
     assert wm.active() is True                                                      # a wrong word does nothing
     (real_check / wm.KEY_FILE).write_text("")
     assert wm.active() is True
-    monkeypatch.setattr(wm, "KEY_SHA256", wm.sha("owner-word"))                    # the real word is only in the owner's own file
+    monkeypatch.setattr(wm, "KEY_HASH", wm.fingerprint("owner-word"))                  # the real code is only in the owner's head
     (real_check / wm.KEY_FILE).write_text("owner-word\r\n")
     assert wm.active() is False
     (real_check / wm.KEY_FILE).unlink()
     assert wm.active() is True
 
 
-def test_the_code_holds_only_a_fingerprint_and_the_off_switch_is_not_in_the_repo():
+def test_the_code_holds_only_a_slow_fingerprint_so_the_zip_can_be_shared():
     root = Path(__file__).resolve().parent.parent
-    assert re.fullmatch(r"[0-9a-f]{64}", wm.KEY_SHA256)
+    assert re.fullmatch(r"[0-9a-f]{64}", wm.KEY_HASH) and re.fullmatch(r"[0-9a-f]{32}", wm.KEY_SALT) and wm.KEY_ROUNDS >= 100_000
     names = {f.name for f in root.glob("*.bat")}
-    assert "Watermark On.bat" in names and not any("off" in n.lower() and "watermark" in n.lower() for n in names)
+    assert {"Watermark On.bat", "Licence.bat"} <= names and not any("off" in n.lower() and "watermark" in n.lower() for n in names)
     on = (root / "Watermark On.bat").read_bytes()
     assert b"\r\n" in on and b"watermark.key" in on and b"del " in on
+    lic = (root / "Licence.bat").read_bytes()
+    assert b"\r\n" in lic and b"set /p CODE=" in lic and b"echo %CODE%" in lic and b"wantedclip.watermark" in lic       # it asks for the code: none is inside
     for f in list(root.glob("*.bat")) + list((root / "wantedclip").rglob("*.py")):
-        assert b"echo" not in f.read_bytes() or b">\"%H%\\watermark.key\"" not in f.read_bytes(), f"{f.name} must not write the key"
+        data = f.read_bytes()
+        assert b"watermark.key" not in data or f.name in ("Licence.bat", "Watermark On.bat", "watermark.py"), f"{f.name} must not write the key"
+
+
+def test_the_licence_code_is_nowhere_in_the_files():
+    """Anything shaped like a code (four, four, four letters or digits) in a file of the app must not BE the code."""
+    root = Path(__file__).resolve().parent.parent
+    files = subprocess.run(["git", "ls-files"], capture_output=True, text=True, cwd=root).stdout.splitlines()
+    shape = re.compile(r"\b[a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}\b", re.I)
+    checked = 0
+    for f in files:
+        if f.startswith(".claude/") or f.endswith((".png", ".ico", ".svg", ".webp", ".jpg", ".zip", ".woff2")):
+            continue
+        try:
+            text = (root / f).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, FileNotFoundError):
+            continue
+        for candidate in set(shape.findall(text)):
+            checked += 1
+            assert not wm._is_the_code(candidate, wm.KEY_SALT, wm.KEY_ROUNDS, wm.KEY_HASH), f"the licence code is written in {f}"
+    assert checked < 200
+
+
+def test_the_code_is_typed_by_hand_so_capitals_dashes_and_spaces_do_not_matter():
+    assert wm.normalise(" ABCD-efgh 1234 ") == "abcdefgh1234" and wm.normalise("") == "" and wm.normalise(None) == ""
+    assert wm.fingerprint("abcd-efgh-2345") == wm.fingerprint("ABCD EFGH 2345") == wm.fingerprint("abcdefgh2345")
+    assert wm.fingerprint("abcd-efgh-2345") != wm.fingerprint("abcd-efgh-2346")
+
+
+def test_the_status_command_the_licence_file_uses_says_on_without_a_code(tmp_path):
+    env = {**os.environ, "WANTEDCLIP_HOME": str(tmp_path), "PYTHONPATH": str(Path(__file__).resolve().parent.parent)}
+    assert subprocess.run([sys.executable, "-m", "wantedclip.watermark"], capture_output=True, text=True, env=env).stdout.strip() == "The watermark is ON."
+    (tmp_path / "watermark.key").write_text("some-wrong-guess\r\n")
+    assert subprocess.run([sys.executable, "-m", "wantedclip.watermark"], capture_output=True, text=True, env=env).stdout.strip() == "The watermark is ON."
 
 
 @needs_libass
@@ -100,7 +137,7 @@ def test_a_real_export_carries_the_mark_in_the_corner_and_the_owner_can_turn_it_
                     RenderOptions(size=(540, 960), reframe="center", hook=False, caption_style="none", ending="off"), None, name)
         return out
     marked = render("marked")
-    monkeypatch.setattr(wm, "KEY_SHA256", wm.sha("owner-word"))
+    monkeypatch.setattr(wm, "KEY_HASH", wm.fingerprint("owner-word"))
     (real_check / wm.KEY_FILE).write_text("owner-word")
     bare = render("bare")
     a, b = frame(marked, 2.0), frame(bare, 2.0)

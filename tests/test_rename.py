@@ -17,6 +17,7 @@ MAY_MENTION_OLD_NAME = {
     "wantedclip/watermark.py": "looks for the owner's key in the old data folder too",
     "freeopusclip/__init__.py": "the old import name itself",
     "Watermark On.bat": "removes the key from the old data folder too",
+    "Licence.bat": "writes the code into the old data folder when that is the one in use",
     "schedule_autoclip.ps1": "removes the scheduled task made under the old name",
     "tests/test_rename.py": "this file",
     "README.md": "tells people how the old name maps to the new one",

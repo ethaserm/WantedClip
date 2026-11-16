@@ -1,9 +1,10 @@
 """The animated name mark on every exported video.
 
-It is part of the app: every clip gets it unless the owner's switch is present. The switch is a small key file in the app's home
-folder (watermark.key) that holds a secret word; only the owner's "Watermark Off" file writes it, and this module only knows the
-word's fingerprint (a SHA-256), so it cannot be copied out of the code. (This stops casual use. Anyone who edits the Python
-files themselves can still remove it: for real protection the app would have to be shipped compiled.)
+It is part of the app: every clip gets it unless the owner has entered the licence code. `Licence.bat` (in the zip, with a plain name)
+asks for the code and writes it into a small file (watermark.key) in the app's data folder; this module only knows a slow, salted
+fingerprint of the right code, so the code cannot be read or worked out from the files, and the zip is safe to hand to anyone.
+(This stops casual use. Anyone who edits the Python files themselves can still remove the mark: for real protection the app would
+have to be shipped compiled.)
 
 The motion follows Emil Kowalski's animation rules (the `animate` skill): the name arrives with a strong ease-out
 (cubic-bezier(0.23, 1, 0.32, 1)) from 94% size and 0% opacity, never from nothing, one letter after the next 40 ms apart; then it
@@ -12,13 +13,18 @@ sits quietly at 85% opacity, and every 7 seconds a soft light travels across the
 from __future__ import annotations
 
 import hashlib
+import hmac
 import os
+import re
+from functools import lru_cache
 from pathlib import Path
 
 WATERMARK_TEXT = "WantedClip"
 KEY_FILE = "watermark.key"
-# SHA-256 of the owner's secret word. The word itself is only in the owner's own "Watermark Off" file, never in the code.
-KEY_SHA256 = "cec7d6acf465bb28b1f0c011679cd518db0a22355ba975be82c6b8ba2232d3aa"
+# The owner's licence code is NOT in the code, only a slow, salted fingerprint of it (PBKDF2, 200,000 rounds): it cannot be worked out from here.
+KEY_SALT = "490b8c2a0f8d091b43ba00678f95387b"
+KEY_ROUNDS = 200_000
+KEY_HASH = "ea739f5c3f05ac008bff10e317403ae8312c91583a2c206a92da73083179f0c1"
 
 ENTRANCE_AT = 0.5          # seconds into the clip
 ENTRANCE_LEN = 0.55        # seconds each letter takes to arrive
@@ -43,8 +49,19 @@ def key_files() -> list[Path]:
     return [Path(chosen) / KEY_FILE] if chosen else [home() / KEY_FILE, Path.home() / "WantedClip" / KEY_FILE, Path.home() / "FreeOpusClip" / KEY_FILE]
 
 
-def sha(word: str) -> str:
-    return hashlib.sha256(word.strip().encode("utf-8")).hexdigest()
+def normalise(word: str) -> str:
+    """The code is typed by hand: capitals, dashes and spaces do not matter."""
+    return re.sub(r"[^a-z0-9]", "", (word or "").lower())
+
+
+def fingerprint(word: str, salt: str | None = None, rounds: int | None = None) -> str:
+    return hashlib.pbkdf2_hmac("sha256", normalise(word).encode("utf-8"), bytes.fromhex(salt or KEY_SALT), rounds or KEY_ROUNDS).hex()
+
+
+@lru_cache(maxsize=16)
+def _is_the_code(word: str, salt: str, rounds: int, expected: str) -> bool:
+    """True if `word` is the owner's code. Slow on purpose (about 0.1 s), so the answer is remembered."""
+    return bool(normalise(word)) and hmac.compare_digest(fingerprint(word, salt, rounds), expected)
 
 
 def active() -> bool:
@@ -54,7 +71,7 @@ def active() -> bool:
             word = f.read_text(encoding="utf-8", errors="replace").strip()
         except OSError:
             continue
-        if word and sha(word) == KEY_SHA256:
+        if word and _is_the_code(word, KEY_SALT, KEY_ROUNDS, KEY_HASH):
             return False
     return True
 
@@ -155,3 +172,7 @@ def _blend(a: str, b: str, v: float) -> str:
 def _ts(seconds: float) -> str:
     cs = int(round(seconds * 100))
     return f"{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}"
+
+
+if __name__ == "__main__":      # `python -m wantedclip.watermark`: used by Licence.bat to tell you whether the code was right
+    print("The watermark is ON." if active() else "The watermark is OFF.")
