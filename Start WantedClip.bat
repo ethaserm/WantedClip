@@ -40,6 +40,17 @@ if errorlevel 1 (
   )
 )
 
+rem YouTube links need a small JavaScript helper. The pip one only exists for 64-bit Windows, so if there is none, fetch the portable one.
+%PY% -c "import sys; from wantedclip.gui.ytauth import have_js_runtime; sys.exit(0 if have_js_runtime() else 1)" >nul 2>nul
+if errorlevel 1 (
+  echo.
+  echo  One more small helper is needed for YouTube links. Getting it now ^(about 30 MB, only the first time^)...
+  echo.
+  set "FOC_AUTO=1"
+  call "%~dp0Install Download Helper.bat"
+  set "FOC_AUTO="
+)
+
 %PY% -m wantedclip.gui
 echo.
 pause

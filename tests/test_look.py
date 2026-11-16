@@ -233,3 +233,16 @@ def test_every_launcher_that_needs_python_finds_a_suitable_one_first():
         assert "%PY%" in text, name
     start = (root / "Start WantedClip.bat").read_bytes().decode()
     assert start.count("import faster_whisper, cv2, yt_dlp_ejs") == 2            # checked again after the install: no crash on a half-finished setup
+
+
+def test_a_laptop_with_no_javascript_helper_gets_one_by_itself():
+    """A laptop (Windows ARM, or one where pip could not add deno) showed "no JavaScript runtime": the start file now fetches the portable helper."""
+    root = Path(__file__).resolve().parent.parent
+    start = (root / "Start WantedClip.bat").read_bytes().decode()
+    assert "have_js_runtime" in start and 'call "%~dp0Install Download Helper.bat"' in start and 'set "FOC_AUTO=1"' in start
+    assert start.index("have_js_runtime") < start.index("wantedclip.gui\r\n")                    # before the app opens, not after
+    helper = (root / "Install Download Helper.bat").read_bytes().decode()
+    assert "win-arm64" in helper and "win-x64" in helper and "SHA256" in helper                  # both kinds of Windows laptop, checksum-verified
+    assert 'if "%FOC_AUTO%"=="" pause' in helper and "\r\npause\r\n" not in helper             # it does not stop and wait when the start file runs it
+    update = (root / "Update Downloader.bat").read_bytes().decode()
+    assert "have_js_runtime" in update and 'call "%~dp0Install Download Helper.bat"' in update

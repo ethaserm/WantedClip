@@ -11,10 +11,10 @@ if errorlevel 1 (
   echo  That did not work. The network may be blocking nodejs.org, or PowerShell may be restricted here.
   echo  You can do it by hand instead: see "YouTube downloads need a helper" in README.md.
   echo.
-  pause
+  if "%FOC_AUTO%"=="" pause
   exit /b 1
 )
 echo.
 echo  Done. Close WantedClip, start it again, and open Options: "YouTube downloads helper" should say Ready.
 echo.
-pause
+if "%FOC_AUTO%"=="" pause

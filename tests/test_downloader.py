@@ -297,9 +297,8 @@ def test_without_any_runtime_a_youtube_failure_points_to_the_one_click_fix(monke
     from wantedclip.gui import ytauth
     monkeypatch.setattr(ytauth, "find_runtime", lambda name: None)
     msg = ytauth.download_message("ERROR: [youtube] abc: Video unavailable")
-    assert "isn't available" in msg and "Update Downloader.bat" in msg and "JavaScript runtime" in msg
-    assert "Update Downloader.bat" not in ytauth.download_message("ERROR: Private video. Sign in if you've been granted access") or True
-    assert "Update Downloader.bat" not in ytauth.download_message("some unrelated error text")
+    assert "isn't available" in msg and "Install Download Helper.bat" in msg and "JavaScript runtime" in msg      # the one that works on every laptop, ARM too
+    assert "Install Download Helper.bat" not in ytauth.download_message("some unrelated error text")
     monkeypatch.setattr(ytauth, "find_runtime", lambda name: "/usr/bin/node" if name == "node" else None)
     assert "JavaScript runtime" not in ytauth.download_message("ERROR: [youtube] abc: Video unavailable")      # it has one: no hint
 

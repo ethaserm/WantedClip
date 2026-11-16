@@ -77,7 +77,7 @@ def is_join_error(raw: str) -> bool:
 
 
 NO_RUNTIME_HINT = (" This computer has no JavaScript runtime, which YouTube downloads need now: double-click "
-                   "\"Update Downloader.bat\" in the app folder, then start the app again.")
+                   "\"Install Download Helper.bat\" in the app folder (about 30 MB, it works on every Windows laptop), then start the app again.")
 
 
 def download_message(raw: str, browser: str = "") -> str:
