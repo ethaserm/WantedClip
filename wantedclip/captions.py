@@ -153,7 +153,7 @@ def build_ass(words: list[dict], duration: float, size: tuple[int, int], style: 
     ]
 
     if watermark and duration >= 1.0:
-        out.append(_watermark.dialogue_line(duration))
+        out.extend(_watermark.dialogue_lines(duration))
     if hook.strip():
         out.append(f"Dialogue: 1,{_ts(0)},{_ts(min(hook_seconds, duration))},Hook,,0,0,0,,"
                    f"{{\\fad(150,250)}}{_escape(hook.strip())}")

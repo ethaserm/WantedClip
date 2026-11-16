@@ -209,7 +209,7 @@ class StreamWatches:
         (self.store.dir(pid) / "transcript.json").write_text(
             json.dumps({"language": "", "duration": 0, "model": "", "words": []}), encoding="utf-8")
         self.store.update(pid, lambda q: q.update(status="ready", stage="done", progress=1.0, message="Live stream: clips are added as chat spikes",
-                                                  error=""))
+                                                  error="", stream=True))      # stream=True: its clips get their captions made when they are exported
         return pid
 
     def _add_clip(self, w: dict, plan: dict) -> None:

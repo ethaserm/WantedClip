@@ -12,6 +12,7 @@ import traceback
 from pathlib import Path
 
 from .. import pipeline
+from ..transcribe import speech_hints
 from ..highlights import Clip
 from ..llm import LLMError, make_llm
 from .. import notes
@@ -497,6 +498,29 @@ class Manager:
                     q["clips"][i]["post"] = post
         self.store.update(pid, apply)
 
+    def _caption_stream_clips(self, pid: str, p: dict, indexes: list[int], src: str, ev: threading.Event, log) -> None:
+        """Turn the speech in each clip of a stream recording into words (only the clips being exported, only once each)."""
+        from . import clipasr
+        out, s = self.store.dir(pid), p["settings"]
+        for k, idx in enumerate(indexes):
+            if ev.is_set():
+                raise Cancelled()
+            c = (self.store.get(pid) or {}).get("clips", [])[idx]
+            if not clipasr.needs_words(c):
+                continue
+            self._set(pid, True, status="rendering", stage="render", progress=k / max(1, len(indexes)),
+                      message=f"Listening to clip {k + 1} of {len(indexes)} for captions (first time takes a little longer)...")
+            try:
+                start, end = float(c["start"]), float(c["end"])
+                words = clipasr.words_for_range(src, start, end, out, model=s.get("whisper", "base"), language=s.get("language") or None,
+                                                device=os.environ.get("WANTEDCLIP_DEVICE", "auto"), hints=speech_hints(s.get("vocabulary", ""), p.get("title", "")), log=log)
+                with self.store.lock:
+                    clipasr.save_transcript(out / "transcript.json", words, start, end)
+                self.store.update(pid, lambda q, idx=idx, a=start, b=end: q["clips"][idx].update(asr=[a, b]))
+                log(f"  captions: {len(words)} words in clip {k + 1}")
+            except (SystemExit, Exception) as e:  # noqa: BLE001 - no captions is better than no clip
+                log(f"! Could not make captions for clip {k + 1}: {e}. It is exported without them.")
+
     def _render(self, pid: str, indexes: list[int], ev: threading.Event) -> None:
         def log(text: str) -> None:
             self._log(pid, text)
@@ -506,6 +530,8 @@ class Manager:
         if not (src and Path(src).is_file()):
             raise SystemExit("The video file isn't there any more. It may have been moved or deleted.")
         info = probe(src)
+        if p.get("stream") and exp.get("caption_style", "none") != "none":      # clips of a stream have no transcript yet: listen to just these clips
+            self._caption_stream_clips(pid, p, indexes, src, ev, log)
         words = json.loads((out / "transcript.json").read_text(encoding="utf-8"))["words"]
         def give_ids(q):  # projects made by older versions have no clip ids yet
             used = {c["uid"] for c in q["clips"] if c.get("uid")}

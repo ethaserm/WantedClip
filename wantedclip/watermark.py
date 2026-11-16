@@ -6,10 +6,11 @@ fingerprint of the right code, so the code cannot be read or worked out from the
 (This stops casual use. Anyone who edits the Python files themselves can still remove the mark: for real protection the app would
 have to be shipped compiled.)
 
-The motion follows Emil Kowalski's animation rules (the `animate` skill): the name arrives with a strong ease-out
-(cubic-bezier(0.23, 1, 0.32, 1)) from 94% size and 0% opacity, never from nothing, one letter after the next 40 ms apart; then it
-sits quietly at 85% opacity, and every 7 seconds a soft light travels across the letters with the on-screen-movement ease-in-out
-(cubic-bezier(0.77, 0, 0.175, 1)). Only opacity, colour and one gentle scale are animated."""
+The motion follows Emil Kowalski's animation rules (the `animate` skill) and repeats over and over, every 5.4 seconds: the name arrives
+with a strong ease-out (cubic-bezier(0.23, 1, 0.32, 1)) from 94% size and 0% opacity, never from nothing, one letter after the next
+40 ms apart; it sits at 85% opacity while a soft light travels across the letters with the on-screen-movement ease-in-out
+(cubic-bezier(0.77, 0, 0.175, 1)); then it leaves the way it came, quickly, one letter after the next, and the cycle starts again.
+Only opacity, colour and one gentle scale are animated."""
 from __future__ import annotations
 
 import hashlib
@@ -26,13 +27,16 @@ KEY_SALT = "490b8c2a0f8d091b43ba00678f95387b"
 KEY_ROUNDS = 200_000
 KEY_HASH = "ea739f5c3f05ac008bff10e317403ae8312c91583a2c206a92da73083179f0c1"
 
-ENTRANCE_AT = 0.5          # seconds into the clip
-ENTRANCE_LEN = 0.55        # seconds each letter takes to arrive
-STAGGER = 0.04             # seconds between letters
-SHEEN_FIRST = 3.2          # first light sweep
-SHEEN_EVERY = 7.0          # and then this often
-SHEEN_LEN = 0.45           # seconds a letter takes to light up and go back
+FIRST_AT = 0.5            # seconds into the clip when it first arrives
+CYCLE = 5.4               # and again every this many seconds, over and over
+ENTRANCE_LEN = 0.55       # seconds each letter takes to arrive
+STAGGER = 0.04            # seconds between letters arriving
+SHEEN_AT = 1.7            # the light starts to travel this long after the cycle begins
+SHEEN_LEN = 0.45          # seconds a letter takes to light up and go back
 SHEEN_STAGGER = 0.07
+EXIT_AT = 4.2             # the letters start to leave this long after the cycle begins
+EXIT_LEN = 0.28           # leaving is quicker than arriving
+EXIT_STAGGER = 0.025
 REST_ALPHA = 0x26          # 85% opaque (ASS alpha 00 = solid, FF = clear)
 EASE_OUT = (0.23, 1.0, 0.32, 1.0)
 EASE_IN_OUT = (0.77, 0.0, 0.175, 1.0)
@@ -128,37 +132,51 @@ def _bgr_white() -> str:
     return _color(255, 255, 255)
 
 
+SIZE = 62                 # font size at 1920 pixels high (it was 50): a little bigger
+
+
 def style_line(size: tuple[int, int], font: str = "Arial") -> str:
     w, h = size
     k = h / 1920.0
-    fs = max(14, int(round(50 * k)))
-    outline = max(1, int(round(2.5 * k)))
-    # alignment 9 = top right; below the phone's own top bar, clear of the buttons on the right edge
+    fs = max(16, int(round(SIZE * k)))
+    outline = max(1, int(round(3 * k)))
+    # alignment 9 = top right; below the phone's top bar, clear of the buttons on the right edge
     return (f"Style: Mark,{font},{fs},&H00FFFFFF,&H000000FF,&H60000000,&H70000000,-1,0,0,0,100,100,1.5,0,1,{outline},{max(1, outline)},9,"
-            f"{int(w * 0.05)},{int(w * 0.055)},{int(h * 0.19)},1")
+            f"{int(w * 0.05)},{int(w * 0.055)},{int(h * 0.185)},1")
+
+
+def _cycle_event(start: float, length: float, text: str) -> str:
+    """One round of the animation (arrive, light, leave) as one subtitle event. All the times inside are from the event's own start."""
+    letters = list(text)
+    gold, white = _color(255, 214, 90), _bgr_white()
+    arrive = STAGGER * (len(letters) - 1) + ENTRANCE_LEN              # from the first letter starting to the last one landing
+    grow = (_segments(_OUT, 0.0, arrive, 94, 100, "fscx", lambda v: f"{v:.1f}") + _segments(_OUT, 0.0, arrive, 94, 100, "fscy", lambda v: f"{v:.1f}"))
+    shrink = (_segments(_OUT, EXIT_AT, EXIT_LEN + EXIT_STAGGER * (len(letters) - 1), 100, 97, "fscx", lambda v: f"{v:.1f}", steps=4)
+              + _segments(_OUT, EXIT_AT, EXIT_LEN + EXIT_STAGGER * (len(letters) - 1), 100, 97, "fscy", lambda v: f"{v:.1f}", steps=4))
+    body = [f"{{\\fscx94\\fscy94{grow}{shrink}}}"]
+    for i, ch in enumerate(letters):
+        tags = f"\\alpha{_alpha(255)}" + _segments(_OUT, STAGGER * i, ENTRANCE_LEN, 255, REST_ALPHA, "alpha", _alpha)
+        t = SHEEN_AT + SHEEN_STAGGER * i                                 # a light passes over this letter, then it settles back
+        half = SHEEN_LEN / 2
+        tags += _segments(_IN_OUT, t, half, 0, 1, "1c", lambda v: _blend(white, gold, v), steps=4)
+        tags += _segments(_IN_OUT, t + half, half, 1, 0, "1c", lambda v: _blend(white, gold, v), steps=4)
+        tags += _segments(_OUT, EXIT_AT + EXIT_STAGGER * i, EXIT_LEN, REST_ALPHA, 255, "alpha", _alpha, steps=4)      # and it leaves the way it came
+        body.append(f"{{{tags}}}{ch}")
+    return f"Dialogue: 5,{_ts(start)},{_ts(start + length)},Mark,,0,0,0,,{''.join(body)}"
+
+
+def dialogue_lines(duration: float, text: str = WATERMARK_TEXT) -> list[str]:
+    """The whole clip: the animation again and again, a new round every CYCLE seconds."""
+    lines, start = [], FIRST_AT
+    round_len = EXIT_AT + EXIT_LEN + EXIT_STAGGER * (len(text) - 1) + 0.05
+    while start + 1.2 < duration and len(lines) < 400:
+        lines.append(_cycle_event(start, min(round_len, duration - start), text))
+        start += CYCLE
+    return lines
 
 
 def dialogue_line(duration: float, text: str = WATERMARK_TEXT) -> str:
-    """One subtitle event holding the whole animation: the arrival, then the repeating light."""
-    letters = list(text)
-    gold = _color(255, 214, 90)
-    white = _bgr_white()
-    arrive = STAGGER * (len(letters) - 1) + ENTRANCE_LEN           # from the first letter starting to the last one landing
-    grow = _segments(_OUT, ENTRANCE_AT, arrive, 94, 100, "fscx", lambda v: f"{v:.1f}") + _segments(_OUT, ENTRANCE_AT, arrive, 94, 100, "fscy", lambda v: f"{v:.1f}")
-    body = [f"{{\\fscx94\\fscy94{grow}}}"]
-    for i, ch in enumerate(letters):
-        t0 = ENTRANCE_AT + STAGGER * i
-        tags = f"\\alpha{_alpha(255)}" + _segments(_OUT, t0, ENTRANCE_LEN, 255, REST_ALPHA, "alpha", _alpha)
-        n = 0
-        t = SHEEN_FIRST + SHEEN_STAGGER * i
-        while t + SHEEN_LEN < duration and n < 40:                  # a light passes over this letter, then it settles back
-            half = SHEEN_LEN / 2
-            tags += _segments(_IN_OUT, t, half, 0, 1, "1c", lambda v: _blend(white, gold, v), steps=4)
-            tags += _segments(_IN_OUT, t + half, half, 1, 0, "1c", lambda v: _blend(white, gold, v), steps=4)
-            t += SHEEN_EVERY
-            n += 1
-        body.append(f"{{{tags}}}{ch}")
-    return f"Dialogue: 5,{_ts(0)},{_ts(duration)},Mark,,0,0,0,,{''.join(body)}"
+    return "\n".join(dialogue_lines(duration, text))
 
 
 def _blend(a: str, b: str, v: float) -> str:

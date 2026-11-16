@@ -36,20 +36,36 @@ def test_the_curves_are_the_real_css_ones():
     assert ys == sorted(ys) and inout(0.25) < 0.25 and inout(0.75) > 0.75           # slow start, fast middle, slow finish
 
 
+def _seconds(stamp: str) -> float:
+    h, m, rest = stamp.split(":")
+    return int(h) * 3600 + int(m) * 60 + float(rest)
+
+
 def test_the_animation_arrives_from_nearly_there_and_never_from_nothing():
-    line = wm.dialogue_line(12.0)
-    assert line.startswith("Dialogue: 5,0:00:00.00,0:00:12.00,Mark,,0,0,0,,")
-    assert "\\fscx94\\fscy94" in line and "scale(0" not in line and "\\fscx0" not in line      # from 94%, never from zero
-    for letter in wm.WATERMARK_TEXT:
-        assert f"}}{letter}" in line
-    assert line.count("\\alpha&HFF&") == len(wm.WATERMARK_TEXT)                      # every letter starts clear ...
-    assert f"\\alpha&H{wm.REST_ALPHA:02X}&)" in line                                  # ... and settles at 85% opaque
-    assert line.count("{") == line.count("}")
-    assert "\\1c&H" in line                                                           # the light travels across the letters
-    short = wm.dialogue_line(2.5)
-    assert "\\1c&H" not in short and "\\alpha" in short                               # a very short clip only gets the arrival
-    long_ = wm.dialogue_line(60.0)
-    assert long_.count(f"\\t(") > line.count("\\t(")                                  # and it keeps repeating on a long one
+    lines = wm.dialogue_lines(30.0)
+    first = lines[0]
+    assert first.startswith("Dialogue: 5,0:00:00.50,0:00:05.26,Mark,,0,0,0,,")
+    assert "\\fscx94\\fscy94" in first and "scale(0" not in first and "\\fscx0" not in first      # from 94%, never from zero
+    for line in lines:
+        for letter in wm.WATERMARK_TEXT:
+            assert f"}}{letter}" in line
+        assert line.count("\\alpha&HFF&") >= len(wm.WATERMARK_TEXT)                         # every letter starts clear ...
+        assert f"\\alpha&H{wm.REST_ALPHA:02X}&)" in line and "\\1c&H" in line               # ... settles at 85% opaque, the light travels across ...
+        assert line.rstrip().count("\\t(") > 100 and line.count("{") == line.count("}")
+        assert re.findall(r"\\alpha(&H[0-9A-F]{2}&)\)", line.split("}W")[1] if "}W" in line else line)[-1] == "&HFF&"       # ... and ends clear again: it leaves
+    assert len(lines) == 6                                                                  # in 30 seconds the whole thing plays 6 times
+    spans = [(_seconds(x.split(",")[1]), _seconds(x.split(",")[2])) for x in lines]
+    assert all(b[0] - a[0] == pytest.approx(wm.CYCLE, abs=0.02) for a, b in zip(spans, spans[1:]))     # a new round every 5.4 s
+    assert all(a[1] < b[0] for a, b in zip(spans, spans[1:])) and spans[-1][1] <= 30.0               # with a short empty moment between rounds
+    assert wm.dialogue_lines(1.0) == [] and len(wm.dialogue_lines(3.0)) == 1                     # too short: nothing; a short clip: one round, cut at the end
+    assert _seconds(wm.dialogue_lines(3.0)[0].split(",")[2]) == 3.0
+    assert len(wm.dialogue_lines(300.0)) > 50 and wm.dialogue_line(12.0).count("Dialogue:") == 2
+
+
+def test_it_is_a_little_bigger_than_it_was():
+    size = int(wm.style_line((1080, 1920)).split(",")[2])
+    assert size == wm.SIZE == 62 and wm.SIZE > 50                                    # it was 50
+    assert int(wm.style_line((540, 960)).split(",")[2]) == 31
 
 
 def test_the_mark_is_written_into_the_subtitle_file_only_when_asked():
@@ -121,8 +137,8 @@ def test_the_status_command_the_licence_file_uses_says_on_without_a_code(tmp_pat
 @needs_libass
 def test_a_real_export_carries_the_mark_in_the_corner_and_the_owner_can_turn_it_off(real_check, monkeypatch, tmp_path):
     video = tmp_path / "v.mp4"
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x101820:size=640x360:rate=30:duration=6",
-                    "-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(video)], check=True)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x101820:size=640x360:rate=30:duration=10",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=10", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(video)], check=True)
     work = tmp_path / "w"
     work.mkdir()
 
@@ -133,7 +149,7 @@ def test_a_real_export_carries_the_mark_in_the_corner_and_the_owner_can_turn_it_
 
     def render(name):
         out = tmp_path / f"{name}.mp4"
-        render_clip(str(video), probe(str(video)), Clip(0.0, 6.0, 50), [], out, work,
+        render_clip(str(video), probe(str(video)), Clip(0.0, 10.0, 50), [], out, work,
                     RenderOptions(size=(540, 960), reframe="center", hook=False, caption_style="none", ending="off"), None, name)
         return out
     marked = render("marked")
@@ -146,3 +162,6 @@ def test_a_real_export_carries_the_mark_in_the_corner_and_the_owner_can_turn_it_
     rest = (slice(int(960 * 0.35), 960), slice(0, 540))
     assert np.abs(a[rest] - b[rest]).max() < 3                                                       # and nothing else changed
     assert np.abs(frame(marked, 0.1)[corner] - frame(bare, 0.1)[corner]).max() < 30                  # at the very start it has not arrived yet
+    assert np.abs(frame(marked, 5.5)[corner] - frame(bare, 5.5)[corner]).max() < 30                  # it has left again ...
+    again = np.abs(frame(marked, 7.6)[corner] - frame(bare, 7.6)[corner])
+    assert again.max() > 60 and (frame(marked, 7.6)[corner] > 150).sum() > 200                       # ... and it is back for the next round
