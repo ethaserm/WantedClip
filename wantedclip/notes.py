@@ -85,7 +85,7 @@ def write(folder: Path, entries: list[tuple[str, str]]) -> Path:
     return path
 
 
-LAYOUT_NAMES = {"face": "cropped", "action": "cropped", "center": "cropped", "letterbox": "whole screen", "squash": "squeezed", "fit": "blurred fit"}
+LAYOUT_NAMES = {"face": "cropped", "action": "cropped", "center": "cropped", "letterbox": "whole screen", "squash": "squeezed", "facecam": "game + facecam", "facecam_up": "facecam + game", "fit": "blurred fit"}
 TRAILER_WORDS = re.compile(r"trailer|teaser|extended look|launch|reveal|announcement|official", re.I)
 
 

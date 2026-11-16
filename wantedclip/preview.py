@@ -11,9 +11,9 @@ import numpy as np
 from .brand import apply_logo, prepare_logo, resolve_brand
 from .captions import build_ass, clip_words
 from .media import ffmpeg_has_filter
-from .reframe import choose_targets, crop_size
+from .reframe import choose_targets, crop_size, facecam_box
 from .winpath import write_image
-from .render import _compose_fit, _compose_letterbox, _compose_squash, layout_look
+from .render import _compose_facecam, _compose_fit, _compose_letterbox, _compose_squash, layout_look
 
 
 def _grab_frame(src: str, ts: float, max_width: int = 1280) -> np.ndarray:
@@ -38,6 +38,11 @@ def frame_for_layout(frame: np.ndarray, size: tuple[int, int], mode: str, detect
         return _compose_letterbox(frame, out_w, out_h, backdrop)
     if mode == "squash":
         return _compose_squash(frame, out_w, out_h)
+    if mode in ("facecam", "facecam_up"):
+        found = facecam_box([(0.0, detector.detect(frame))], fw, fh) if detector is not None and out_w <= 0.7 * out_h else None
+        if found:
+            return _compose_facecam(frame, out_w, out_h, found[0], mode == "facecam_up")
+        return _compose_letterbox(frame, out_w, out_h, backdrop)
     if mode == "fit":
         return _compose_fit(frame, out_w, out_h)
     x0, y0 = (fw - cw) // 2, (fh - ch) // 2

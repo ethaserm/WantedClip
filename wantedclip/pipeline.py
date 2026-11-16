@@ -14,6 +14,7 @@ from .highlights import Clip, build_units, fmt_ts, find_highlights
 from .llm import LLMError, make_llm
 from .media import ffmpeg_has_filter, probe, require_ffmpeg
 from .render import RenderOptions, render_clip
+from .presets import NEEDS_FACES
 from .transcribe import speech_hints, transcribe
 
 
@@ -143,14 +144,14 @@ def resolve_pick(pick: str, words: list[dict], duration: float) -> bool:
 
 def get_detector(reframe: str, log=print):
     """A face detector if the layout needs one, else None (falls back to the blurred layout)."""
-    if reframe not in ("auto", "face"):
+    if reframe not in NEEDS_FACES:
         return None
     from .reframe import FaceDetector
     try:
         detector = FaceDetector(log=log)
         log(f"Face detector: {detector.kind}")
         return detector
-    except RuntimeError as e:
+    except (RuntimeError, AttributeError, ImportError, OSError) as e:      # whatever is wrong with the face finder: carry on without it
         log(f"! {e}\n  Falling back to the blurred 'fit' layout (no speaker tracking).")
         return None
 

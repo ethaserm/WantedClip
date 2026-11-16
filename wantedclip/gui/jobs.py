@@ -22,7 +22,7 @@ from .. import moments
 from ..media import make_thumb, probe
 from ..transcript_edit import merge_override
 from ..pipeline import Cancelled
-from ..presets import output_size
+from ..presets import NEEDS_FACES, output_size
 from .store import Store, export_subfolder_name, render_signature, screen_title
 from .ytauth import ONE_PIECE, auth_options, download_message, is_join_error  # noqa: F401  (download_message is re-exported)
 
@@ -165,7 +165,7 @@ class Manager:
 
     def preview_detector(self, reframe: str):
         """A face detector reserved for preview images (with its own lock). None if unavailable."""
-        if reframe not in ("auto", "face"):
+        if reframe not in NEEDS_FACES:
             return None
         if getattr(self, "_preview_det", None) is None and not getattr(self, "_preview_failed", False):
             self._preview_det = pipeline.get_detector(reframe, lambda *_: None)
@@ -174,7 +174,7 @@ class Manager:
         return self._preview_det
 
     def _get_detector(self, reframe: str, log):
-        if reframe not in ("auto", "face"):
+        if reframe not in NEEDS_FACES:
             return None
         if self._detector is None and self._detector_kind != "failed":
             self._detector = pipeline.get_detector(reframe, log)
@@ -543,7 +543,7 @@ class Manager:
         clips = [Clip.from_dict(c) for c in p["clips"]]
         names = [f"clip_{c['uid']:02d}" for c in p["clips"]]
         # each clip can have its own layout; the face finder is only needed if one of them follows faces
-        needs_faces = any((p["clips"][i].get("reframe") or exp["reframe"]) in ("auto", "face") for i in indexes)
+        needs_faces = any((p["clips"][i].get("reframe") or exp["reframe"]) in NEEDS_FACES for i in indexes)
         if needs_faces and self._detector is None and self._detector_kind != "failed":
             self._set(pid, True, status="rendering", stage="render", progress=0.0,
                       message="Getting the face finder ready (first time only)...")

@@ -7,6 +7,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 from .media import VideoInfo
@@ -62,6 +63,8 @@ class FaceDetector:
             except Exception as e:  # noqa: BLE001
                 log(f"  (YuNet face model unavailable: {e}; using the built-in Haar detector instead)")
         if not self.kind:
+            if not hasattr(cv2, "CascadeClassifier"):           # some OpenCV builds have no face-finding parts at all
+                raise RuntimeError("no face detector available (YuNet is not available and this OpenCV has no Haar cascade support)")
             haar = cv2.CascadeClassifier(ascii_path(
                 getattr(getattr(cv2, "data", None), "haarcascades", "") + "haarcascade_frontalface_default.xml"))
             if haar.empty():  # e.g. OpenCV 5 wheels don't ship the cascade files
@@ -238,12 +241,13 @@ def smooth_path(targets, n_frames: int, fps: float, crop_len: float, lo: float, 
 
 @dataclass
 class CropPlan:
-    mode: str            # "face" | "center" | "fit" | "letterbox" | "squash"
+    mode: str            # "face" | "center" | "fit" | "letterbox" | "squash" | "facecam" | "facecam_up"
     cw: int
     ch: int
     x0: np.ndarray       # per-frame top-left of the crop window (source pixels)
     y0: np.ndarray
     face_coverage: float = 0.0
+    box: tuple | None = None   # the streamer's facecam in source pixels (x0, y0, x1, y1), for the facecam layouts
 
 
 def _action_plan(src, info, start, dur, fps, n, cw, ch, cx0, cy0, axis) -> CropPlan:
@@ -258,6 +262,70 @@ def _action_plan(src, info, start, dur, fps, n, cw, ch, cx0, cy0, axis) -> CropP
     return CropPlan("action", cw, ch, x0, y0, coverage)
 
 
+FACECAM_ASPECT = 0.75      # the face panel is this tall for its width (4:3)
+
+
+def facecam_box(samples, src_w: int, src_h: int, aspect: float = FACECAM_ASPECT):
+    """Where the streamer's facecam sits in a gameplay video: ((x0, y0, x1, y1) in source pixels, share of the samples that showed it),
+    or None. A facecam is a SMALL face that stays put in the left or right third of the picture; a big face or a face in the
+    middle is a talking-head video, not gameplay with a facecam."""
+    faces = [f for _, fs in samples for f in fs if f.w <= 0.30 * src_w and (f.cx < 0.35 * src_w or f.cx > 0.65 * src_w)]
+    if not faces:
+        return None
+    mx, my, mw = (float(np.median([getattr(f, a) for f in faces])) for a in ("cx", "cy", "w"))
+    same = [f for f in faces if abs(f.cx - mx) < max(mw, 20) and abs(f.cy - my) < max(mw, 20)]       # the faces that stay in one place
+    seen = sum(1 for _, fs in samples if any(abs(f.cx - mx) < max(mw, 20) and abs(f.cy - my) < max(mw, 20) for f in fs))
+    coverage = seen / max(1, len(samples))
+    if not same or coverage < 0.3:
+        return None
+    cx, cy, fw = (float(np.median([getattr(f, a) for f in same])) for a in ("cx", "cy", "w"))
+    bw = min(0.5 * src_w, max(0.12 * src_w, 2.6 * fw))
+    bh = bw * aspect
+    x0, y0 = cx - bw / 2, cy - bh / 2
+    x0, y0 = max(0.0, min(src_w - bw, x0)), max(0.0, min(src_h - bh, y0))      # keep it inside the picture: slide it, do not shrink it
+    if x0 < 0.05 * src_w:                                                      # a facecam is usually pushed against the edge of the screen:
+        x0 = 0.0                                                               # slide the box onto the edge (the shape stays 4:3)
+    elif x0 + bw > 0.95 * src_w:
+        x0 = src_w - bw
+    if y0 < 0.05 * src_h:
+        y0 = 0.0
+    elif y0 + bh > 0.95 * src_h:
+        y0 = src_h - bh
+    x1, y1 = x0 + bw, y0 + bh
+    return (int(x0) // 2 * 2, int(y0) // 2 * 2, int(x1) // 2 * 2, int(y1) // 2 * 2), coverage
+
+
+def refine_facecam_box(frame: np.ndarray, box: tuple) -> tuple:
+    """Snap each side of the estimated box to the facecam's real edge, when the picture shows one: an overlay has a hard straight
+    border, so a column (or row) of strong edges close to where the side was guessed is that border. Sides against the screen edge
+    are left alone, and if no clear edge is there the guess stays. Keeps the box between 2:3 and 6:5 so a stray line cannot ruin it."""
+    h, w = frame.shape[:2]
+    x0, y0, x1, y1 = box
+    bw, bh = x1 - x0, y1 - y0
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    gx, gy = np.abs(cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)), np.abs(cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3))
+    cols = gx[y0:y1, :].mean(axis=0)                      # how strong the vertical edges are, column by column, beside the face
+    rows = gy[:, x0:x1].mean(axis=1)                      # and the horizontal ones, row by row
+
+    def edge(profile, lo, hi, guess):
+        lo, hi = int(max(2, lo)), int(min(len(profile) - 2, hi))
+        if hi - lo < 4:
+            return guess
+        seg = profile[lo:hi]
+        i = int(seg.argmax())
+        typical = float(np.median(profile[max(0, lo - 40):min(len(profile), hi + 40)])) + 1.0
+        return lo + i if seg[i] > 4.0 * typical else guess
+
+    nx0 = x0 if x0 <= 4 else edge(cols, x0 - 0.15 * bw, x0 + 0.45 * bw, x0)
+    nx1 = x1 if x1 >= w - 4 else edge(cols, x1 - 0.45 * bw, x1 + 0.15 * bw, x1)
+    ny0 = y0 if y0 <= 4 else edge(rows, y0 - 0.15 * bh, y0 + 0.45 * bh, y0)
+    ny1 = y1 if y1 >= h - 4 else edge(rows, y1 - 0.45 * bh, y1 + 0.15 * bh, y1)
+    nw, nh = nx1 - nx0, ny1 - ny0
+    if nw < 0.6 * bw or nh < 0.6 * bh or not 0.66 < nh / max(1, nw) < 1.2:
+        return box
+    return (int(nx0) // 2 * 2, int(ny0) // 2 * 2, int(nx1) // 2 * 2, int(ny1) // 2 * 2)
+
+
 def plan_reframe(src: str, info: VideoInfo, start: float, dur: float, fps: int, out_size: tuple[int, int],
                  mode: str, detector: FaceDetector | None, log=print) -> CropPlan:
     out_w, out_h = out_size
@@ -268,6 +336,24 @@ def plan_reframe(src: str, info: VideoInfo, start: float, dur: float, fps: int, 
 
     if mode in ("fit", "letterbox", "squash"):
         return CropPlan(mode, cw, ch, static.x0, static.y0)
+    if mode in ("facecam", "facecam_up"):
+        if out_w > 0.7 * out_h:
+            log("    facecam layout needs a tall frame -> whole-screen layout")
+            return CropPlan("letterbox", cw, ch, static.x0, static.y0)
+        found = facecam_box(sample_faces(src, info, start, dur, detector), info.width, info.height) if detector is not None else None
+        if not found:
+            log("    no facecam found (a small face that stays in one place) -> whole-screen layout")
+            return CropPlan("letterbox", cw, ch, static.x0, static.y0)
+        box = found[0]
+        try:                                                    # look at one frame to snap the box to the overlay's real border
+            from .media import grab_frame
+            jpg = grab_frame(src, start + dur / 2)
+            if jpg:
+                box = refine_facecam_box(cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR), box)
+        except Exception:  # noqa: BLE001 - the guess is good enough
+            pass
+        log(f"    facecam found at {box} ({found[1]:.0%} of frames)")
+        return CropPlan(mode, cw, ch, static.x0, static.y0, found[1], box)
     if mode == "center" or (info.width - cw < 4 and info.height - ch < 4):
         return static
     axis = "x" if info.width - cw >= info.height - ch else "y"

@@ -193,6 +193,29 @@ def _compose_squash(frame: np.ndarray, out_w: int, out_h: int) -> np.ndarray:
     return canvas
 
 
+def _compose_facecam(frame: np.ndarray, out_w: int, out_h: int, box: tuple, face_first: bool = False) -> np.ndarray:
+    """Two panels one above the other, filling the width: the whole game picture and, in its own box, the streamer's face
+    (cut out of the corner it sat in). Black above for the title. face_first puts the face panel on top."""
+    h, w = frame.shape[:2]
+    x0, y0, x1, y1 = box
+    game_h = max(2, int(round(out_w * h / w)))
+    face_h = max(2, int(round(out_w * (y1 - y0) / max(1, x1 - x0))))
+    top_pad = int(out_h * 0.14)                                        # the title lives here
+    room = out_h - top_pad - int(out_h * 0.04)
+    k = min(1.0, room / (game_h + face_h))                              # too tall for the frame: shrink both a little
+    pw = max(2, int(round(out_w * k)))
+    game_h, face_h = max(2, int(round(game_h * k))), max(2, int(round(face_h * k)))
+    canvas = np.zeros((out_h, out_w, 3), np.uint8)
+    game = cv2.resize(frame, (pw, game_h), interpolation=cv2.INTER_AREA if pw < w else cv2.INTER_LINEAR)
+    face = cv2.resize(frame[y0:y1, x0:x1], (pw, face_h), interpolation=cv2.INTER_AREA if pw < (x1 - x0) else cv2.INTER_CUBIC)
+    y = top_pad + max(0, (room - game_h - face_h) // 2)
+    x = (out_w - pw) // 2
+    for panel in ((face, game) if face_first else (game, face)):
+        canvas[y:y + panel.shape[0], x:x + pw] = panel
+        y += panel.shape[0]
+    return canvas
+
+
 def _compose_letterbox(frame: np.ndarray, out_w: int, out_h: int, backdrop: str = "black") -> np.ndarray:
     """The whole picture, uncropped, in the middle of a plain black canvas (room for a title above it).
     With backdrop="blur" the space around it is a dimmed, blurred copy of the picture instead."""
@@ -208,12 +231,13 @@ def _compose_letterbox(frame: np.ndarray, out_w: int, out_h: int, backdrop: str 
 
 
 def layout_look(mode: str, design: dict | None) -> tuple[dict | None, bool]:
-    """The whole-screen-on-black and the squeezed layouts show the hook as a white title in the black space above the picture,
-    for the whole clip. In the squeezed layout the picture is large, so the captions sit over the middle of it. Anything the user
-    set in the designer still wins. Returns (design, title_all_clip)."""
-    if mode not in ("letterbox", "squash"):
+    """The whole-screen, squeezed and facecam layouts show the hook as a white title in the black space above the picture, for the
+    whole clip. In the squeezed layout and in "game on top, face below" the captions sit in the middle of the frame (over the picture,
+    or on the seam between the two panels). Anything the user set in the designer still wins. Returns (design, title_all_clip)."""
+    if mode not in ("letterbox", "squash", "facecam", "facecam_up"):
         return design, False
-    look = {"hook_bg": "#000000", "hook_color": "#FFFFFF", "hook_position": "top", **({"position": "middle"} if mode == "squash" else {}), **(design or {})}
+    middle = {"position": "middle"} if mode in ("squash", "facecam") else {}
+    look = {"hook_bg": "#000000", "hook_color": "#FFFFFF", "hook_position": "top", **middle, **(design or {})}
     return look, True
 
 
@@ -308,6 +332,12 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
                         z = float(zooms[min(written, len(zooms) - 1)]) if len(zooms) else 1.0
                         if plan.mode == "letterbox":
                             out = _compose_letterbox(frame, out_w, out_h, opts.backdrop)
+                            if z > 1.001:
+                                zw, zh = int(out_w / z), int(out_h / z)
+                                zx, zy = (out_w - zw) // 2, (out_h - zh) // 2
+                                out = cv2.resize(out[zy:zy + zh, zx:zx + zw], (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+                        elif plan.mode in ("facecam", "facecam_up") and plan.box:
+                            out = _compose_facecam(frame, out_w, out_h, plan.box, plan.mode == "facecam_up")
                             if z > 1.001:
                                 zw, zh = int(out_w / z), int(out_h / z)
                                 zx, zy = (out_w - zw) // 2, (out_h - zh) // 2
