@@ -189,6 +189,18 @@ async function openSettings() {
         h('div', { class: 'hint' }, 'The folder is made for you the day you export. With "Day 01, Day 02" the start date is Day 01.'));
     })(),
     s.public ? null : (() => {
+      const input = h('input', { type: 'text', value: s.autoclip_folder || '', placeholder: 'e.g. G:\\My Drive\\Videos to clip', 'aria-label': 'Folder of videos for Auto Clip' });
+      const keep = h('select', { 'aria-label': 'Clips per video' }, [4, 6, 8, 10, 12].map((n) => h('option', { value: n }, `${n} clips from each video`)));
+      keep.value = String(s.autoclip_keep || 8);
+      const save = h('button', { class: 'btn small', onclick: async () => {
+        try { await api('POST', '/api/settings', { autoclip_folder: input.value, autoclip_keep: Number(keep.value) }); toast(input.value.trim() ? 'Saved. Auto Clip will clip every video in that folder.' : 'Saved.'); }
+        catch (e) { toast(e.message, true); }
+      } }, 'Save');
+      return h('div', { style: { marginTop: '14px' } }, h('div', { class: 'label' }, 'Auto Clip: take the videos from this folder'),
+        h('div', { class: 'linkrow' }, input, keep, save),
+        h('div', { class: 'hint' }, 'Put your videos in a folder (for example one in your Google Drive, which shows up as the G: drive) and paste its full path here. Double-click "Auto Clip.bat" (or schedule it with "Schedule Auto Clip.bat") and it clips every video in it, then moves each finished video into a "done" folder inside it. Videos that were added in the last 2 minutes wait for the next run, in case they are still syncing. The finished clips go to the export folder above.'));
+    })(),
+    s.public ? null : (() => {
       const sel = h('select', { 'aria-label': 'YouTube login' }, [['', 'None'], ['chrome', 'Chrome'], ['edge', 'Edge'], ['firefox', 'Firefox'], ['brave', 'Brave']].map(([v, t]) => h('option', { value: v }, t)));
       sel.value = s.cookies_browser || '';
       sel.addEventListener('change', async () => { try { await api('POST', '/api/settings', { cookies_browser: sel.value }); toast('Saved.'); } catch (e) { toast(e.message, true); } });
@@ -254,8 +266,9 @@ async function openYouTube(onClose) {
       h('ol', { class: 'ytsteps' },
         h('li', {}, 'Open ', ytLink('https://console.cloud.google.com/projectcreate', 'Google Cloud'), ', signed in with the Google account that owns your channel, and create a project (any name).'),
         h('li', {}, 'Open ', ytLink('https://console.cloud.google.com/apis/library/youtube.googleapis.com', 'YouTube Data API v3'), ' and press Enable.'),
-        h('li', {}, 'Open the ', ytLink('https://console.cloud.google.com/apis/credentials/consent', 'consent screen'), ': choose External, app name "WantedClip", your email. Add your own Google address under Test users, then press "Publish app" so your login does not run out after 7 days.'),
-        h('li', {}, 'Open ', ytLink('https://console.cloud.google.com/apis/credentials', 'Credentials'), ', press Create credentials, OAuth client ID, choose "Desktop app", Create, then Download JSON.'),
+        h('li', {}, 'Open the ', ytLink('https://console.cloud.google.com/apis/credentials/consent', 'consent screen (now called Google Auth Platform)'), ' with your project selected at the top. If it says "not configured yet", press Get started: app name WantedClip and your email, Audience = External, your email again, tick the box, Create.'),
+        h('li', {}, 'In the left menu press Audience. Under Test users press Add users and add your own Google address (the one that owns your channel). Then press Publish app and confirm, so your login does not run out after 7 days.'),
+        h('li', {}, 'In the left menu press Clients, then Create client, choose "Desktop app", press Create, then Download JSON.'),
         h('li', {}, 'Choose the downloaded file here:')),
       h('div', {}, h('button', { class: 'btn primary', onclick: () => file.click() }, icon('upload', 16), 'Choose the .json key file'), file),
       note());

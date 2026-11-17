@@ -21,11 +21,70 @@ RECIPES = [
     ("C", {"reframe": "fit", "zoom": "off", "grade": "vivid", "caption_style": "pop"}),
     ("D", {"reframe": "center", "zoom": "off", "grade": "cinematic", "caption_style": "minimal"}),
     ("E", {"reframe": "squash", "zoom": "off", "grade": "vivid", "caption_style": "pop"}),     # only used with --keep 5 or more
+    ("F", {"reframe": "action", "zoom": "subtle", "grade": "punchy", "caption_style": "green"}),
+    ("G", {"reframe": "squash", "zoom": "dynamic", "grade": "off", "caption_style": "minimal"}),
+    ("H", {"reframe": "fit", "zoom": "subtle", "grade": "cinematic", "caption_style": "pop"}),
 ]
+SETTLE_SECONDS = 120          # a video file in your Drive folder must be this old before it is used (it may still be uploading or syncing)
+SKIP_PARTS = {"done"}         # folders inside the videos folder that hold what is finished
 
 
-def read_sources(links_file: Path, inbox: Path) -> list[str]:
-    """Links from the text file (blank lines and lines starting with # are ignored), then video files in the inbox (oldest first)."""
+def _done_set(done_file) -> set[str]:
+    """What done.txt already lists (each line is "2026-11-16 17:30  <link or file>")."""
+    out: set[str] = set()
+    try:
+        for line in Path(done_file).read_text(encoding="utf-8").splitlines():
+            out.add(re.sub(r"^\d{4}-\d\d-\d\d \d\d:\d\d\s+", "", line).strip())
+    except OSError:
+        pass
+    return out
+
+
+MAX_TRIES = 2                 # a video that produced no clips this many times is left alone (it is listed in failed.txt)
+
+
+def _failed_counts(done_file) -> dict[str, int]:
+    out: dict[str, int] = {}
+    try:
+        for line in (Path(done_file).parent / "failed.txt").read_text(encoding="utf-8").splitlines():
+            name = re.sub(r"^\d{4}-\d\d-\d\d \d\d:\d\d\s+", "", line).split("  | ")[0].strip()
+            out[name] = out.get(name, 0) + 1
+    except OSError:
+        pass
+    return out
+
+
+def mark_failed(source: str, done_file, why: str = "") -> None:
+    p = Path(done_file).parent / "failed.txt"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "a", encoding="utf-8") as fh:
+        fh.write(f"{time.strftime('%Y-%m-%d %H:%M')}  {source}  | {why[:150]}\n")
+
+
+def videos_in(folder, settle: float = SETTLE_SECONDS, now: float | None = None) -> list[Path]:
+    """Video files in a folder and the folders inside it (not the "done" ones), oldest first. A file that changed in the last
+    `settle` seconds is left for the next run: a Google Drive file may still be syncing."""
+    now = time.time() if now is None else now
+    folder = Path(folder)
+    out: list[tuple[float, Path]] = []
+    try:
+        for f in folder.rglob("*"):
+            if f.suffix.lower() not in VIDEO_EXTS or any(part.lower() in SKIP_PARTS for part in f.relative_to(folder).parts[:-1]):
+                continue
+            try:
+                st = f.stat()
+            except OSError:
+                continue
+            if f.is_file() and st.st_size > 0 and now - st.st_mtime >= settle:
+                out.append((st.st_mtime, f))
+    except OSError:
+        return []
+    return [f for _, f in sorted(out)]
+
+
+def read_sources(links_file: Path, inbox: Path, folder=None, done_file=None, settle: float = SETTLE_SECONDS) -> list[str]:
+    """Links from the text file (blank lines and lines starting with # are ignored), then video files in the inbox (oldest first),
+    then the videos in `folder` (your Google Drive folder, say) that are not already in done.txt."""
     out: list[str] = []
     try:
         for line in Path(links_file).read_text(encoding="utf-8").splitlines():
@@ -38,11 +97,16 @@ def read_sources(links_file: Path, inbox: Path) -> list[str]:
     if inbox.is_dir():
         files = [f for f in inbox.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXTS]
         out += [str(f) for f in sorted(files, key=lambda f: f.stat().st_mtime)]
+    if folder:
+        already = _done_set(done_file) if done_file else set()
+        failed = _failed_counts(done_file) if done_file else {}
+        out += [str(f) for f in videos_in(folder, settle) if str(f) not in already and failed.get(str(f), 0) < MAX_TRIES]
     return out
 
 
-def mark_done(source: str, links_file: Path, inbox: Path, done_file: Path) -> None:
-    """Take a finished source off the list: a link is moved to done.txt, a video file into inbox/done/."""
+def mark_done(source: str, links_file: Path, inbox: Path, done_file: Path, folder=None) -> None:
+    """Take a finished source off the list: a link is moved to done.txt, a video file into a "done" folder next to it (in the
+    videos folder, or in the inbox). It is also written to done.txt, so a file that cannot be moved is still not clipped twice."""
     done_file = Path(done_file)
     done_file.parent.mkdir(parents=True, exist_ok=True)
     with open(done_file, "a", encoding="utf-8") as fh:
@@ -55,10 +119,14 @@ def mark_done(source: str, links_file: Path, inbox: Path, done_file: Path) -> No
             pass
     else:
         f = Path(source)
-        dest = Path(inbox) / "done"
+        base = Path(folder) if folder and Path(folder).resolve() in f.resolve().parents else Path(inbox)
+        dest = base / "done"
         try:
             dest.mkdir(parents=True, exist_ok=True)
-            f.rename(dest / f.name)
+            target = dest / f.name
+            if target.exists():
+                target = dest / f"{f.stem}-{time.strftime('%Y%m%d-%H%M%S')}{f.suffix}"
+            f.rename(target)
         except OSError:
             pass
 
@@ -115,16 +183,23 @@ def process_source(store, manager, source: str, *, keep: int = 4, find: int = 8,
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Clip the videos in autoclip/links.txt and autoclip/inbox with no clicking.")
+    ap = argparse.ArgumentParser(description="Clip the videos in autoclip/links.txt, autoclip/inbox and your videos folder with no clicking.")
     ap.add_argument("--dir", default="autoclip", help="the folder holding links.txt and inbox (default: autoclip)")
-    ap.add_argument("--keep", type=int, default=4, help="clips to keep per video (default 4)")
-    ap.add_argument("--find", type=int, default=8, help="clips to look for per video before choosing (default 8)")
-    ap.add_argument("--max-videos", type=int, default=2, help="videos per run (default 2, a laptop is slow)")
+    ap.add_argument("--folder", default=None, help="a folder of videos to clip, for example your Google Drive folder (default: the one chosen in Settings)")
+    ap.add_argument("--keep", type=int, default=None, help="clips to keep per video (default: the number chosen in Settings, 8)")
+    ap.add_argument("--find", type=int, default=None, help="clips to look for per video before choosing (default: twice as many as are kept)")
+    ap.add_argument("--max-videos", type=int, default=5, help="videos per run (default 5)")
     ap.add_argument("--hours", type=float, default=3.0, help="do not start a new video after this many hours (default 3)")
     a = ap.parse_args(argv)
 
     from .gui import jobs
     from .gui.store import Store
+
+    store = Store()
+    settings = store.settings()
+    keep = max(1, min(12, a.keep if a.keep else int(settings.get("autoclip_keep") or 8)))
+    find = max(keep, min(20, a.find if a.find else keep * 2))
+    videos = (a.folder or settings.get("autoclip_folder") or "").strip().strip('"')
 
     folder = Path(a.dir)
     folder.mkdir(parents=True, exist_ok=True)
@@ -132,7 +207,6 @@ def main(argv=None) -> int:
     links, inbox, done = folder / "links.txt", folder / "inbox", folder / "done.txt"
     if not links.exists():
         links.write_text("# One video link per line. Lines starting with # are ignored.\n", encoding="utf-8")
-    sources = read_sources(links, inbox)
     logfile = folder / "last-run.txt"
     lines: list[str] = []
 
@@ -142,20 +216,27 @@ def main(argv=None) -> int:
         lines.append(stamp)
         logfile.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    if videos and not Path(videos).is_dir():
+        log(f"The videos folder was not found: {videos}  (If it is in Google Drive, make sure Google Drive for desktop is running.)")
+        videos = ""
+    sources = read_sources(links, inbox, videos or None, done)
     if not sources:
-        log("Nothing to do: put video links in autoclip\\links.txt or video files in autoclip\\inbox")
+        where = f", or put videos in {videos}" if videos else ""
+        log(f"Nothing to do: put video links in autoclip\\links.txt or video files in autoclip\\inbox{where}")
         return 0
-    store = Store()
+    log(f"{len(sources)} video(s) waiting; clipping up to {a.max_videos} now, {keep} clips from each.")
     manager = jobs.Manager(store)
     start, total = time.time(), 0
     for source in sources[:a.max_videos]:
         if time.time() - start > a.hours * 3600:
             log("Time limit reached: the rest waits for the next run.")
             break
-        result = process_source(store, manager, source, keep=a.keep, find=a.find, log=log)
+        result = process_source(store, manager, source, keep=keep, find=find, log=log)
         if result["clips"]:
             total += len(result["clips"])
-            mark_done(source, links, inbox, done)
+            mark_done(source, links, inbox, done, videos or None)
+        elif not re.match(r"https?://", source):
+            mark_failed(source, done, result["error"])
     log(f"Finished: {total} clip(s). Check your export folder and the project list in the app.")
     return 0
 

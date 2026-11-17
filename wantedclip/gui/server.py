@@ -160,6 +160,7 @@ class App:
             "export_folder": self.store.settings().get("export_folder", ""),
             "export_subfolder": self.store.settings().get("export_subfolder", ""),
             "export_day_start": self.store.settings().get("export_day_start", ""),
+            "autoclip_folder": self.store.settings().get("autoclip_folder", ""), "autoclip_keep": self.store.settings().get("autoclip_keep", 8),
             "home": "" if self.public else str(self.store.root), "public": self.public, "tools": self.tools, "streams": self.streams is not None,
             "chat_helper": importlib.util.find_spec("chat_downloader") is not None,
         }
@@ -536,7 +537,7 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(body.get("options"), dict):           # the start screen's choices: remembered the moment they change
             kept = {**self.app.store.settings(), **patch}
             s = clean_options(body["options"], kept)
-            own = ("groq_key", "export_folder", "export_subfolder", "export_day_start", "cookies_browser")      # the Settings window's own boxes
+            own = ("groq_key", "export_folder", "export_subfolder", "export_day_start", "cookies_browser", "autoclip_folder", "autoclip_keep")      # the Settings window's own boxes
             patch.update({k: v for k, v in s.items() if k in DEFAULTS and k not in own})
         now = self.app.store.settings()
         if patch.get("export_subfolder", now.get("export_subfolder")) == "day" and not patch.get("export_day_start", now.get("export_day_start")):
@@ -544,6 +545,18 @@ class Handler(BaseHTTPRequestHandler):
             patch["export_day_start"] = datetime.date.today().isoformat()          # today is Day 01
         if body.get("cookies_browser") in COOKIE_BROWSERS:
             patch["cookies_browser"] = body["cookies_browser"]
+        if isinstance(body.get("autoclip_folder"), str):          # the folder Auto Clip takes videos from (your Google Drive folder, say)
+            videos = body["autoclip_folder"].strip().strip('"')[:400]
+            if videos:
+                if self.app.public:
+                    raise ApiError(400, "Auto Clip isn't available on the website version.")
+                f = Path(videos)
+                if not f.is_absolute() or not f.is_dir():
+                    raise ApiError(400, "That folder wasn't found. Paste its full path, e.g. G:\\My Drive\\Videos to clip (and make sure Google Drive for desktop is running).")
+            patch["autoclip_folder"] = videos
+        keep = body.get("autoclip_keep")
+        if isinstance(keep, int) and not isinstance(keep, bool) and 1 <= keep <= 12:
+            patch["autoclip_keep"] = keep
         self.app.store.save_settings(patch)
         self.app._status = None
         self.h_settings_get(qs)

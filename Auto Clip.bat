@@ -2,7 +2,8 @@
 title WantedClip - auto clip
 cd /d "%~dp0"
 echo.
-echo  Auto Clip: clips the videos listed in autoclip\links.txt and autoclip\inbox.
+echo  Auto Clip: clips the videos listed in autoclip\links.txt, the ones in autoclip\inbox,
+ echo  and every video in the folder you chose in Settings (for example your Google Drive folder).
 echo  Close the WantedClip app window first. This can take a while on a laptop.
 echo.
 call "%~dp0find_python.bat"
