@@ -1675,6 +1675,121 @@ function chatLine(w) {
 }
 const LOOKBACKS = [[0, 'Off: only watch from now on'], [15, 'The last 15 minutes (quick)'], [60, 'The last hour (downloads the stream from its start first)'], [180, 'The last 3 hours (downloads the stream from its start first)'], [1000, 'The whole stream, from its very start (a big download)']];
 const STREAM_STATUS = { waiting: ['Waiting for it to go live...', ''], recording: ['Recording and watching chat', 'good'], stopping: ['Finishing up...', ''], stopped: ['Stopped', ''], error: ['Problem', 'bad'] };
+/* ------------------------------------------------------------------ stream radar */
+// Looks for big live streams of a game (GTA 6 ...), tells you, and can start watching them by itself.
+function radarBeep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [[880, 0], [1175, 0.16]].forEach(([f, at]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = f; o.connect(g); g.connect(ctx.destination);
+      g.gain.setValueAtTime(0.0001, ctx.currentTime + at); g.gain.exponentialRampToValueAtTime(0.2, ctx.currentTime + at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + at + 0.28);
+      o.start(ctx.currentTime + at); o.stop(ctx.currentTime + at + 0.3);
+    });
+  } catch (e) { /* no sound is fine */ }
+}
+let radarSeen = null;                                   // the newest alert this page already knows about
+async function radarAlerts() {
+  if (isPublic() || !(lastStatus && lastStatus.streams)) return;
+  try {
+    const r = await api('GET', '/api/radar/events?since=' + (radarSeen == null ? 1000000000 : radarSeen));   // the first look only learns where the list is up to
+    const fresh = radarSeen == null ? [] : r.events;
+    radarSeen = r.last;
+    for (const ev of fresh) {
+      if (ev.kind === 'live') {
+        toast(ev.text, false); radarBeep();
+        if ('Notification' in window && Notification.permission === 'granted') {
+          const n = new Notification('GTA stream is live', { body: ev.text });
+          n.onclick = () => { window.focus(); location.hash = '#/streams'; };
+        }
+      } else if (ev.kind === 'watching') toast(ev.text, false);
+      else if (ev.kind === 'error') toast(ev.text, true);
+    }
+  } catch (e) { /* the radar is not available here */ }
+}
+
+function radarCard() {
+  let st = null, looking = false;
+  const save = async (patch) => { try { st = await api('POST', '/api/radar', patch); sync(); } catch (e) { toast(e.message, true); } };
+  const status = h('div', { class: 'hint' });
+  const liveList = h('div');
+  const eventList = h('div');
+  const onBox = toggle('Look for big live streams and tell me about them', false, (v) => save({ on: v }));
+  const num = (label, key, hint, step = 100) => {
+    const i = h('input', { type: 'number', min: 0, step, 'aria-label': label });
+    i.addEventListener('change', () => save({ [key]: Number(i.value) }));
+    return { i, el: h('div', { class: 'field' }, h('label', {}, label), i, hint ? h('div', { class: 'hint' }, hint) : null) };
+  };
+  const text = (label, key, hint, type = 'text', placeholder = '') => {
+    const i = h('input', { type, 'aria-label': label, placeholder, autocomplete: 'off' });
+    i.addEventListener('change', () => { if (type !== 'password' || i.value.trim()) save({ [key]: i.value }); if (type === 'password') i.value = ''; });
+    return { i, el: h('div', { class: 'field' }, h('label', {}, label), i, hint ? h('div', { class: 'hint' }, hint) : null) };
+  };
+  const pick = (label, key, options, hint) => {
+    const f = selectField(label, options, options[0][0], (v) => save({ [key]: Number(v) }), hint);
+    return { i: f.querySelector('select'), el: f };
+  };
+  const kw = text('Words to look for', 'keywords', 'Separated by commas. "gta 6" also finds GTA VI, GTA6 and Grand Theft Auto VI.');
+  const minV = num('Alert me when at least this many are watching', 'min_viewers');
+  const every = pick('Look every', 'every', [[3, '3 minutes'], [5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes']]);
+  const maxAuto = pick('Watch at once (by itself)', 'max_auto', [[1, '1 stream'], [2, '2 streams'], [3, '3 streams']], 'Leave room for one you add yourself.');
+  const hours = pick('Stop each watch after', 'max_hours', [[1, '1 hour'], [2, '2 hours'], [3, '3 hours'], [4, '4 hours'], [6, '6 hours'], [8, '8 hours']], 'Recordings are big (1 to 2.5 GB an hour).');
+  const autoOn = toggle('Start watching them by itself (record, find the moments, cut and export the clips)', true, (v) => save({ auto_watch: v }));
+  const ntfy = text('Alerts on your phone (free, optional)', 'ntfy', 'Install the free "ntfy" app on your phone and subscribe to the same made-up name here, for example gtaradar-9f3k2x. Only the stream\'s title and link are sent.');
+  const twId = text('Twitch Client ID', 'twitch_id', '');
+  const twSecret = text('Twitch Client Secret', 'twitch_secret', 'Free: make an app at dev.twitch.tv/console (any name, redirect address http://localhost, category "Application Integration"), then copy both keys here.', 'password');
+  const lookBtn = h('button', { class: 'btn small primary', onclick: async () => {
+    if (looking) return;
+    looking = true; lookBtn.textContent = 'Looking...';
+    const before = st ? st.status.last : 0;
+    try {
+      await api('POST', '/api/radar/check', {});
+      for (let n = 0; n < 40; n += 1) {                           // a look can take half a minute
+        await new Promise((r) => setTimeout(r, 1500));
+        st = await api('GET', '/api/radar'); sync();
+        if (st.status.last !== before && !st.status.checking) break;
+      }
+    } catch (e) { toast(e.message, true); }
+    looking = false; lookBtn.textContent = 'Look now';
+  } }, 'Look now');
+  const allow = h('button', { class: 'btn small', onclick: async () => {
+    if (!('Notification' in window)) return toast('This browser can\'t show notifications.', true);
+    const r = await Notification.requestPermission();
+    toast(r === 'granted' ? 'You will get a notification when a big stream goes live.' : 'Notifications are off.');
+  } }, 'Allow alerts on this computer');
+
+  const fmtTime = (t) => (t ? new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
+  function sync() {
+    if (!st) return;
+    const c = st.settings;
+    onBox.querySelector('input').checked = !!c.on;
+    autoOn.querySelector('input').checked = !!c.auto_watch;
+    const put = (el, v) => { if (document.activeElement !== el) el.value = v; };
+    put(kw.i, c.keywords); put(minV.i, c.min_viewers); put(every.i, c.every); put(maxAuto.i, c.max_auto); put(hours.i, c.max_hours); put(ntfy.i, c.ntfy); put(twId.i, c.twitch_id);
+    twSecret.i.placeholder = c.twitch_secret_set ? 'Saved (type to replace)' : '';
+    const s = st.status;
+    status.textContent = s.last
+      ? `Last look ${fmtTime(s.last)} · YouTube: ${s.youtube || '-'} · Twitch: ${s.twitch || '-'}` + (s.phone ? ` · ${s.phone}` : '')
+      : (c.on ? 'Looking for the first time...' : 'Switched off. Switch it on, or press Look now to see what is live.');
+    fill(liveList, st.live.length ? st.live.map((i) => h('div', { class: 'moment' },
+      h('span', { class: 'tag ' + (i.platform === 'twitch' ? '' : 'bad') }, i.platform === 'twitch' ? 'Twitch' : 'YouTube'),
+      h('b', {}, i.channel || 'Streamer'), h('span', { class: 'tag ' + (i.big ? 'good' : '') }, i.viewers.toLocaleString() + ' watching'),
+      h('span', { class: 'hint', style: { flex: '1 1 220px', margin: 0 } }, i.title),
+      i.watching ? h('span', { class: 'tag good' }, icon('check', 13), 'Watching')
+        : h('button', { class: 'btn small' + (i.big ? ' primary' : ''), onclick: async () => { try { await api('POST', '/api/radar/watch', { key: i.key }); toast('Watching ' + (i.channel || 'it') + '.'); st = await api('GET', '/api/radar'); sync(); } catch (e) { toast(e.message, true); } } }, 'Watch it')))
+      : h('div', { class: 'hint' }, 'No matching live streams at the last look.'));
+    fill(eventList, st.events.slice(0, 6).map((e) => h('div', { class: 'hint', style: { margin: '2px 0' } }, `${fmtTime(e.time)}  ${e.text}`)));
+  }
+  const el = h('div', { class: 'card', style: { padding: '16px', display: 'grid', gap: '12px', marginBottom: '18px' } },
+    h('div', { style: { display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' } }, h('h3', { style: { margin: 0, fontSize: '16px' } }, 'Stream radar'), onBox, h('span', { style: { flex: 1 } }), lookBtn, allow),
+    status, liveList,
+    h('div', { class: 'opts' }, kw.el, minV.el, every.el, maxAuto.el, hours.el),
+    autoOn,
+    h('details', { class: 'more' }, h('summary', {}, 'Phone alerts and Twitch'), h('div', { class: 'opts', style: { marginTop: '10px' } }, ntfy.el, twId.el, twSecret.el)),
+    eventList);
+  return { el, async refresh() { try { st = await api('GET', '/api/radar'); sync(); } catch (e) { status.textContent = e.message; } } };
+}
+
 function streamsView() {
   let dead = false, timer = null, watches = [], known = new Set();
   const root = h('div', { class: 'page' });
@@ -1691,6 +1806,7 @@ function streamsView() {
   const look = selectField('If the stream is already live, look back at what I missed', LOOKBACKS, 15, () => {}, 'It goes back, downloads the part you missed and finds its loudest moments (YouTube keeps no old chat, so this goes by sound). YouTube only lets a quick rewind reach back about 15 minutes. The longer choices download the stream from its start (several GB, can take a while) and keep the part you asked for.');
   const exportAuto = h('div', { class: 'field' }, toggle('Export every clip by itself, as a finished vertical video (uses your export settings and folder)', true, () => {}));
   const list = h('div');
+  const radar = radarCard();
   const start = h('button', { class: 'btn primary', onclick: async () => {
     if (!/^https?:\/\//.test(url.value.trim())) return toast('Paste a link that starts with https://', true);
     try {
@@ -1755,13 +1871,15 @@ function streamsView() {
         try { await api('POST', '/api/streams/install-helper', {}); await refreshStatus(true); toast('Installed. You can start watching.'); location.reload(); }
         catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Install the chat helper'; }
       } }, 'Install the chat helper')) : null,
+    radar.el,
+    h('div', { class: 'section-title' }, h('h2', {}, 'Or add one yourself')),
     h('div', { class: 'card', style: { padding: '16px', display: 'grid', gap: '12px' } }, url, sens.el, auto.el, build, look, exportAuto, h('div', { style: { display: 'flex', gap: '10px' } }, start, notify)),
     h('div', { class: 'section-title' }, h('h2', {}, 'Watching')), h('div', { class: 'card', style: { padding: '4px 16px' } }, list)].filter(Boolean));
   return {
     root,
     async start() {
-      await load();
-      timer = setInterval(() => { if (!dead && document.hidden === false) load(); }, 3000);
+      await load(); radar.refresh();
+      timer = setInterval(() => { if (!dead && document.hidden === false) { load(); radar.refresh(); } }, 3000);
     },
     destroy() { dead = true; clearInterval(timer); },
   };
@@ -1817,5 +1935,7 @@ async function route() {
 ['dragover', 'drop'].forEach((ev) => window.addEventListener(ev, (e) => e.preventDefault()));
 window.addEventListener('hashchange', route);
 setInterval(refreshStatus, 30000);
+setInterval(radarAlerts, 15000);
+refreshStatus().then(radarAlerts);
 route();
 })();

@@ -46,6 +46,7 @@ from ..media import ffmpeg_has_filter, grab_frame, make_clip_preview, make_thumb
 from ..subtitles import build_cues, to_srt, to_vtt
 from ..tighten import caption_timeline
 from . import addons, jobs
+from . import radar as radar_mod
 from . import streams as streams_mod
 from .fetcher import Fetcher, QUALITIES
 from .ytauth import RUNTIMES, find_runtime
@@ -95,6 +96,7 @@ class App:
         self.clip_preview_lock = threading.Lock()
         self.fetcher = Fetcher(self.store)
         self.streams = None if public and not tools else streams_mod.StreamWatches(self.store, self.manager)   # stream watches: your own computer only
+        self.radar = radar_mod.Radar(self.store, self.streams) if self.streams is not None else None     # looks for big live streams (your own computer only)
         self.youtube = ytupload.Account(self.store.root / "youtube")          # your channel's login: your own computer only, never in a zip
         self.uploads = ytupload.UploadQueue(self.youtube, on_done=self._youtube_saved)
         self.extensions: list[dict] = []          # filled in by make_server
@@ -778,6 +780,43 @@ class Handler(BaseHTTPRequestHandler):
         if self.app.streams is None:
             raise ApiError(404, "Stream watching isn't available on the website version.")
         return self.app.streams
+
+    # -- stream radar: finds big live streams, tells you, and starts watching them
+    def _radar(self):
+        self._streams()
+        return self.app.radar
+
+    def h_radar_get(self, qs):
+        self._json(self._radar().state())
+
+    def h_radar_save(self, qs):
+        try:
+            self._json(self._radar().save(self._body()))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+
+    def h_radar_check(self, qs):
+        r = self._radar()
+        r.check_async()
+        self._json(r.state())
+
+    def h_radar_watch(self, qs):
+        r = self._radar()
+        key = str(self._body().get("key") or "")
+        try:
+            w = r.watch_now(key)
+        except KeyError:
+            raise ApiError(404, "That stream isn't live any more, or the list is out of date. Press Look now.")
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        self._json(w, 201)
+
+    def h_radar_events(self, qs):
+        try:
+            since = int((qs.get("since") or ["0"])[0])
+        except ValueError:
+            since = 0
+        self._json(self._radar().events_since(since))
 
     def h_streams_list(self, qs):
         self._json({"watches": self._streams().list()})
@@ -1609,6 +1648,11 @@ ROUTES = [
     ("POST", re.compile(r"/api/open-folder"), Handler.h_open_root),
     ("GET", re.compile(r"/api/extensions"), Handler.h_extensions),
     ("GET", re.compile(r"/media/x/([a-z0-9_-]{1,40})/([A-Za-z0-9_.-]{1,80})"), Handler.h_extension_file),
+    ("GET", re.compile(r"/api/radar"), Handler.h_radar_get),
+    ("POST", re.compile(r"/api/radar"), Handler.h_radar_save),
+    ("POST", re.compile(r"/api/radar/check"), Handler.h_radar_check),
+    ("POST", re.compile(r"/api/radar/watch"), Handler.h_radar_watch),
+    ("GET", re.compile(r"/api/radar/events"), Handler.h_radar_events),
     ("GET", re.compile(r"/api/streams"), Handler.h_streams_list),
     ("POST", re.compile(r"/api/streams"), Handler.h_streams_start),
     ("POST", re.compile(r"/api/streams/install-helper"), Handler.h_streams_install_helper),
@@ -1760,6 +1804,8 @@ def main(argv: list[str] | None = None) -> None:
     url = f"http://{'127.0.0.1' if local else args.host}:{port}/"
     if local and port != args.port:
         print(f"\n  (Port {args.port} is used by another program, so WantedClip is using {port} instead.)")
+    if app.radar is not None:
+        app.radar.resume()                          # the stream radar carries on if you left it switched on
     print(f"\n  WantedClip is running at {url}" + ("" if local else "  (password protected)"))
     print(f"  Your projects are saved in: {app.store.root}")
     if media.LOCAL_FFMPEG:
