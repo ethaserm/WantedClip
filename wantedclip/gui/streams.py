@@ -100,7 +100,7 @@ class StreamWatches:
              "started": time.time(), "source": str(source)[:20], "project": None, "moments": [], "sensitivity": int(sensitivity), "autoclip": int(autoclip),
              "buildup": max(5, min(600, int(buildup))), "auto_export": bool(auto_export), "quality": int(quality),
              "size": 0, "free": 0, "lookback": max(0, min(WHOLE_STREAM, int(lookback))), "back": {"state": "off", "text": "", "pct": 0},
-             "stop": threading.Event(), "watcher": None, "lock": threading.RLock(), "log": [], "parts": [],
+             "stop": threading.Event(), "watcher": None, "lock": threading.RLock(), "log": [], "parts": [], "cur": None,
              "chat": {"state": "none", "text": ""}, "chat_count": 0}
         with self._lock:
             self._watches[wid] = w
@@ -142,6 +142,18 @@ class StreamWatches:
         pids = [p["project"] for p in w["parts"]] + ([w["back"]["project"]] if w["back"].get("project") else [])
         return list(dict.fromkeys(pids))
 
+    def clean_empty(self) -> int:
+        """Delete the stream projects that have no clips (older versions made one for every watch, clips or not), with their recordings.
+        The projects of a watch that is still running are left alone. Returns how many were removed."""
+        with self._lock:
+            keep = {pid for w in self._watches.values() if w["status"] in ACTIVE for pid in self._projects_of(w)}
+        removed = 0
+        for p in self.store.all():
+            if p.get("stream") and not p.get("clips") and p["id"] not in keep:
+                self.store.delete(p["id"])
+                removed += 1
+        return removed
+
     def export_all(self, wid: str) -> int:
         """Export every clip of this watch that is not exported yet, in your usual format. Returns how many were queued."""
         w = self._get(wid)
@@ -164,6 +176,9 @@ class StreamWatches:
         w = self._get(wid)
         if w["status"] in ACTIVE:
             raise ValueError("Stop it first.")
+        cur = w.get("cur")
+        if cur and not cur["project"]:                                     # a recording nobody made a clip from has no project to delete it
+            self.store._drop_recording(cur["video"])
         with self._lock:
             self._watches.pop(wid, None)
         self._persist(force=True)
@@ -270,8 +285,23 @@ class StreamWatches:
                                                   error="", stream=True))      # stream=True: its clips get their captions made when they are exported
         return pid
 
+    def _ensure_project(self, w: dict) -> str:
+        """The project of the recording being made now. A watch has none until it makes its first clip, so watching a stream that
+        never produces a clip leaves no empty project behind."""
+        with w["lock"]:
+            cur = w.get("cur")
+            if not cur:
+                raise RuntimeError("There is no recording to put the clip in.")
+            if not cur["project"]:
+                pid = self._make_project(w, cur["video"], cur["title"])
+                cur["project"] = pid
+                w["project"] = pid
+                w["parts"].append({"project": pid, "name": cur["title"]})
+                self._touch_duration(w, cur["video"])
+            return cur["project"]
+
     def _add_clip(self, w: dict, plan: dict) -> None:
-        pid = plan.get("project") or w["project"]                 # moments from before the watch began live in their own project
+        pid = plan.get("project") or self._ensure_project(w)      # moments from before the watch began live in their own project
         if plan.get("source") == "video":
             title = f"{w['name']}: loud moment, {plan.get('label', sc.hms(plan['time']))}"
             reason = f"Before you joined: the sound got {plan['ratio']:.0f} dB louder than the stream's normal level ({plan.get('label', '')}). Rating {plan['rating']}."
@@ -393,6 +423,7 @@ class StreamWatches:
         "stopped" (you pressed Stop), "ended" (the stream is over), "dropped" (the recording stopped but the stream is still live,
         so it can be reconnected) or "error" (it could not be recorded at all)."""
         rec = None
+        w["cur"] = None                               # the recording of this part (and its project, once there is a clip)
         part_stop = threading.Event()                 # set when this part is over; the chat thread listens to it
         how = "ended"
         try:
@@ -437,14 +468,12 @@ class StreamWatches:
                 w["status"], w["message"] = "error", "Could not record the stream. " + reason
                 return "error"
             title = w["name"] if part == 1 else f"{w['name']} (part {part})"
-            pid = self._make_project(w, video, title)
-            w["project"] = pid
-            w["parts"].append({"project": pid, "name": title})
+            w["cur"] = {"video": video, "title": title, "project": None}            # no project yet: the first clip makes it (see _ensure_project)
             w.setdefault("began", None)
             w["began"] = w["began"] or self.clock()
             w["moments"] = []
             watcher = sc.LiveWatcher(
-                self.store.dir(pid), min_score=min_score_for(w["sensitivity"]), auto_rating=w["autoclip"], lead=float(w["buildup"]),
+                work, min_score=min_score_for(w["sensitivity"]), auto_rating=w["autoclip"], lead=float(w["buildup"]),
                 warmup=300.0, rec_duration=lambda: self.rec_duration(video), log=lambda t: self._log(w, t),
                 on_clip=lambda plan: self._add_clip(w, plan), on_flag=lambda plan: None)
             w["watcher"] = watcher
@@ -508,8 +537,11 @@ class StreamWatches:
                         rec.terminate()
                 except Exception:  # noqa: BLE001
                     pass
-            if w.get("project") and w["watcher"]:
-                self._finish_recording(w)
+            cur = w.get("cur")
+            if cur and cur["project"]:
+                self._finish_recording({"project": cur["project"]})
+            elif cur and w["watcher"] and not self._clippable_later(w):
+                self._discard_recording(w, rec)                              # nothing was clipped: no project, and no recording left lying about
 
     def _look_back(self, w: dict, watcher, video: str, rec, preroll: float, part_stop) -> None:
         """Find moments in the stretch of the recording from before the watch began. YouTube keeps no chat for it, so this goes by
@@ -586,7 +618,7 @@ class StreamWatches:
             found = sc.find_loud_moments(self.scan_sound(str(out), None), min_score=min_score_for(w["sensitivity"]))
             kept = sorted(found, key=lambda m: -m["rating"])[:MAX_MISSED_MOMENTS]
             plans = sc.plan_clips(sorted(kept, key=lambda m: m["time"]), duration, lead=float(w["buildup"]), tail=12.0)
-            pid = self._make_project(w, str(out), f"{w['name']} (before you joined)")
+            pid = self._make_project(w, str(out), f"{w['name']} (before you joined)") if plans else None
             for p in plans:
                 p.update(rec_start=p["start"], rec_end=p["end"], project=pid, label=f"{ago(duration - p['time'])} before you joined")
             with w["lock"]:
@@ -594,6 +626,8 @@ class StreamWatches:
                 self._sync_moments(w)
             more = f" (the {len(kept)} strongest of {len(found)})" if len(found) > len(kept) else ""
             what = f"Looked through the {'last ' if keep else 'whole '}{ago(duration)} before you joined"
+            if not plans:
+                self.store._drop_recording(str(out))                         # nothing stood out: no project and no big file kept
             w["back"] = {"state": "done", "pct": 100, "project": pid, "text": (
                 f"{what}: found {len(plans)} moment{'' if len(plans) == 1 else 's'}{more}" + (f" and clipped {len(done)}." if done else ".")
                 if plans else f"{what}: nothing stood out.")}
@@ -618,15 +652,31 @@ class StreamWatches:
             return
         if w["free"] < self.min_free and not w["stop"].is_set():
             note = (f"Stopped to protect your computer: only {w['free'] / 1e9:.1f} GB of space is left. "
-                    "The recording so far is kept, and so are the clips found so far.")
+                    "The clips found so far are kept.")
             self._log(w, note)
             w["status"], w["message"] = "stopped", note
             w["stop"].set()
 
+    def _clippable_later(self, w: dict) -> bool:
+        """True while a moment that was only flagged could still be clipped by hand (that needs the recording)."""
+        return any(m.get("state", "flagged") not in ("clipped", "failed") for m in w["moments"])
+
+    def _discard_recording(self, w: dict, rec) -> None:
+        cur = w.get("cur")
+        for _ in range(10):                                                   # let the recorder let go of the file first
+            if rec is None or rec.poll() is not None:
+                break
+            self.sleep(0.5)
+        if cur:
+            self.store._drop_recording(cur["video"])
+
     def _touch_duration(self, w: dict, video: str) -> None:
+        pid = (w.get("cur") or {}).get("project")
+        if not pid:
+            return
         try:
             d = float(self.rec_duration(video))
-            self.store.update(w["project"], lambda q: q.update(duration=d))
+            self.store.update(pid, lambda q: q.update(duration=d))
         except Exception:  # noqa: BLE001
             pass
 

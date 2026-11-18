@@ -2038,7 +2038,8 @@ function streamsView() {
         try { await api('POST', '/api/streams/install-helper', {}); await refreshStatus(true); toast('Installed. You can start watching.'); location.reload(); }
         catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Install the chat helper'; }
       } }, 'Install the chat helper')) : null,
-    h('p', { class: 'hint' }, 'A watch records the stream, reads the chat, and clips the moments the chat goes wild, starting a little before each one. The clips appear as a project, ready to export in your usual format. Keep the app open and the computer on. Up to 12 streams at once, and a watch carries on until you press Stop.')].filter(Boolean));
+    h('p', { class: 'hint' }, 'A watch records the stream, reads the chat, and clips the moments the chat goes wild, starting a little before each one. A project is made when the first clip is, so watching a stream that gives no clips leaves nothing behind; the clips are ready to export in your usual format. Keep the app open and the computer on. Up to 12 streams at once, and a watch carries on until you press Stop.'),
+    h('div', { class: 'wacts' }, h('button', { class: 'btn ghost small', title: 'Deletes the projects of streams that have no clips in them (older versions made one for every stream), and their recordings. Streams being watched now are not touched.', onclick: async (e) => { if (!confirm('Delete every stream project that has no clips in it, with its recording? Streams being watched now are not touched.')) return; e.target.disabled = true; try { const r = await api('POST', '/api/streams/clean-empty', {}); toast(r.removed ? `Deleted ${r.removed} empty project${r.removed === 1 ? '' : 's'}.` : 'There were no empty stream projects.'); } catch (err) { toast(err.message, true); } e.target.disabled = false; } }, 'Delete empty stream projects'))].filter(Boolean));
   return {
     root,
     async start() {

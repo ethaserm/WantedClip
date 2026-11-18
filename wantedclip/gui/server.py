@@ -1016,6 +1016,10 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             raise ApiError(400, str(e))
 
+    def h_streams_clean_empty(self, qs):
+        st = self._streams()
+        self._json({"removed": self._stream_call(st.clean_empty)})
+
     def h_stream_stop(self, qs, wid):
         st = self._streams()
         self._stream_call(st.stop, wid)
@@ -1815,6 +1819,7 @@ ROUTES = [
     ("POST", re.compile(r"/api/streams"), Handler.h_streams_start),
     ("POST", re.compile(r"/api/streams/install-helper"), Handler.h_streams_install_helper),
     ("POST", re.compile(r"/api/streams/update-downloader"), Handler.h_streams_update_downloader),
+    ("POST", re.compile(r"/api/streams/clean-empty"), Handler.h_streams_clean_empty),
     ("POST", re.compile(rf"/api/streams/{PID}/stop"), Handler.h_stream_stop),
     ("POST", re.compile(rf"/api/streams/{PID}/clip-now"), Handler.h_stream_clip_now),
     ("POST", re.compile(rf"/api/streams/{PID}/export-all"), Handler.h_stream_export_all),
@@ -1988,6 +1993,8 @@ def main(argv: list[str] | None = None) -> None:
         max_mb = None
     app = App(password=password, public=not local, max_upload_mb=max_mb)
     crash_log = _start_crash_log(app.store.root)
+    from .. import winjob
+    winjob.kill_children_on_exit()                  # when the app ends, the recorders and helpers it started end with it (no files left locked)
     server = None
     for port in (range(args.port, args.port + 20) if local else [args.port]):  # a website must use its port
         try:

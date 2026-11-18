@@ -19,6 +19,7 @@ MAY_MENTION_OLD_NAME = {
     "Watermark On.bat": "removes the key from the old data folder too",
     "Licence.bat": "writes the code into the old data folder when that is the one in use",
     "schedule_autoclip.ps1": "removes the scheduled task made under the old name",
+    "stop_wantedclip.ps1": "also closes a copy that is still running from an old folder under the old name",
     "tests/test_rename.py": "this file",
     "README.md": "tells people how the old name maps to the new one",
 }

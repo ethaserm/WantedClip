@@ -118,3 +118,39 @@ def test_the_page_can_read_and_change_the_lid_setting(tmp_path, monkeypatch):
         assert app._needs_awake() is False
     finally:
         server.shutdown()
+
+
+# ---------------------------------------------------------------- helpers end with the app
+
+def test_the_app_is_put_in_a_job_that_ends_its_helpers_with_it():
+    from wantedclip import winjob
+    calls = []
+
+    class Fn:
+        def __init__(self, name, result):
+            self.name, self.result = name, result
+
+        def __call__(self, *a):
+            calls.append((self.name, a))
+            return self.result
+
+    k = types.SimpleNamespace(CreateJobObjectW=Fn("create", 77), SetInformationJobObject=Fn("set", 1), AssignProcessToJobObject=Fn("assign", 1), GetCurrentProcess=Fn("me", 4242))
+    assert winjob.kill_children_on_exit(k, "win32") is True
+    names = [c[0] for c in calls]
+    assert names == ["create", "set", "me", "assign"] and calls[1][1][0] == 77 and calls[1][1][1] == winjob.JobObjectExtendedLimitInformation == 9
+    assert calls[3][1] == (77, 4242)
+    assert winjob.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE == 0x2000
+    assert winjob.kill_children_on_exit(k, "linux") is False                                  # only Windows has jobs
+    k2 = types.SimpleNamespace(CreateJobObjectW=Fn("c", 0), SetInformationJobObject=Fn("s", 1), AssignProcessToJobObject=Fn("a", 1), GetCurrentProcess=Fn("m", 1))
+    assert winjob.kill_children_on_exit(k2, "win32") is False                                 # Windows said no: the app just runs as before
+    assert winjob.kill_children_on_exit(object(), "win32") is False                           # nothing breaks if the call is not there
+
+
+def test_the_stop_launcher_closes_the_app_and_its_helpers_only():
+    bat = (ROOT / "Stop WantedClip.bat").read_bytes().decode()
+    ps = (ROOT / "stop_wantedclip.ps1").read_bytes().decode()
+    assert "stop_wantedclip.ps1" in bat and "\r\n" in bat and "\r\n" in ps
+    old_name = "wantedclip|free" + "opusclip"                                                  # the old name is still stopped if an old copy is running
+    assert "Start WantedClip" in ps and old_name in ps and "ffmpeg" in ps and "$AppDir" in ps
+    assert ps.index("Start WantedClip") < ps.index(old_name)                # the window that restarts the app is closed first
+    assert "cmd|powershell|pwsh|conhost|explorer" in ps                                       # never its own window, the terminal host or Explorer

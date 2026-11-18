@@ -311,11 +311,16 @@ def test_a_chat_that_drops_reconnects_and_counts_the_messages(api, recording, mo
 @needs_ffmpeg
 def test_a_recording_that_drops_while_the_stream_is_live_is_reconnected_as_a_new_part(api, recording, monkeypatch):
     sw, procs = fast_watch(api, recording)
-    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: stop.wait(30) or 0)
+    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: (add(time.time(), "hello", "viewer"), stop.wait(30))[1] or 0)
     api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})
     wait_for(lambda: procs)
     wait_for(lambda: watches(api)[0]["status"] == "recording")
+    sw.rec_duration = lambda video: 200.0
+    assert api.call("POST", f"/api/streams/{watches(api)[0]['id']}/clip-now", {})[0] == 200          # the first clip makes the first project
     procs[0].ended = True                                                    # ffmpeg dies; the stream is still live
+    wait_for(lambda: len(procs) == 2 and watches(api)[0]["status"] == "recording" and watches(api)[0]["parts"][0]["name"] == watches(api)[0]["name"])
+    assert len(watches(api)[0]["parts"]) == 1                                # the second part has no clip yet, so no project yet
+    assert api.call("POST", f"/api/streams/{watches(api)[0]['id']}/clip-now", {})[0] == 200
     w = wait_for(lambda: next((x for x in watches(api) if len(x["parts"]) == 2), None))
     assert len(procs) == 2 and w["parts"][0]["project"] != w["parts"][1]["project"] and w["project"] == w["parts"][1]["project"]
     assert "(part 2)" in w["parts"][1]["name"]
@@ -334,7 +339,8 @@ def test_a_recording_that_ends_with_the_stream_is_not_restarted(api, recording, 
     live["on"] = False
     procs[0].ended = True
     w = wait_for(lambda: next((x for x in watches(api) if x["status"] == "stopped"), None))
-    assert w["message"] == "The stream ended." and len(procs) == 1 and len(w["parts"]) == 1
+    assert w["message"] == "The stream ended." and len(procs) == 1
+    assert len(w["parts"]) == 0 and w["project"] is None and api.app.store.all() == []           # no clip, so no empty project
 
 
 @needs_ffmpeg
@@ -491,10 +497,12 @@ def test_a_link_to_a_stream_that_already_ended_stops_with_a_clear_message(api, m
 @needs_ffmpeg
 def test_the_card_shows_the_recording_size_and_a_nearly_full_disk_stops_the_watch(api, recording, monkeypatch):
     sw, procs = fast_watch(api, recording)
-    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: stop.wait(30) or 0)
+    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: (add(time.time(), "hello", "viewer"), stop.wait(30))[1] or 0)
     api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})
     w = wait_for(lambda: next((x for x in watches(api) if x["status"] == "recording" and x["size"] > 0), None))
     assert w["size"] == recording.stat().st_size and w["free"] > 0
+    sw.rec_duration = lambda video: 200.0
+    assert api.call("POST", f"/api/streams/{w['id']}/clip-now", {})[0] == 200
     sw.min_free = 10 ** 18                                                   # pretend the disk is almost full
     w = wait_for(lambda: next((x for x in watches(api) if x["status"] == "stopped"), None))
     assert "protect your computer" in w["message"] and "kept" in w["message"] and w["project"]
@@ -605,7 +613,7 @@ def test_the_whole_stream_look_back_downloads_the_past_and_puts_its_moments_in_t
     assert len(vids) == 3 and all("before you joined" in m["time"] for m in vids)
     past = api.app.store.get(done["back"]["project"])
     assert past["title"].endswith("(before you joined)") and past["source"].endswith("past.mp4") and past["clips"]
-    assert any("loud moment" in c["title"] for c in past["clips"]) and not api.app.store.get(done["project"])["clips"]
+    assert any("loud moment" in c["title"] for c in past["clips"]) and done["project"] is None            # the live recording has no clip, so no project
     assert made[0].stopped and [f.name for f in made[0].files()] == ["past.mp4"]            # the raw halves were cleaned up
     api.call("POST", f"/api/streams/{done['id']}/stop", {})
 
@@ -618,7 +626,7 @@ def test_a_flagged_moment_from_the_past_is_clipped_into_the_past_project(api, re
     flagged = [m for m in done["moments"] if m["state"] == "flagged"]
     assert flagged and not api.app.store.get(done["back"]["project"])["clips"]
     assert api.call("POST", f"/api/streams/{done['id']}/moments/{flagged[0]['n']}/clip", {})[0] == 200
-    assert len(api.app.store.get(done["back"]["project"])["clips"]) == 1 and not api.app.store.get(done["project"])["clips"]
+    assert len(api.app.store.get(done["back"]["project"])["clips"]) == 1 and done["project"] is None
     api.call("POST", f"/api/streams/{done['id']}/stop", {})
 
 
@@ -728,7 +736,7 @@ def test_clips_are_exported_by_themselves_and_the_button_exports_the_rest(api, r
     sw.default_auto_export = True                                              # what the app does for a new watch
     code, w, _ = api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})
     assert code == 201 and w["auto_export"] is True
-    wait_for(lambda: next((x for x in watches(api) if x["status"] == "recording" and x["project"]), None))
+    wait_for(lambda: next((x for x in watches(api) if x["status"] == "recording"), None))
     wid = watches(api)[0]["id"]
     sw.rec_duration = lambda video: 200.0
     assert api.call("POST", f"/api/streams/{wid}/clip-now", {})[0] == 200
@@ -807,3 +815,45 @@ def test_the_downloader_can_be_updated_with_one_click(api, monkeypatch):
     monkeypatch.setattr(srv.subprocess, "run", lambda cmd, **kw: Bad())
     code, body, _ = api.call("POST", "/api/streams/update-downloader", {})
     assert code == 500 and "Couldn't update it" in body["error"]
+
+
+@needs_ffmpeg
+def test_a_watch_has_no_project_until_its_first_clip(api, recording, monkeypatch):
+    sw, procs = fast_watch(api, recording)
+    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: (add(time.time(), "hello", "viewer"), stop.wait(30))[1] or 0)
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})
+    w = wait_for(lambda: next((x for x in watches(api) if x["status"] == "recording"), None))
+    time.sleep(0.5)
+    assert w["project"] is None and w["parts"] == [] and api.app.store.all() == []        # recording, but nothing to show yet
+    sw.rec_duration = lambda video: 200.0
+    assert api.call("POST", f"/api/streams/{w['id']}/clip-now", {})[0] == 200
+    w = watches(api)[0]
+    p = api.app.store.get(w["project"])
+    assert len(api.app.store.all()) == 1 and len(w["parts"]) == 1 and w["parts"][0]["project"] == w["project"]
+    assert p["stream"] is True and len(p["clips"]) == 1 and p["duration"] == 200.0
+    api.call("POST", f"/api/streams/{w['id']}/stop", {})
+
+
+def test_a_recording_nobody_clipped_is_deleted_but_one_with_moments_to_look_at_is_kept(api):
+    sw = api.app.streams
+    work = api.app.store.root / "streams" / "w1"
+    work.mkdir(parents=True)
+    ts = work / "stream.ts"
+    ts.write_bytes(b"x" * 100)
+    (work / "moments.csv").write_text("x", encoding="utf-8")
+    sw._discard_recording({"cur": {"video": str(ts), "project": None}}, None)
+    assert not ts.exists() and not (work / "moments.csv").exists()
+    assert sw._clippable_later({"moments": [{"state": "flagged"}]}) and not sw._clippable_later({"moments": [{"state": "clipped"}]}) and not sw._clippable_later({"moments": []})
+
+
+def test_empty_stream_projects_from_older_versions_can_be_deleted_in_one_click(api):
+    store = api.app.store
+    def make(title, stream, clips):
+        p = store.create(title=title, source=None, url=None, settings={}, export={})
+        store.update(p["id"], lambda q: q.update(stream=stream, clips=[{"title": "a clip"}] * clips))
+        return p["id"]
+    empty, with_clip, mine = make("empty stream", True, 0), make("stream with a clip", True, 1), make("my own video", False, 0)
+    code, body, _ = api.call("POST", "/api/streams/clean-empty", {})
+    assert code == 200 and body == {"removed": 1}
+    assert store.get(empty) is None and store.get(with_clip) and store.get(mine)               # a video of your own is never touched
+    assert api.call("POST", "/api/streams/clean-empty", {})[1] == {"removed": 0}
