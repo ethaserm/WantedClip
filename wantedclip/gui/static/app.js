@@ -200,6 +200,8 @@ async function openSettings() {
         h('div', { class: 'linkrow' }, input, keep, save),
         h('div', { class: 'hint' }, 'Put your videos in a folder (for example one in your Google Drive, which shows up as the G: drive) and paste its full path here. Double-click "Auto Clip.bat" (or schedule it with "Schedule Auto Clip.bat") and it clips every video in it, then moves each finished video into a "done" folder inside it. Videos that were added in the last 2 minutes wait for the next run, in case they are still syncing. The finished clips go to the export folder above.'));
     })(),
+    s.public ? null : row('Network certificate problem?', 'If YouTube fails with "CERTIFICATE_VERIFY_FAILED" (some school, work and antivirus networks do this), turn this on: the app then allows YouTube even if this network\'s security certificate can\'t be checked. Only on a network you trust. Restart the app after changing it.',
+      toggle('', !!s.ignore_certs, async (v) => { try { await api('POST', '/api/settings', { ignore_certs: v }); toast(v ? 'On. Close the app and start it again.' : 'Off. Close the app and start it again.'); } catch (e) { toast(e.message, true); } })),
     s.public ? null : (() => {
       const sel = h('select', { 'aria-label': 'YouTube login' }, [['', 'None'], ['chrome', 'Chrome'], ['edge', 'Edge'], ['firefox', 'Firefox'], ['brave', 'Brave']].map(([v, t]) => h('option', { value: v }, t)));
       sel.value = s.cookies_browser || '';

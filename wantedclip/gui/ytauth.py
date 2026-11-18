@@ -57,7 +57,11 @@ def have_js_runtime() -> bool:
 def auth_options(store) -> tuple[dict, str]:
     """yt-dlp options (the JavaScript runtime, and the user's YouTube login if there is one), and a name for the login
     ("cookies.txt", a browser, or "")."""
-    opts: dict = {"js_runtimes": js_runtimes()}
+    # Use the computer's own list of trusted certificates (what the browser uses), not yt-dlp's built-in bundle: school and work networks and
+    # antivirus programs replace YouTube's certificate with their own, which the built-in bundle rejects ("CERTIFICATE_VERIFY_FAILED").
+    opts: dict = {"js_runtimes": js_runtimes(), "compat_opts": ["no-certifi"]}
+    if store.settings().get("ignore_certs"):                    # an explicit choice in Settings, for a network that cannot be made to work otherwise
+        opts["nocheckcertificate"] = True
     cookie_file = store.root / "cookies.txt"
     browser = store.settings().get("cookies_browser") or ""
     if cookie_file.is_file():           # an exported cookies.txt is the most reliable way to be "signed in"
@@ -99,9 +103,18 @@ def plain_error(raw) -> str:
     return BOILERPLATE.sub("", text).strip()
 
 
+CERTIFICATE = re.compile(r"certificate_verify_failed|certificate verify failed|self[- ]signed certificate|unable to get local issuer", re.I)
+CERTIFICATE_MESSAGE = ("This network (or an antivirus program) is replacing YouTube's security certificate, so the app does not trust the "
+                       "connection. The app uses Windows' own list of trusted certificates, which usually fixes it: close the app and start it "
+                       "again. If it still fails, try your phone's hotspot, or in Settings turn on \"Allow YouTube even if this network's "
+                       "certificate can't be checked\" (only on a network you trust).")
+
+
 def _download_message(raw: str, browser: str = "") -> str:
     text = plain_error(raw)
     low = text.lower()
+    if CERTIFICATE.search(text):
+        return CERTIFICATE_MESSAGE
     if NETWORK.search(text) and not re.search(r"sign in|age-restricted|private video", low):
         return ("Couldn't reach YouTube from this computer. Check the internet connection. A school or work network, a VPN or a firewall can block it: "
                 "try another network (your phone's hotspot works), then try again.")

@@ -149,3 +149,10 @@ def test_the_settings_window_saves_the_folder_and_the_number_of_clips(api, tmp_p
     assert api.call("POST", "/api/settings", {"autoclip_keep": 99})[1]["autoclip_keep"] == 10          # out of range: ignored
     assert api.call("POST", "/api/settings", {"autoclip_folder": ""})[1]["autoclip_folder"] == ""      # empty turns it off
     assert api.call("GET", "/api/status")[1]["autoclip_keep"] == 10
+
+
+def test_the_certificate_choice_can_be_switched_in_settings(api):
+    assert api.call("POST", "/api/settings", {"ignore_certs": True})[1]["ignore_certs"] is True
+    assert api.call("GET", "/api/status")[1]["ignore_certs"] is True
+    assert api.call("POST", "/api/settings", {"ignore_certs": "yes"})[1]["ignore_certs"] is True          # not a real on/off: ignored
+    assert api.call("POST", "/api/settings", {"ignore_certs": False})[1]["ignore_certs"] is False

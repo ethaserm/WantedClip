@@ -158,3 +158,16 @@ def test_yt_dlps_boilerplate_does_not_make_every_error_look_like_an_old_download
     assert "out of date" in real                                                                       # a real sign of an old downloader still says so
     assert plain_error("\x1b[0;31mERROR:\x1b[0m [youtube] x: boom" + tail) == "[youtube] x: boom"
     assert "age-restricted" in download_message("ERROR: [youtube] x: Sign in to confirm your age" + tail)             # a real age check is still explained as one
+
+
+def test_a_network_that_swaps_youtubes_certificate_is_explained_and_the_system_certificates_are_used(tmp_path):
+    from wantedclip.gui.store import Store
+    from wantedclip.gui.ytauth import CERTIFICATE_MESSAGE, auth_options, download_message
+    raw = ("ERROR: [youtube:search_url] query \"gta 6\" page 1: Unable to download API page: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+           "unable to get local issuer certificate (_ssl.c:1032) (caused by CertificateVerifyError(''))")
+    assert download_message(raw) == CERTIFICATE_MESSAGE and "phone's hotspot" in CERTIFICATE_MESSAGE and "Settings" in CERTIFICATE_MESSAGE
+    store = Store(tmp_path)
+    opts, _ = auth_options(store)
+    assert opts["compat_opts"] == ["no-certifi"] and "nocheckcertificate" not in opts                  # the computer's own trusted list, certificates still checked
+    store.save_settings({"ignore_certs": True})
+    assert auth_options(store)[0]["nocheckcertificate"] is True                                          # only when you chose it
