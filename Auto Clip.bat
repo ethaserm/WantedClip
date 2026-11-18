@@ -8,6 +8,7 @@ echo  Close the WantedClip app window first. This can take a while on a laptop.
 echo.
 call "%~dp0find_python.bat"
 if errorlevel 1 exit /b 1
+%PY% -m wantedclip.ytupdate
 %PY% -m wantedclip.autoclip %*
 echo.
 echo  Finished. The log is in autoclip\last-run.txt

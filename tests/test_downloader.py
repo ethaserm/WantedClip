@@ -333,3 +333,38 @@ def test_the_helper_installer_and_the_disguise_leave_file_names_alone():
     assert "SHASUMS256.txt" in bat and "Get-FileHash" in bat and "tools\\node.exe" in bat and "win-arm64" in bat and "ExecutionPolicy" not in bat
     assert "FILE_NAME" in (root / "wantedclip" / "gui" / "static" / "disguise.js").read_text(encoding="utf-8")
     assert "YouTube downloads helper" in (root / "wantedclip" / "gui" / "static" / "app.js").read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- the downloader keeps itself fresh
+
+def test_the_downloader_is_updated_at_most_once_a_day_and_never_blocks_the_app(tmp_path):
+    from wantedclip import ytupdate
+    calls = []
+
+    class R:
+        returncode = 0
+
+    def fake(cmd, **kw):
+        calls.append(cmd)
+        return R()
+    logs = []
+    assert ytupdate.update(tmp_path, run=fake, now=1000.0, log=logs.append) == "fresh"
+    assert calls[0][-6:-2] == ["install", "-U", "yt-dlp[default]", "--quiet"] or "yt-dlp[default]" in calls[0]
+    assert ytupdate.update(tmp_path, run=fake, now=1000.0 + 3600, log=logs.append) == "skipped" and len(calls) == 1       # checked an hour ago
+    assert ytupdate.update(tmp_path, run=fake, now=1000.0 + 21 * 3600, log=logs.append) == "fresh" and len(calls) == 2     # a day later
+    assert ytupdate.update(tmp_path, run=fake, now=1000.0 + 22 * 3600, force=True, log=logs.append) == "fresh" and len(calls) == 3
+
+    def offline(cmd, **kw):
+        raise OSError("no internet")
+    other = tmp_path / "other"
+    assert ytupdate.update(other, run=offline, now=5000.0, log=logs.append) == "failed" and any("Could not check" in x for x in logs)
+    assert ytupdate.update(other, run=offline, now=5000.0 + 3600, log=logs.append) == "skipped"                             # not again within 2 hours
+    assert ytupdate.due(other, now=5000.0 + 3 * 3600)                                                                       # but sooner than a day
+
+
+def test_the_launchers_look_for_a_newer_downloader_before_the_app_or_auto_clip_starts():
+    root = Path(__file__).resolve().parent.parent
+    start = (root / "Start WantedClip.bat").read_bytes().decode()
+    assert start.index("wantedclip.ytupdate") < start.index("-m wantedclip.gui") and "\r\n" in start
+    auto = (root / "Auto Clip.bat").read_bytes().decode()
+    assert auto.index("wantedclip.ytupdate") < auto.index("-m wantedclip.autoclip")

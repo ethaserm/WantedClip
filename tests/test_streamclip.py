@@ -696,3 +696,43 @@ def test_a_stopped_download_from_the_start_is_explained_in_plain_words():
     assert "would not give the early part" in sc.plain_past_error("ERROR: [youtube] abc: Requested format is not available")
     assert sc.plain_past_error("noise\nERROR: [youtube] abc: Something odd happened here") == "Something odd happened here"
     assert sc.plain_past_error("") == "No reason was given."
+
+
+def test_a_youtube_stream_is_tried_with_other_kinds_of_client_when_the_first_is_refused():
+    import yt_dlp
+    tried = []
+
+    class Y:
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=False):
+            clients = (self.opts.get("extractor_args") or {}).get("youtube", {}).get("player_client")
+            tried.append((clients, self.opts["format"]))
+            if clients != ["tv"]:
+                raise yt_dlp.utils.DownloadError("ERROR: [youtube] abc: Unable to extract nsig function" if clients is None else "other client failed")
+            return {"url": "https://example.test/live.m3u8", "title": "x"}
+    info = sc.resolve_live("https://www.youtube.com/watch?v=abc", 720, {}, ydl_class=Y)
+    assert info["url"].endswith("live.m3u8")
+    assert tried[0][0] is None and ["web_safari"] in [c for c, _ in tried]                      # the normal way first, then the other kinds of client
+    assert tried[-1][0] == ["tv"]
+    tried.clear()
+
+    class Never(Y):
+        def extract_info(self, url, download=False):
+            clients = (self.opts.get("extractor_args") or {}).get("youtube", {}).get("player_client")
+            tried.append(clients)
+            raise yt_dlp.utils.DownloadError("ERROR: first problem" if clients is None else "later problem")
+    with pytest.raises(RuntimeError) as e:
+        sc.resolve_live("https://www.youtube.com/watch?v=abc", 720, {}, ydl_class=Never)
+    assert "first problem" in str(e.value) and "later problem" not in str(e.value)               # the most useful error is the first one
+    tried.clear()
+    with pytest.raises(RuntimeError):
+        sc.resolve_live("https://www.twitch.tv/somebody", 720, {}, ydl_class=Never)
+    assert set(map(str, tried)) == {"None"}                                                     # Twitch has no such clients to try

@@ -69,7 +69,7 @@ def test_the_game_is_found_whichever_way_it_is_spelled():
 
 def test_settings_are_kept_within_sensible_limits():
     s = clean_settings({"min_viewers": -5, "max_auto": 99, "every": 1, "max_hours": 100, "keywords": "GTA 6, Rockstar", "on": True, "bogus": 1}, {})
-    assert (s["min_viewers"], s["max_auto"], s["every"], s["max_hours"]) == (0, 3, 3, 12) and s["keywords"] == "gta 6, rockstar" and s["on"] is True
+    assert (s["min_viewers"], s["max_auto"], s["every"], s["max_hours"]) == (0, 12, 3, 12) and s["keywords"] == "gta 6, rockstar" and s["on"] is True
     with pytest.raises(ValueError):
         clean_settings({"keywords": " , "}, {})
     with pytest.raises(ValueError):
@@ -363,3 +363,22 @@ def test_the_radar_through_the_page(api):
 def test_the_website_version_has_no_radar(tmp_path):
     app = srv.App(Store(tmp_path / "home"), password="pw", public=True)
     assert app.radar is None
+
+
+def test_by_default_a_watch_is_never_stopped_by_the_clock(radar):
+    assert radar.settings()["max_hours"] == 0 and radar.settings()["max_auto"] == 4
+    radar.check()
+    radar.clock_box["t"] += 500 * 3600                                                  # three weeks later and the stream is still watched
+    radar.check()
+    assert radar.streams.stopped == [] and not any("Stopped watching" in e["text"] for e in radar.events)
+    radar.save({"max_hours": 0, "max_auto": 12})
+    assert radar.settings()["max_auto"] == 12
+
+
+def test_a_watch_that_is_trying_again_still_counts_as_running(radar):
+    radar.check()
+    radar.streams.watches[0]["status"] = "retrying"
+    radar.clock_box["t"] += 10
+    radar.check()
+    assert "yt:aaa111" in radar.watching                                                # not forgotten, not started a second time
+    assert len(radar.streams.calls) == 1

@@ -51,6 +51,9 @@ if errorlevel 1 (
   set "FOC_AUTO="
 )
 
+rem YouTube changes every week or two and an old downloader stops recording streams: look for a newer one (at most once a day)
+%PY% -m wantedclip.ytupdate
+
 %PY% -m wantedclip.gui
 echo.
 pause

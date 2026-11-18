@@ -19,9 +19,10 @@ import urllib.request
 from pathlib import Path
 
 from .. import streamclip as sc
+from .streams import ACTIVE
 
-DEFAULTS = {"on": False, "keywords": "gta 6, gta vi, grand theft auto vi", "min_viewers": 500, "auto_watch": True, "max_auto": 2,
-            "every": 5, "max_hours": 4, "youtube": True, "twitch_id": "", "twitch_secret": "", "ntfy": "", "sensitivity": 75, "autoclip": 60}
+DEFAULTS = {"on": False, "keywords": "gta 6, gta vi, grand theft auto vi", "min_viewers": 500, "auto_watch": True, "max_auto": 4,
+            "every": 5, "max_hours": 0, "youtube": True, "twitch_id": "", "twitch_secret": "", "ntfy": "", "sensitivity": 75, "autoclip": 60}
 MIN_FREE_BYTES = 15 * 1024 ** 3             # the radar never starts a recording when the disk has less than this free
 SYNONYMS = ("gta 6", "gta vi", "gta6", "gtavi", "grand theft auto vi", "grand theft auto 6")      # one game, many spellings
 TWITCH_API = "https://api.twitch.tv/helix"
@@ -75,9 +76,9 @@ def clean_settings(body: dict, old: dict) -> dict:
         if isinstance(body.get(key), bool):
             s[key] = body[key]
     num("min_viewers", 0, 1_000_000)
-    num("max_auto", 1, 3)
+    num("max_auto", 1, 12)
     num("every", 3, 60)
-    num("max_hours", 1, 12)
+    num("max_hours", 0, 12)                       # 0 = never: a watch stops only when you stop it (or the stream ends)
     num("sensitivity", 50, 95)
     num("autoclip", 0, 100)
     if isinstance(body.get("keywords"), str):
@@ -416,16 +417,16 @@ class Radar:
 
     def _already_watched(self, item: dict) -> bool:
         return any(item["id"] and item["id"] in str(w.get("url", "")) or w.get("url") == item["url"] for w in self.streams.list()
-                   if w.get("status") in ("waiting", "recording", "stopping"))
+                   if w.get("status") in ACTIVE)
 
     def _is_active(self, wid: str) -> bool:
-        return any(w["id"] == wid and w["status"] in ("waiting", "recording", "stopping") for w in self.streams.list())
+        return any(w["id"] == wid and w["status"] in ACTIVE for w in self.streams.list())
 
     def _enforce_limits(self, s: dict) -> None:
         for key, info in list(self.watching.items()):
             if not self._is_active(info["wid"]):
                 self.watching.pop(key, None)
-            elif self.clock() - info["since"] > s["max_hours"] * 3600:
+            elif s["max_hours"] > 0 and self.clock() - info["since"] > s["max_hours"] * 3600:
                 try:
                     self.streams.stop(info["wid"])
                 except (KeyError, ValueError):

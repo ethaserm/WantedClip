@@ -1687,7 +1687,7 @@ function chatLine(w) {
   return h('div', { class: 'hint' }, w.status === 'recording' && c.state === 'connecting' ? 'Connecting to the chat ...' : `Chat: ${n.toLocaleString()} message${n === 1 ? '' : 's'} read`);
 }
 const LOOKBACKS = [[0, 'Off: only watch from now on'], [15, 'The last 15 minutes (quick)'], [60, 'The last hour (downloads the stream from its start first)'], [180, 'The last 3 hours (downloads the stream from its start first)'], [1000, 'The whole stream, from its very start (a big download)']];
-const STREAM_STATUS = { waiting: ['Waiting for it to go live...', ''], recording: ['Recording and watching chat', 'good'], stopping: ['Finishing up...', ''], stopped: ['Stopped', ''], error: ['Problem', 'bad'] };
+const STREAM_STATUS = { retrying: ['Could not record: trying again', 'bad'], waiting: ['Waiting for it to go live...', ''], recording: ['Recording and watching chat', 'good'], stopping: ['Finishing up...', ''], stopped: ['Stopped', ''], error: ['Problem', 'bad'] };
 /* ------------------------------------------------------------------ stream radar */
 // Looks for big live streams of a game (GTA 6 ...), tells you, and can start watching them by itself.
 function radarBeep() {
@@ -1745,8 +1745,8 @@ function radarCard() {
   const kw = text('Words to look for', 'keywords', 'Separated by commas. "gta 6" also finds GTA VI, GTA6 and Grand Theft Auto VI.');
   const minV = num('Alert me when at least this many are watching', 'min_viewers');
   const every = pick('Look every', 'every', [[3, '3 minutes'], [5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes']]);
-  const maxAuto = pick('Watch at once (by itself)', 'max_auto', [[1, '1 stream'], [2, '2 streams'], [3, '3 streams']], 'Leave room for one you add yourself.');
-  const hours = pick('Stop each watch after', 'max_hours', [[1, '1 hour'], [2, '2 hours'], [3, '3 hours'], [4, '4 hours'], [6, '6 hours'], [8, '8 hours']], 'Recordings are big (1 to 2.5 GB an hour).');
+  const maxAuto = pick('Watch at once (by itself)', 'max_auto', [[1, '1 stream'], [2, '2 streams'], [3, '3 streams'], [4, '4 streams'], [6, '6 streams'], [8, '8 streams'], [10, '10 streams'], [12, '12 streams']], 'You can watch up to 12 at once. Each recording takes disk space and some internet speed. Leave room for ones you add yourself.');
+  const hours = pick('Stop each watch after', 'max_hours', [[0, 'Never (until I stop it)'], [2, '2 hours'], [4, '4 hours'], [6, '6 hours'], [8, '8 hours'], [12, '12 hours']], 'Recordings are big (1 to 2.5 GB an hour). With Never, the watch stops only when you press Stop or the stream ends; it also stops by itself if the disk is almost full.');
   const autoOn = toggle('Start watching them by itself (record, find the moments, cut and export the clips)', true, (v) => save({ auto_watch: v }));
   const ntfy = text('Alerts on your phone (free, optional)', 'ntfy', 'Install the free "ntfy" app on your phone and subscribe to the same made-up name here, for example gtaradar-9f3k2x. Only the stream\'s title and link are sent.');
   const twId = text('Twitch Client ID', 'twitch_id', '');
@@ -1841,13 +1841,13 @@ function streamsView() {
   }
   function card(w) {
     const [text, kind] = STREAM_STATUS[w.status] || [w.status, ''];
-    const active = ['waiting', 'recording', 'stopping'].includes(w.status);
+    const active = ['waiting', 'recording', 'stopping', 'retrying'].includes(w.status);
     const mins = Math.floor(w.elapsed / 60);
     return h('div', { class: 'dl-item' },
       h('div', { class: 't' }, w.status === 'recording' ? h('span', { class: 'tag bad', style: { marginRight: '8px' } }, 'LIVE') : null, w.name),
       h('div', { class: 'u' }, w.url),
       h('div', {}, h('span', { class: 'tag ' + kind }, w.status === 'error' ? w.message : text), w.status === 'recording' ? h('span', { class: 'hint', style: { marginLeft: '10px' } }, `${mins} min watched · ${w.clips} clip${w.clips === 1 ? '' : 's'}`) : null),
-      (w.status === 'stopped' || w.status === 'waiting') && w.message && w.message !== text ? h('div', { class: 'hint' }, w.message) : null,
+      (w.status === 'stopped' || w.status === 'waiting' || w.status === 'retrying') && w.message && w.message !== text ? h('div', { class: w.status === 'retrying' ? 'hint warn' : 'hint', style: { overflowWrap: 'anywhere' } }, w.message) : null,
       w.size ? h('div', { class: 'hint' }, `Recording: ${(w.size / 1e9).toFixed(1)} GB on your computer` + (w.free ? ` · ${(w.free / 1e9).toFixed(0)} GB free` : '')) : null,
       backLine(w),
       chatLine(w),
@@ -1861,6 +1861,12 @@ function streamsView() {
         (w.project || (w.back && w.back.project)) && !w.auto_export ? h('button', { class: 'btn small', onclick: async () => { try { const r = await api('POST', `/api/streams/${w.id}/auto-export`, { on: true }); await load(); toast(r.queued ? `Exporting ${r.queued} clip${r.queued === 1 ? '' : 's'}. New clips will be exported by themselves.` : 'New clips will be exported by themselves.'); } catch (e) { toast(e.message, true); } } }, 'Export clips by themselves') : null,
         w.auto_export && (w.project || (w.back && w.back.project)) ? h('button', { class: 'btn small ghost', title: 'Stop exporting new clips by themselves', onclick: async () => { try { await api('POST', `/api/streams/${w.id}/auto-export`, { on: false }); await load(); } catch (e) { toast(e.message, true); } } }, 'Auto-export: on') : null,
         w.status === 'recording' ? h('button', { class: 'btn small', onclick: async () => { try { await api('POST', `/api/streams/${w.id}/clip-now`, {}); await load(); toast('Clipped the last 45 seconds.'); } catch (e) { toast(e.message, true); } } }, 'Clip now') : null,
+        w.status === 'retrying' ? h('button', { class: 'btn small primary', title: 'Updates the part of the app that opens YouTube streams (about a minute), then you start the app again', onclick: async (e) => {
+          e.target.disabled = true; e.target.textContent = 'Updating (about a minute)...';
+          try { const r = await api('POST', '/api/streams/update-downloader', {}); toast('Updated' + (r.version ? ' to ' + r.version : '') + '. Close the app window and start it again, then press Watch it.'); }
+          catch (err) { toast(err.message, true); }
+          e.target.disabled = false; e.target.textContent = 'Update the downloader';
+        } }, 'Update the downloader') : null,
         active ? h('button', { class: 'btn small', onclick: () => api('POST', `/api/streams/${w.id}/stop`, {}).then(load).catch((e) => toast(e.message, true)) }, 'Stop') : null,
         !active ? h('button', { class: 'btn small ghost danger', onclick: () => api('DELETE', `/api/streams/${w.id}`).then(load).catch((e) => toast(e.message, true)) }, icon('trash', 14), 'Remove') : null));
   }
@@ -1876,7 +1882,7 @@ function streamsView() {
   }
   root.append(...[
     h('div', { class: 'section-title' }, h('h2', {}, 'Streams')),
-    h('p', { class: 'hint' }, 'Add a channel and walk away. It waits for the channel to go live, records it, reads the chat, and clips the moments the chat goes wild, starting a little before each one. The clips appear as a project here, ready to export in your usual format. Keep the app open and the computer on. Up to 3 streams at once.'),
+    h('p', { class: 'hint' }, 'Add a channel and walk away. It waits for the channel to go live, records it, reads the chat, and clips the moments the chat goes wild, starting a little before each one. The clips appear as a project here, ready to export in your usual format. Keep the app open and the computer on. Up to 12 streams at once, and a watch carries on until you press Stop.'),
     lastStatus && lastStatus.chat_helper === false ? h('div', { class: 'card', style: { padding: '14px 16px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' } },
       h('div', { class: 'hint', style: { flex: '1 1 260px' } }, 'Optional one-time setup: Twitch chat needs a small free helper program. YouTube chat works without it.'),
       h('button', { class: 'btn small primary', onclick: async (e) => {

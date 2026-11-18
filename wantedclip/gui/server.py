@@ -848,6 +848,21 @@ class Handler(BaseHTTPRequestHandler):
         self.app._status = None
         self._json({"ok": True})
 
+    def h_streams_update_downloader(self, qs):
+        """One click to update yt-dlp (the part that opens YouTube streams) when YouTube changed and recordings fail."""
+        self._streams()
+        try:
+            r = subprocess.run([sys.executable, "-m", "pip", "install", "-U", "yt-dlp[default]"], capture_output=True, text=True, timeout=600, errors="replace")
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise ApiError(500, f"Couldn't update it: {e}")
+        if r.returncode != 0:
+            raise ApiError(500, "Couldn't update it: " + (r.stderr or r.stdout)[-300:])
+        try:
+            v = subprocess.run([sys.executable, "-c", "import yt_dlp; print(yt_dlp.version.__version__)"], capture_output=True, text=True, timeout=60).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            v = ""
+        self._json({"ok": True, "version": v})
+
     def h_streams_start(self, qs):
         st = self._streams()
         body = self._body()
@@ -1669,6 +1684,7 @@ ROUTES = [
     ("GET", re.compile(r"/api/streams"), Handler.h_streams_list),
     ("POST", re.compile(r"/api/streams"), Handler.h_streams_start),
     ("POST", re.compile(r"/api/streams/install-helper"), Handler.h_streams_install_helper),
+    ("POST", re.compile(r"/api/streams/update-downloader"), Handler.h_streams_update_downloader),
     ("POST", re.compile(rf"/api/streams/{PID}/stop"), Handler.h_stream_stop),
     ("POST", re.compile(rf"/api/streams/{PID}/clip-now"), Handler.h_stream_clip_now),
     ("POST", re.compile(rf"/api/streams/{PID}/export-all"), Handler.h_stream_export_all),

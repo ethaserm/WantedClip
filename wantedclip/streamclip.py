@@ -595,23 +595,31 @@ class _QuietLog:
     info = warning = error = debug
 
 
+YOUTUBE_CLIENTS = (None, ["web_safari"], ["tv"], ["mweb"], ["android_vr"])       # YouTube treats each kind of app differently: if one is refused, another often works
+
+
 def resolve_live(url: str, quality: int, extra: dict | None = None, ydl_class=None) -> dict:
-    """Ask yt-dlp how to open a live stream. Tries several format choices: YouTube changes what it offers, and a
-    too-strict request is what causes "Requested format is not available"."""
+    """Ask yt-dlp how to open a live stream. Tries several format choices (YouTube changes what it offers, and a too-strict request is
+    what causes "Requested format is not available") and, for YouTube, several kinds of client. The error raised is the FIRST one,
+    from the normal way of asking: it is the most useful when everything fails."""
     import yt_dlp
     cls = ydl_class or yt_dlp.YoutubeDL
-    last: Exception | None = None
-    for fmt in LIVE_FORMATS:
-        opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True, "socket_timeout": 30, "logger": _QuietLog(),
-                **(extra or {}), "format": fmt.format(q=quality)}
-        try:
-            with cls(opts) as y:
-                info = y.extract_info(url, download=False)
-            if info and (info.get("url") or info.get("requested_formats")):
-                return info
-        except yt_dlp.utils.DownloadError as e:
-            last = e
-    raise RuntimeError(str(last) if last else "No way to open this stream was found.")
+    first: Exception | None = None
+    youtube = bool(re.search(r"youtube\.com|youtu\.be", url))
+    for clients in (YOUTUBE_CLIENTS if youtube else (None,)):
+        for fmt in (LIVE_FORMATS if clients is None else LIVE_FORMATS[:2]):
+            opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True, "socket_timeout": 30, "logger": _QuietLog(),
+                    **(extra or {}), "format": fmt.format(q=quality)}
+            if clients:
+                opts["extractor_args"] = {**(opts.get("extractor_args") or {}), "youtube": {"player_client": clients}}
+            try:
+                with cls(opts) as y:
+                    info = y.extract_info(url, download=False)
+                if info and (info.get("url") or info.get("requested_formats")):
+                    return info
+            except yt_dlp.utils.DownloadError as e:
+                first = first or e
+    raise RuntimeError(str(first) if first else "No way to open this stream was found.")
 
 
 def ffmpeg_inputs(info: dict) -> list[str]:

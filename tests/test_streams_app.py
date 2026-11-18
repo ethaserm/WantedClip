@@ -165,9 +165,14 @@ def test_a_failed_recording_is_reported_not_crashed(api):
             pass
     sw.start_recorder = lambda url, work, quality, log: Dead()
     sw.find_recording = lambda work: None
+    sw.error_wait, sw.retry_cap = 0.05, 0.1
     code, w, _ = api.call("POST", "/api/streams", {"url": "https://www.twitch.tv/gone"})
-    done = wait_for(lambda: next((x for x in api.call("GET", "/api/streams")[1]["watches"] if x["status"] == "error"), None))
-    assert "private" in done["message"]
+    done = wait_for(lambda: next((x for x in api.call("GET", "/api/streams")[1]["watches"] if x["status"] == "retrying"), None))
+    assert "private" in done["message"] and "Trying again" in done["message"]                     # it does not give up: it says why and tries again
+    time.sleep(0.4)
+    assert next(x for x in api.call("GET", "/api/streams")[1]["watches"] if x["id"] == w["id"])["status"] == "retrying"
+    assert api.call("POST", f"/api/streams/{w['id']}/stop", {})[0] == 200                         # only YOU stop it
+    wait_for(lambda: next((x for x in api.call("GET", "/api/streams")[1]["watches"] if x["id"] == w["id"] and x["status"] == "stopped"), None))
 
 
 def test_the_chat_helper_can_be_installed_with_one_click(api, monkeypatch):
@@ -219,9 +224,12 @@ def test_a_watch_on_a_video_link_is_named_after_the_stream_and_open_errors_are_e
     def bad(url, work, quality, log):
         raise RuntimeError("ERROR: [youtube] abc: Requested format is not available")
     sw.start_recorder = bad
+    sw.error_wait, sw.retry_cap = 0.05, 0.1
     api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=zzz"})
-    err = wait_for(lambda: next((x for x in api.call("GET", "/api/streams")[1]["watches"] if x["status"] == "error"), None))
-    assert "Could not record the stream" in err["message"]
+    err = wait_for(lambda: next((x for x in api.call("GET", "/api/streams")[1]["watches"] if x["status"] == "retrying"), None))
+    assert "Could not record the stream" in err["message"] and "Requested format is not available" in err["message"]     # the real yt-dlp words are shown too
+    assert any("What yt-dlp said: [youtube] abc: Requested format is not available" in line for line in err["log"])
+    api.call("POST", f"/api/streams/{err['id']}/stop", {})
 
 
 def fast_watch(api, recording, live=lambda url: True):
@@ -330,7 +338,7 @@ def test_a_recording_that_ends_with_the_stream_is_not_restarted(api, recording, 
 
 
 @needs_ffmpeg
-def test_a_recording_that_keeps_dropping_gives_up_with_a_reason(api, recording, monkeypatch):
+def test_a_recording_that_keeps_dropping_is_never_given_up_on(api, recording, monkeypatch):
     sw, procs = fast_watch(api, recording)
     monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: stop.wait(30) or 0)
 
@@ -342,9 +350,14 @@ def test_a_recording_that_keeps_dropping_gives_up_with_a_reason(api, recording, 
         procs.append(p)
         return p
     sw.start_recorder = start
+    sw.retry_wait, sw.retry_cap = 0.02, 0.05
     api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})
-    w = wait_for(lambda: next((x for x in watches(api) if x["status"] == "error"), None))
-    assert "keeps dropping" in w["message"] and len(procs) == st.MAX_RETRIES + 1
+    w = wait_for(lambda: next((x for x in watches(api) if x["status"] == "retrying"), None))              # past the first few drops the card turns red ...
+    assert "Reconnecting" in w["message"]
+    wait_for(lambda: len(procs) > st.MAX_RETRIES + 4)                                                      # ... and it keeps on reconnecting
+    assert all(x["status"] != "error" for x in watches(api))
+    api.call("POST", f"/api/streams/{w['id']}/stop", {})
+    wait_for(lambda: next((x for x in watches(api) if x["status"] == "stopped"), None))
 
 
 @needs_ffmpeg
@@ -776,3 +789,21 @@ def test_the_last_part_of_a_recording_can_be_cut_out_without_re_encoding(tmp_pat
     assert "video" in kinds and "audio" in kinds
     with pytest.raises(RuntimeError):
         sc.trim_tail(tmp_path / "missing.mp4", 10.0)
+
+
+def test_the_downloader_can_be_updated_with_one_click(api, monkeypatch):
+    from wantedclip.gui import server as srv
+    calls = []
+
+    class R:
+        returncode, stdout, stderr = 0, "2026.11.1\n", ""
+    monkeypatch.setattr(srv.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or R())
+    code, body, _ = api.call("POST", "/api/streams/update-downloader", {})
+    assert code == 200 and body == {"ok": True, "version": "2026.11.1"}
+    assert calls[0][-3:] == ["install", "-U", "yt-dlp[default]"]
+
+    class Bad:
+        returncode, stdout, stderr = 1, "", "ERROR: No matching distribution"
+    monkeypatch.setattr(srv.subprocess, "run", lambda cmd, **kw: Bad())
+    code, body, _ = api.call("POST", "/api/streams/update-downloader", {})
+    assert code == 500 and "Couldn't update it" in body["error"]

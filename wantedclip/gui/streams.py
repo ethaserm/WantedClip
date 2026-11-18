@@ -17,12 +17,13 @@ from .. import streamclip as sc
 from ..action import loudness_per_second
 from ..highlights import Clip
 
-MAX_WATCHES = 3
+MAX_WATCHES = 12            # streams watched at once (each recording copies the stream as it is: light on the processor, heavy on disk and network)
+ACTIVE = ("waiting", "recording", "stopping", "retrying")        # a watch in one of these states is still running
 MIN_FREE_BYTES = 2 * 1024 ** 3     # a recording is stopped when the disk has less than this left
 HLS_MINUTES = 15            # a normal rewind of a live stream reaches back about this far; more needs the download from the start
 WHOLE_STREAM = 1000        # the look back value (minutes) that means "from the very start of the stream"
 MAX_MISSED_MOMENTS = 40    # how many moments a whole-stream look back keeps (the strongest)
-MAX_RETRIES = 5            # how many times in a row a dropped recording is reconnected before giving up
+MAX_RETRIES = 5            # after this many drops in a row the card turns red ("Trying again"); it still never gives up by itself
 
 
 def channel_name(url: str) -> str:
@@ -65,7 +66,8 @@ class StreamWatches:
         self.chat_retry = (5.0, 60.0)                 # first and longest wait before the chat reconnects
         self.min_free = MIN_FREE_BYTES
         self.default_auto_export = True                 # new watches export their clips by themselves unless told not to
-        self.retry_wait = 10.0                        # wait before a dropped recording is reconnected
+        self.retry_wait = 10.0                        # wait before a dropped recording is reconnected (longer each time, up to retry_cap)
+        self.error_wait, self.retry_cap = 20.0, 300.0     # a stream that cannot be opened is tried again after error_wait x the number of failures
         self.rec_duration = sc.probe_duration
         self.clock = time.time
         self.sleep = time.sleep
@@ -85,7 +87,7 @@ class StreamWatches:
 
     def active_count(self) -> int:
         with self._lock:
-            return sum(1 for w in self._watches.values() if w["status"] in ("waiting", "recording", "stopping"))
+            return sum(1 for w in self._watches.values() if w["status"] in ACTIVE)
 
     def start(self, url: str, *, name: str = "", sensitivity: int = 75, autoclip: int = 60, buildup: int = 15,
               auto_export: bool = False, quality: int = 720, lookback: int = 0) -> dict:
@@ -106,7 +108,7 @@ class StreamWatches:
 
     def stop(self, wid: str) -> None:
         w = self._get(wid)
-        if w["status"] in ("waiting", "recording"):
+        if w["status"] in ("waiting", "recording", "retrying"):
             w["status"], w["message"] = "stopping", "Finishing up..."
         w["stop"].set()
 
@@ -157,7 +159,7 @@ class StreamWatches:
 
     def remove(self, wid: str) -> None:
         w = self._get(wid)
-        if w["status"] in ("waiting", "recording", "stopping"):
+        if w["status"] in ACTIVE:
             raise ValueError("Stop it first.")
         with self._lock:
             self._watches.pop(wid, None)
@@ -292,28 +294,35 @@ class StreamWatches:
         return False
 
     def _run(self, w: dict) -> None:
+        """Watch until YOU press Stop (or the stream is over, for a link to one stream). A recording that cannot be opened, or that keeps
+        dropping, is tried again and again, waiting a little longer each time (up to 5 minutes), and says why on the card."""
         part, failures = 0, 0
         how = "stopped"
         try:
             while not w["stop"].is_set():
                 if not self._wait_live(w):
                     break
-                part += 1
                 began = time.time()
-                how = self._record_part(w, part)
-                if how in ("stopped", "ended", "error"):
+                how = self._record_part(w, part + 1)
+                if how == "error":                                                  # could not be opened at all: no new part was made
+                    failures += 1
+                    wait = min(self.retry_cap, self.error_wait * failures)
+                    reason = w["message"]
+                    w["status"], w["message"] = "retrying", f"{reason} Trying again in {int(wait)} s ({failures})."
+                    self._sleep_until(w, wait)
+                    continue
+                part += 1
+                if how in ("stopped", "ended"):
                     break
                 failures = failures + 1 if time.time() - began < 120 else 1       # "dropped": the recording stopped but the stream is still live
-                if failures > MAX_RETRIES:
-                    w["status"], w["message"] = "error", "The recording keeps dropping, so the watch gave up. " + (w["log"][-1] if w["log"] else "")
-                    how = "error"
-                    break
-                w["status"], w["message"] = "waiting", f"The recording dropped. Reconnecting (try {failures} of {MAX_RETRIES}) ..."
-                self._sleep_until(w, self.retry_wait)
+                wait = min(self.retry_cap, self.retry_wait * min(failures, 30))
+                w["status"], w["message"] = "retrying" if failures > MAX_RETRIES else "waiting", (
+                    f"The recording dropped. Reconnecting in {int(wait)} s (try {failures}) ...")
+                self._sleep_until(w, wait)
                 if not w["stop"].is_set() and not self._still_live(w):                # it ended while we were reconnecting
                     how = "ended"
                     break
-            if w["status"] in ("waiting", "recording", "stopping"):
+            if w["status"] in ACTIVE:
                 if how == "ended":
                     w["status"], w["message"] = "stopped", "The stream ended."
                 else:
@@ -339,11 +348,12 @@ class StreamWatches:
                     rec = self.start_recorder(w["url"], work, w["quality"], lambda t: self._log(w, t))
             except Exception as e:  # noqa: BLE001 - yt-dlp could not open the stream
                 from .ytauth import download_message
+                raw = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR:", "").strip()
                 reason = download_message(str(e), "")[:300]
-                self._log(w, "Could not record: " + reason)
+                self._log(w, "Could not record. What yt-dlp said: " + raw[:500])
                 if part > 1:
                     return "dropped"
-                w["status"], w["message"] = "error", "Could not record the stream. " + reason
+                w["status"], w["message"] = "error", f"Could not record the stream. {reason} (yt-dlp said: {raw[:160]})"
                 return "error"
             if w.get("auto_name") and getattr(rec, "title", ""):
                 w["name"] = rec.title[:60]
