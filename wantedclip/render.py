@@ -41,6 +41,7 @@ class RenderOptions:
     end_text: str = ""             # the words of the end card
     sound: str = "keep"            # keep | low | off: what happens to the video's own sound (off + music = only your music)
     title_text: str = ""           # shown for the whole clip in place of the hook line (e.g. the video's name)
+    sfx: list | None = None        # sound effects to mix in: [(path of the sound file, seconds into the exported clip, gain 0..1)]
 
 
 @dataclass
@@ -131,11 +132,12 @@ def _with_audio_fade(graph: str | None, has_audio: bool, fade: bool, dur: float)
 
 
 def _audio_graph(pieces: list[tuple[float, float]], clip_start: float, tightened: bool, has_audio: bool,
-                 normalize: bool, music_volume: int | None, dur: float, sound: str = "keep") -> str | None:
+                 normalize: bool, music_volume: int | None, dur: float, sound: str = "keep", sfx=None) -> str | None:
     """The ffmpeg filter graph for the sound (ending in [aout]), or None when it can be used as it is.
 
     Input 1 is the source video (limited to this clip), input 2 the music track if there is one.
-    Pieces are joined with tiny fades so cuts don't click; music is ducked while someone speaks."""
+    Pieces are joined with tiny fades so cuts don't click; music is ducked while someone speaks.
+    sfx: [(input number, seconds into the clip, gain)] sound effects, each delayed to its moment and mixed over everything else."""
     parts: list[str] = []
     speech = None
     if sound == "off":                      # the video's own sound is dropped: only the music (if any) is left
@@ -175,6 +177,28 @@ def _audio_graph(pieces: list[tuple[float, float]], clip_start: float, tightened
             parts.append("[mus]anull[aout]")
     elif speech:
         parts.append(f"[{speech}]anull[aout]")
+    if sfx:
+        if parts:                                           # the sound built above becomes the base the effects are laid over
+            parts[-1] = parts[-1][: parts[-1].rindex("[aout]")] + "[base]"
+            base = "[base]"
+        elif has_audio:                                     # the original sound as it is
+            base = "[1:a:0]"
+        else:
+            base = None
+        ins = []
+        if base:
+            parts.append(f"{base}apad,atrim=0:{dur:.3f},asetpts=PTS-STARTPTS[bs]")
+            ins.append("[bs]")
+        for k, (idx, at, gain) in enumerate(sfx):
+            ms = int(round(max(0.0, at) * 1000))
+            # every input is padded to the length of the clip, so none ends early (when one ends, amix would turn the others up)
+            parts.append(f"[{idx}:a:0]aresample=48000,aformat=channel_layouts=stereo,adelay={ms}|{ms},volume={gain:.3f},"
+                         f"apad,atrim=0:{dur:.3f},asetpts=PTS-STARTPTS[fx{k}]")
+            ins.append(f"[fx{k}]")
+        if len(ins) == 1:
+            parts.append(f"{ins[0]}anull[aout]")
+        else:
+            parts.append("".join(ins) + f"amix=inputs={len(ins)}:duration=first:dropout_transition=0,volume={len(ins)},alimiter=limit=0.95[aout]")
     return ";".join(parts) if parts else None
 
 
@@ -322,10 +346,15 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
     music = opts.music if opts.music and Path(opts.music).is_file() else None
     if music:
         enc_cmd += ["-stream_loop", "-1", "-i", str(Path(music).resolve())]
+    sfx_files = [(p, at, g) for p, at, g in (opts.sfx or []) if Path(p).is_file() and at < dur - 0.05]
+    for p, _at, _g in sfx_files:
+        enc_cmd += ["-i", str(Path(p).resolve())]
+    first_sfx = 2 + (1 if music else 0)                    # the effects' inputs come after the video (0 and 1) and the music
+    sfx_in = [(first_sfx + k, at, g) for k, (_p, at, g) in enumerate(sfx_files)]
     sound_off = opts.sound == "off"
     graph = _audio_graph(pieces, clip.start, tightened, info.has_audio, opts.normalize,
-                         opts.music_volume if music else None, dur, opts.sound)
-    graph = _with_audio_fade(graph, (info.has_audio and not sound_off) or bool(music), opts.fade == "on", dur)
+                         opts.music_volume if music else None, dur, opts.sound, sfx=sfx_in)
+    graph = _with_audio_fade(graph, (info.has_audio and not sound_off) or bool(music) or bool(sfx_in), opts.fade == "on", dur)
     if graph:
         enc_cmd += ["-filter_complex", graph, "-map", "0:v:0", "-map", "[aout]"]
     elif sound_off or (tightened and not info.has_audio):

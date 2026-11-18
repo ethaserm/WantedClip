@@ -48,6 +48,7 @@ from ..tighten import caption_timeline
 from . import addons, jobs
 from . import radar as radar_mod
 from . import selfcheck
+from .. import sfx as sfx_mod
 from . import streams as streams_mod
 from .fetcher import Fetcher, QUALITIES
 from .ytauth import RUNTIMES, find_runtime
@@ -622,6 +623,81 @@ class Handler(BaseHTTPRequestHandler):
 
     def h_brand_get(self, qs):
         self._json(self._brand_info())
+
+    # -- sound effects: built-in ones made by the app, and sounds you add
+    def _sfx_dirs(self):
+        return self.app.store.brand_dir / "sfx", self.app.store.brand_dir / "sfx_custom"
+
+    def _sfx_custom(self) -> list[str]:
+        d = self._sfx_dirs()[1]
+        return sorted(f.name for f in d.iterdir() if f.is_file()) if d.is_dir() else []
+
+    def h_sfx_list(self, qs):
+        self._json({"library": [{"name": k, "label": v} for k, v in sfx_mod.LIBRARY.items()], "custom": self._sfx_custom()})
+
+    def h_sfx_upload(self, qs):
+        """Add a sound of your own (a short sound file) to the effects you can pick."""
+        name = sfx_mod.custom_name((qs.get("name") or ["sound"])[0])
+        if Path(name).suffix.lower() not in sfx_mod.CUSTOM_TYPES:
+            raise ApiError(400, "Use a sound file: mp3, wav, m4a, aac, ogg or flac.")
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            raise ApiError(400, "Empty upload.")
+        if length > sfx_mod.MAX_CUSTOM_BYTES or (self.app.max_upload and length > self.app.max_upload):
+            self.close_connection = True
+            raise ApiError(413, f"That sound is too big (the limit is {sfx_mod.MAX_CUSTOM_BYTES // (1024 * 1024)} MB). Effects are short.")
+        d = self._sfx_dirs()[1]
+        d.mkdir(parents=True, exist_ok=True)
+        dest = d / name
+        tmp = d / (name + ".part")
+        left = length
+        with open(tmp, "wb") as fh:
+            while left > 0:
+                chunk = self.rfile.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                fh.write(chunk)
+                left -= len(chunk)
+        if left > 0:
+            tmp.unlink(missing_ok=True)
+            raise ApiError(400, "The upload was cut off. Try again.")
+        seconds = probe_audio(tmp)
+        if seconds is None or seconds <= 0:
+            tmp.unlink(missing_ok=True)
+            raise ApiError(400, "That doesn't look like a sound file.")
+        if seconds > 15:
+            tmp.unlink(missing_ok=True)
+            raise ApiError(400, f"That sound is {seconds:.0f} seconds long. Sound effects should be under 15 seconds (use Background music for songs).")
+        os.replace(tmp, dest)
+        self._json({"name": "custom:" + name, "library": [{"name": k, "label": v} for k, v in sfx_mod.LIBRARY.items()], "custom": self._sfx_custom()}, 201)
+
+    def h_sfx_delete(self, qs):
+        name = sfx_mod.custom_name((qs.get("name") or [""])[0])
+        (self._sfx_dirs()[1] / name).unlink(missing_ok=True)
+        self._json({"library": [{"name": k, "label": v} for k, v in sfx_mod.LIBRARY.items()], "custom": self._sfx_custom()})
+
+    def h_media_sfx(self, qs, name):
+        """A built-in effect as a sound file, for the little play button."""
+        if name not in sfx_mod.LIBRARY:
+            raise ApiError(404, "No such sound.")
+        self._send_file(sfx_mod.ensure(self._sfx_dirs()[0], name), "audio/wav", cache="private, max-age=3600")
+
+    def h_media_sfx_custom(self, qs, name):
+        f = self._sfx_dirs()[1] / sfx_mod.custom_name(name)
+        if not f.is_file():
+            raise ApiError(404, "No such sound.")
+        self._send_file(f, cache="private, max-age=60")
+
+    def h_clip_sfx(self, qs, pid, idx):
+        """Save the list of sound effects of one clip ([{name, at, vol}]). They are mixed in when the clip is exported."""
+        p = self._project(pid)
+        i = self._clip_index(p, idx)
+        if p["clips"][i].get("render") in ("queued", "rendering"):
+            raise ApiError(409, "That clip is being exported. Wait for it to finish, then change its sound effects.")
+        c = p["clips"][i]
+        items = sfx_mod.clean_items(self._body().get("items"), float(c["end"]) - float(c["start"]), set(self._sfx_custom()))
+        self.app.store.update(pid, lambda q: q["clips"][i].update(sfx=items) if items else q["clips"][i].pop("sfx", None))
+        self._json(self.app.serialize(self.app.store.get(pid))["clips"][i])
 
     def h_music_post(self, qs):
         """Upload the background music track (one track, shared by every project)."""
@@ -1723,6 +1799,12 @@ ROUTES = [
     ("POST", re.compile(r"/api/youtube/cancel"), Handler.h_yt_cancel),
     ("GET", re.compile(rf"/api/projects/{PID}/youtube"), Handler.h_yt_plan),
     ("POST", re.compile(rf"/api/projects/{PID}/youtube"), Handler.h_yt_upload),
+    ("GET", re.compile(r"/api/sfx"), Handler.h_sfx_list),
+    ("POST", re.compile(r"/api/sfx"), Handler.h_sfx_upload),
+    ("DELETE", re.compile(r"/api/sfx"), Handler.h_sfx_delete),
+    ("GET", re.compile(r"/media/sfx/([a-z]{1,20})"), Handler.h_media_sfx),
+    ("GET", re.compile(r"/media/sfxc/([A-Za-z0-9._-]{1,60})"), Handler.h_media_sfx_custom),
+    ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)/sfx"), Handler.h_clip_sfx),
     ("GET", re.compile(r"/api/brand"), Handler.h_brand_get),
     ("POST", re.compile(r"/api/music"), Handler.h_music_post),
     ("DELETE", re.compile(r"/api/music"), Handler.h_music_delete),

@@ -592,6 +592,10 @@ class Manager:
                     if style:
                         clip_music = str(automusic.ensure_track(self.store.brand_dir / "auto", style))
                         log(f"  music: built-in {style} track")
+                from .. import sfx as sfx_mod
+                effects = sfx_mod.resolve(mine.get("sfx"), self.store.brand_dir / "sfx", self.store.brand_dir / "sfx_custom")
+                if effects:
+                    log(f"  sound effects: {len(effects)}")
                 res = pipeline.render_clips(
                     src, info, spoken, clips, str(out), [idx], reframe=(mine.get("reframe") or exp["reframe"]),
                     size=output_size(exp.get("res", "1080"), exp.get("format", "vertical")),
@@ -603,7 +607,7 @@ class Manager:
                     zoom=exp.get("zoom", "off"), backdrop=exp.get("backdrop", "black"),
                     grade=exp.get("grade", "off"), fade=exp.get("fade", "off"),
                     ending=exp.get("ending", "off"), end_text=exp.get("end_text", ""),
-                    title_text=screen_title(exp, p.get("title", "")), sound=exp.get("sound", "keep"))[0]
+                    title_text=screen_title(exp, p.get("title", "")), sound=exp.get("sound", "keep"), sfx=effects or None)[0]
             except Cancelled:
                 raise
             except (Exception, SystemExit) as e:  # noqa: BLE001 - one bad clip shouldn't stop the rest

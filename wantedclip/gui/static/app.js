@@ -1381,6 +1381,58 @@ function projectView(pid) {
         h('button', { class: 'btn small primary', onclick: () => saveCaps({ text: capArea.value }) }, icon('check', 14), 'Save captions'),
         h('button', { class: 'btn small ghost', onclick: () => saveCaps({ reset: true }) }, icon('refresh', 14), 'Reset')));
     capEdit.addEventListener('toggle', () => { if (capEdit.open && !capLoaded) { capLoaded = true; loadCaps(); } });
+    // sound effects: pick a sound and a moment; the export mixes it in
+    const sfxList = h('div'), sfxSel = h('select', { 'aria-label': 'Sound effect' });
+    let sfxInfo = null, sfxKey = null, preview = null;
+    const sfxAt = h('input', { type: 'text', value: '0:00.0', 'aria-label': 'Moment in the clip', title: 'Minutes and seconds into the exported clip, like 0:03.5', style: { width: '84px' } });
+    const sfxVol = h('select', { 'aria-label': 'Volume' }, [[100, 'Loud'], [70, 'Medium'], [40, 'Quiet']].map(([v, t]) => h('option', { value: v }, t)));
+    sfxVol.value = '70';
+    const sfxName = (n) => (n.startsWith('custom:') ? 'Mine: ' + n.slice(7) : ((sfxInfo && (sfxInfo.library.find((x) => x.name === n) || {}).label) || n).split(' (')[0]);
+    const sfxUrl = (n) => (n.startsWith('custom:') ? mediaUrl('/media/sfxc/' + n.slice(7)) : mediaUrl('/media/sfx/' + n));
+    const sfxPlay = (n) => { try { if (preview) preview.pause(); preview = new Audio(sfxUrl(n)); preview.play().catch(() => toast('Could not play it here.', true)); } catch (e) { /* no sound */ } };
+    const sfxSave = async (items) => {
+      try {
+        p.clips[idx] = await api('POST', `/api/projects/${pid}/clips/${idx}/sfx`, { items });
+        update(); toast('Saved. Export the clip again to put the sound in the video.');
+      } catch (err) { toast(err.message, true); }
+    };
+    const fillSfxSel = () => {
+      if (!sfxInfo) return;
+      const keep = sfxSel.value;
+      fill(sfxSel, sfxInfo.library.map((x) => h('option', { value: x.name }, x.label)), sfxInfo.custom.map((f) => h('option', { value: 'custom:' + f }, 'Mine: ' + f)));
+      if (keep) sfxSel.value = keep;
+    };
+    const sfxFile = h('input', { type: 'file', accept: 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac', style: { display: 'none' } });
+    sfxFile.addEventListener('change', async () => {
+      const f = sfxFile.files[0]; sfxFile.value = '';
+      if (!f) return;
+      try {
+        const r = await fetch('/api/sfx?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'X-Token': TOKEN }, body: f });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || `Upload failed (${r.status})`);
+        sfxInfo = d; fillSfxSel(); sfxSel.value = d.name; toast('Added. Pick it from the list.');
+      } catch (err) { toast(err.message, true); }
+    });
+    const sfxBox = h('details', { class: 'why' }, h('summary', {}, 'Sound effects'),
+      h('div', { class: 'hint', style: { margin: '6px 0' } }, 'Pick a sound and the moment it should play, then press Add. Play the exported video, pause where you want the sound, and press "Use the video\'s time". Export the clip again to put the sounds in.'),
+      sfxList,
+      h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginTop: '8px' } },
+        sfxSel,
+        h('button', { class: 'btn small ghost', title: 'Listen to it', onclick: () => sfxSel.value && sfxPlay(sfxSel.value) }, icon('play', 13), 'Listen'),
+        h('span', { class: 'hint', style: { margin: 0 } }, 'at'), sfxAt,
+        h('button', { class: 'btn small ghost', title: 'Use the time the video above is paused at', onclick: () => { const v = phone.querySelector('video'); if (v) sfxAt.value = fmtClock(v.currentTime); else toast('Export the clip first, then pause its video where you want the sound.', true); } }, 'Use the video\'s time'),
+        sfxVol,
+        h('button', { class: 'btn small primary', onclick: () => {
+          const at = parseClock(sfxAt.value);
+          if (at == null) return toast('Write the moment like 0:03.5', true);
+          if (!sfxSel.value) return toast('Pick a sound first.', true);
+          sfxSave([...((get() || {}).sfx || []), { name: sfxSel.value, at, vol: Number(sfxVol.value) }]);
+        } }, icon('check', 14), 'Add'),
+        h('button', { class: 'btn small ghost', onclick: () => sfxFile.click() }, icon('upload', 13), 'Add my own sound'), sfxFile));
+    const summarySfx = sfxBox.querySelector('summary');
+    sfxBox.addEventListener('toggle', async () => {
+      if (sfxBox.open && !sfxInfo) { try { sfxInfo = await api('GET', '/api/sfx'); fillSfxSel(); update(); } catch (err) { toast(err.message, true); } }
+    });
     // description + hashtags to paste when posting
     const postSel = h('select', { 'aria-label': 'Platform' }, POST_PLATFORMS.map(([v, t]) => h('option', { value: v }, t)));
     postSel.value = 'shorts';
@@ -1532,6 +1584,17 @@ function projectView(pid) {
             : h('span', { class: 'hint' }, 'Export the clip to get a cover image.'));
       }
 
+      // sound effects
+      const skey = JSON.stringify(c.sfx || []) + (sfxInfo ? '1' : '0');
+      if (sfxKey !== skey) {
+        sfxKey = skey;
+        summarySfx.textContent = (c.sfx || []).length ? `Sound effects (${c.sfx.length})` : 'Sound effects';
+        fill(sfxList, (c.sfx || []).map((e, n) => h('div', { class: 'moment' },
+          h('b', {}, sfxName(e.name)), h('span', { class: 'hint', style: { margin: 0 } }, `at ${fmtClock(e.at)} · ${e.vol}%`),
+          h('button', { class: 'btn small ghost', onclick: () => sfxPlay(e.name) }, icon('play', 13)),
+          h('button', { class: 'btn small ghost danger', 'aria-label': 'Remove this sound', onclick: () => sfxSave(c.sfx.filter((_, k) => k !== n)) }, icon('trash', 13)))));
+      }
+
       // post text
       const post = c.post || {};
       const pkey = JSON.stringify(post);
@@ -1565,7 +1628,7 @@ function projectView(pid) {
           h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'Start'), startIn),
           h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'End'), endIn),
           h('div', { class: 'tf', style: { width: '240px' } }, h('div', { class: 'lab' }, 'Layout'), layoutSel)),
-        why, capEdit, postBox, extras, tags, errEl, actions));
+        why, capEdit, sfxBox, postBox, extras, tags, errEl, actions));
     return { root, update };
   }
 
