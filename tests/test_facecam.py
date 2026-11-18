@@ -99,7 +99,7 @@ def make_video(path, seconds=4):
 
 
 @needs_ffmpeg
-def test_the_plan_finds_the_facecam_or_falls_back_to_the_whole_screen(tmp_path):
+def test_the_plan_finds_the_facecam_or_falls_back_to_following_the_player(tmp_path):
     v = tmp_path / "g.mp4"
     make_video(v)
     info = probe(str(v))
@@ -109,8 +109,8 @@ def test_the_plan_finds_the_facecam_or_falls_back_to_the_whole_screen(tmp_path):
     assert plan.mode == "facecam" and plan.box and plan.face_coverage > 0.9 and any("facecam found" in x for x in logs)
     assert plan_reframe(str(v), info, 0.0, 3.0, 30, (1080, 1920), "facecam_up", Detector(face)).mode == "facecam_up"
     none = plan_reframe(str(v), info, 0.0, 3.0, 30, (1080, 1920), "facecam", Detector(None), log=logs.append)
-    assert none.mode == "letterbox" and any("no facecam found" in x for x in logs)                      # nobody in the corner: the whole screen
-    assert plan_reframe(str(v), info, 0.0, 3.0, 30, (1080, 1920), "facecam", None).mode == "letterbox"      # no face finder on this computer
+    assert none.mode == "action" and any("no facecam found" in x and "following the player" in x for x in logs)      # nobody in the corner: follow the player
+    assert plan_reframe(str(v), info, 0.0, 3.0, 30, (1080, 1920), "facecam", None).mode == "action"      # no face finder on this computer
     wide = plan_reframe(str(v), info, 0.0, 3.0, 30, (1920, 1080), "facecam", Detector(face))
     assert wide.mode == "letterbox"                                                                      # a wide output has no room to stack panels
 
@@ -151,7 +151,7 @@ def test_the_app_offers_it_and_still_exports_when_there_is_no_face_finder_or_no_
     assert api.app.store.get(pid)["export"]["reframe"] == "facecam"
     api.call("POST", f"/api/projects/{pid}/export", {"indexes": [0]})
     p = api.wait(pid, lambda q: q["clips"][0].get("render") in ("done", "error") and q["status"] == "ready", timeout=120)
-    assert p["clips"][0]["render"] == "done" and p["clips"][0]["layout"] in ("letterbox", "facecam")      # the test video has no corner face: the whole screen
+    assert p["clips"][0]["render"] == "done" and p["clips"][0]["layout"] in ("action", "facecam")      # the test video has no corner face: the player is followed
     assert api.call("POST", f"/api/projects/{pid}/export-settings", {"reframe": "facecam_up"})[1]["export"]["reframe"] == "facecam_up"
 
 

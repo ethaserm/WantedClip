@@ -209,3 +209,7 @@ def test_the_crop_follows_movement_when_there_is_no_face(tmp_path):
                     "-pix_fmt", "yuv420p", str(still)], check=True)
     calm = plan_reframe(str(still), probe(str(still)), 0.0, 4.0, 15, (1080, 1920), "action", None, log=lambda *_: None)
     assert abs(float(calm.x0.mean()) - (320 - calm.cw) / 2) < 3             # nothing moves: it stays in the middle
+    player = plan_reframe(str(out), info, 0.0, 8.0, 15, (1080, 1920), "player", None, log=lambda *_: None)
+    centred = (320 - player.cw) / 2
+    assert player.mode == "action" and centred - 5 < np.mean(player.x0[30:]) < np.mean(plan.x0[30:])       # "follow the player" stays closer to the middle than "follow the action"
+    assert abs(np.mean(player.x0[30:]) - centred) < 0.5 * abs(np.mean(plan.x0[30:]) - centred) + 3

@@ -115,8 +115,11 @@ def sample_faces(src: str, info: VideoInfo, start: float, dur: float, detector: 
     return out
 
 
+PLAYER_LEAN = 0.8          # "follow the player": how strongly the crop stays near the middle of the screen (the character of a third-person game sits there)
+
+
 def sample_motion_focus(src: str, info: VideoInfo, start: float, dur: float, axis: str = "x",
-                        sample_fps: float = 4.0, width: int = 96):
+                        sample_fps: float = 4.0, width: int = 96, lean: float = 0.35):
     """Where the action is, ~4x/second: the centre of whatever moves, in source pixels along `axis`.
 
     For gameplay and trailers (no talking face). The middle of the screen is favoured a little because the player's
@@ -155,7 +158,7 @@ def sample_motion_focus(src: str, info: VideoInfo, start: float, dur: float, axi
             out.append((i / sample_fps, None))
             continue
         centroid = float((w * coords).sum() / w.sum())
-        c = 0.65 * centroid + 0.35 * mid                    # lean toward the middle of the screen
+        c = (1.0 - lean) * centroid + lean * mid            # lean toward the middle of the screen
         out.append((i / sample_fps, (c + 0.5) / n_axis * full))
     return out
 
@@ -250,8 +253,8 @@ class CropPlan:
     box: tuple | None = None   # the streamer's facecam in source pixels (x0, y0, x1, y1), for the facecam layouts
 
 
-def _action_plan(src, info, start, dur, fps, n, cw, ch, cx0, cy0, axis) -> CropPlan:
-    targets = sample_motion_focus(src, info, start, dur, axis)
+def _action_plan(src, info, start, dur, fps, n, cw, ch, cx0, cy0, axis, lean: float = 0.35) -> CropPlan:
+    targets = sample_motion_focus(src, info, start, dur, axis, lean=lean)
     coverage = sum(1 for _, c in targets if c is not None) / max(1, len(targets))
     if axis == "x":
         path = smooth_path(targets, n, fps, cw, cw / 2, info.width - cw / 2, info.width / 2)
@@ -342,8 +345,11 @@ def plan_reframe(src: str, info: VideoInfo, start: float, dur: float, fps: int, 
             return CropPlan("letterbox", cw, ch, static.x0, static.y0)
         found = facecam_box(sample_faces(src, info, start, dur, detector), info.width, info.height) if detector is not None else None
         if not found:
-            log("    no facecam found (a small face that stays in one place) -> whole-screen layout")
-            return CropPlan("letterbox", cw, ch, static.x0, static.y0)
+            log("    no facecam found (a small face that stays in one place) -> following the player instead")
+            if info.width - cw < 4 and info.height - ch < 4:
+                return static
+            axis = "x" if info.width - cw >= info.height - ch else "y"
+            return _action_plan(src, info, start, dur, fps, n, cw, ch, cx0, cy0, axis, lean=PLAYER_LEAN)
         box = found[0]
         try:                                                    # look at one frame to snap the box to the overlay's real border
             from .media import grab_frame
@@ -357,8 +363,8 @@ def plan_reframe(src: str, info: VideoInfo, start: float, dur: float, fps: int, 
     if mode == "center" or (info.width - cw < 4 and info.height - ch < 4):
         return static
     axis = "x" if info.width - cw >= info.height - ch else "y"
-    if mode == "action":
-        return _action_plan(src, info, start, dur, fps, n, cw, ch, cx0, cy0, axis)
+    if mode in ("action", "player"):
+        return _action_plan(src, info, start, dur, fps, n, cw, ch, cx0, cy0, axis, lean=PLAYER_LEAN if mode == "player" else 0.35)
     if detector is None:  # asked for face tracking but no detector could be loaded
         return CropPlan("fit", cw, ch, static.x0, static.y0)
 

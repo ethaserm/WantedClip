@@ -95,6 +95,7 @@ def video_label(name: str, max_chars: int = 32) -> str:
     "Grand Theft Auto VI Trailer 1 | Rockstar Games [4K]" -> "GTA VI Trailer 1". Empty when there is no real name."""
     t = re.sub(r"\.(mp4|mkv|mov|webm|avi|m4v)$", "", str(name or "").strip(), flags=re.I)
     t = re.sub(r"[_]+", " ", t)
+    t = re.sub(r"\(\s*(?:part\s*\d+|before you joined)\s*\)", " ", t, flags=re.I)         # "(part 3)" of a stream recording is for you, not for viewers
     t = _NOISE_BRACKETS.sub(" ", t)
     t = EMOJI.sub("", t)
     t = re.split(r"\s+[|\u2013\u2014\u2022]\s+|\s+-\s+(?=[A-Z])", t)[0] if len(t) > max_chars else t

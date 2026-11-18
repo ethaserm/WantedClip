@@ -378,7 +378,7 @@ function toggle(label, checked, onChange) {
   input.addEventListener('change', () => onChange(input.checked));
   return h('label', { class: 'toggle' }, input, h('span', { class: 'sw' }), label);
 }
-const REFRAMES = [['auto', 'Auto (follow the face)'], ['face', 'Always follow the face'], ['action', 'Follow the action (gameplay, trailers)'], ['center', 'Center crop'], ['fit', 'Blurred background'], ['letterbox', 'Whole screen on black, title on top'], ['squash', 'Squeezed to fit: whole screen stretched tall (Jynxi style)'], ['facecam', 'Game on top, streamer\'s face in its own box below'], ['facecam_up', 'Streamer\'s face on top, game below']];
+const REFRAMES = [['auto', 'Auto (follow the face)'], ['face', 'Always follow the face'], ['action', 'Follow the action (gameplay, trailers)'], ['player', 'Follow the player: stays near the middle (third-person games)'], ['center', 'Center crop'], ['fit', 'Blurred background'], ['letterbox', 'Whole screen on black, title on top'], ['squash', 'Squeezed to fit: whole screen stretched tall (Jynxi style)'], ['facecam', 'Game on top, streamer\'s face in its own box below'], ['facecam_up', 'Streamer\'s face on top, game below']];
 const BACKDROPS = [['black', 'Black'], ['blur', 'Blurred picture']];
 const GRADES = [['off', 'Original colours'], ['vivid', 'Vivid'], ['punchy', 'Punchy (contrast and sharper)'], ['cinematic', 'Cinematic'], ['warm', 'Warm'], ['cool', 'Cool'], ['vintage', 'Vintage'], ['bw', 'Black and white']];
 const TITLE_MODES = [['video', 'The video\'s name, all clip (like "GTA VI Trailer 1")'], ['hook', 'A hook line, first 3 seconds']];
@@ -1920,7 +1920,7 @@ function formatCard() {
       h('div', { class: 'opts' },
         make('Framing', 'reframe', REFRAMES, false),
         make('Captions', 'caption_style', CAPTION_DEFS.map(([v, t]) => [v, t]), true),
-        make('Title', 'title_mode', TITLE_MODES, true),
+        make('Title', 'title_mode', [['video', 'The streamer\'s name, all clip'], ['hook', 'A line from what they say, first 3 seconds'], ['none', 'No title']], true),
         make('Shape', 'format', FORMATS, true))),
   };
 }

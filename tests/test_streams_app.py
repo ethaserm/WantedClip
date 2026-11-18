@@ -862,9 +862,9 @@ def test_empty_stream_projects_from_older_versions_can_be_deleted_in_one_click(a
 def test_the_clips_of_a_stream_take_the_format_you_chose(api):
     sw = api.app.streams
     store = api.app.store
-    assert api.call("GET", "/api/status")[1]["stream_format"] == {"reframe": "action"}          # as before until you choose
+    assert api.call("GET", "/api/status")[1]["stream_format"] == {"reframe": "facecam"}          # game on top, the streamer's face below, until you choose
     p = sw._make_project({"name": "x"}, "/nowhere.ts", "x")
-    assert store.get(p)["export"]["reframe"] == "action" and store.get(p)["settings"]["reframe"] == "action"
+    assert store.get(p)["export"]["reframe"] == "facecam" and store.get(p)["settings"]["reframe"] == "facecam"
     code, body, _ = api.call("POST", "/api/settings", {"stream_format": {"reframe": "squash", "caption_style": "minimal", "title_mode": "hook", "format": "square", "res": "480", "junk": 1}})
     assert code == 200 and body["stream_format"] == {"reframe": "squash", "caption_style": "minimal", "title_mode": "hook", "format": "square"}
     assert api.call("GET", "/api/status")[1]["stream_format"] == body["stream_format"]
@@ -873,7 +873,7 @@ def test_the_clips_of_a_stream_take_the_format_you_chose(api):
     assert q["export"]["caption_style"] == "minimal" and q["export"]["title_mode"] == "hook" and q["export"]["format"] == "square"
     assert q["export"]["res"] == store.settings()["res"]                                      # what was not chosen follows the Settings
     api.call("POST", "/api/settings", {"stream_format": {"reframe": "nonsense", "caption_style": "none"}})
-    assert api.call("GET", "/api/status")[1]["stream_format"] == {"reframe": "action", "caption_style": "none"}      # a bad framing falls back; the rest is dropped
+    assert api.call("GET", "/api/status")[1]["stream_format"] == {"reframe": "facecam", "caption_style": "none"}      # a bad framing falls back; the rest is dropped
 
 
 def test_changing_the_format_also_changes_the_projects_of_the_streams_being_watched_now(api):
@@ -887,7 +887,7 @@ def test_changing_the_format_also_changes_the_projects_of_the_streams_being_watc
     api.call("POST", "/api/settings", {"stream_format": {"reframe": "facecam", "format": "portrait"}})
     assert store.get(watched)["export"]["reframe"] == "facecam" and store.get(watched)["export"]["format"] == "portrait"
     assert store.get(watched)["settings"]["reframe"] == "facecam"
-    assert store.get(ended)["export"]["reframe"] == "action" and store.get(mine)["export"]["reframe"] == "face"      # only running streams, never your own videos
+    assert store.get(ended)["export"]["reframe"] == "facecam" and store.get(mine)["export"]["reframe"] == "face"      # only running streams, never your own videos
 
 
 def _bare_watch():
@@ -930,3 +930,32 @@ def test_a_recording_that_drops_while_the_check_fails_is_reconnected_not_ended(a
     w = wait_for(lambda: len(procs) == 2 and next((x for x in watches(api) if x["status"] == "recording"), None))
     assert w["status"] == "recording" and len(procs) == 2                                # recording again, not "The stream ended."
     api.call("POST", f"/api/streams/{w['id']}/stop", {})
+
+
+def test_the_title_of_a_stream_clip_has_no_part_number_and_can_be_switched_off(api):
+    from wantedclip.titles import video_label
+    assert video_label("Typical Gamer (part 3)") == "Typical Gamer" and video_label("TGG (before you joined)") == "TGG"
+    assert video_label("GTA VI Trailer 1 (Part 12)") == "GTA VI Trailer 1"
+    sw, store = api.app.streams, api.app.store
+    api.call("POST", "/api/settings", {"stream_format": {"reframe": "facecam", "title_mode": "none"}})
+    p = store.get(sw._make_project({"name": "x"}, "/nowhere.ts", "Typical Gamer (part 3)"))
+    assert p["export"]["hook"] is False and p["export"]["title_mode"] == "hook"                      # no title line at all
+    api.call("POST", "/api/settings", {"stream_format": {"reframe": "facecam", "title_mode": "video"}})
+    p = store.get(sw._make_project({"name": "x"}, "/nowhere.ts", "Typical Gamer (part 3)"))
+    from wantedclip.gui.store import screen_title
+    assert p["export"]["hook"] is True and screen_title(p["export"], p["title"]) == "Typical Gamer"
+    api.call("POST", "/api/settings", {"stream_format": {"reframe": "facecam", "title_mode": "hook"}})
+    p = store.get(sw._make_project({"name": "x"}, "/nowhere.ts", "x"))
+    assert p["export"]["hook"] is True and p["export"]["title_mode"] == "hook"
+
+
+def test_stream_clips_get_a_title_line_from_what_is_said_or_the_channel_name(api):
+    store, jobs = api.app.store, api.app.manager
+    p = store.create(title="Typical Gamer (part 3)", source=None, url=None, settings={}, export={})
+    pid = p["id"]
+    store.update(pid, lambda q: q.update(stream=True, clips=[
+        {"start": 10.0, "end": 40.0, "hook": ""}, {"start": 50.0, "end": 80.0, "hook": ""}, {"start": 90.0, "end": 120.0, "hook": "Already has one"}]))
+    words = [{"w": w, "s": 11.0 + i * 0.4, "e": 11.3 + i * 0.4} for i, w in enumerate("Bro look at that insane car jump right there".split())]
+    jobs._stream_hooks(pid, store.get(pid), [0, 1, 2], words)
+    clips = store.get(pid)["clips"]
+    assert clips[0]["hook"].startswith("Bro look at that") and clips[1]["hook"] == "Typical Gamer" and clips[2]["hook"] == "Already has one"

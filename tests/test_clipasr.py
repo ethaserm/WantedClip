@@ -79,7 +79,7 @@ def test_exporting_a_stream_clip_makes_its_captions_first_and_never_blocks_the_e
     monkeypatch.setattr(clipasr, "words_for_range", fake_words)
     assert api.call("POST", f"/api/projects/{pid}/export", {"indexes": [0]})[0] == 200
     p = api.wait(pid, lambda q: q["clips"][0].get("render") in ("done", "error") and q["status"] == "ready", timeout=120)
-    assert p["clips"][0]["render"] == "done" and p["clips"][0]["asr"] == [5.0, 25.0] and calls == [(5.0, 25.0, "base")]
+    assert p["clips"][0]["render"] == "done" and p["clips"][0]["asr"] == [5.0, 25.0] and calls == [(5.0, 25.0, "small")]
     saved = json.loads((api.app.store.dir(pid) / "transcript.json").read_text(encoding="utf-8"))["words"]
     assert [x["w"] for x in saved] == ["that", "was", "insane"] and saved[0]["s"] == 7.0
     api.call("POST", f"/api/projects/{pid}/export", {"indexes": [0]})                               # exporting again does not listen again

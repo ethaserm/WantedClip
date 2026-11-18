@@ -17,12 +17,12 @@ from ..highlights import Clip
 from ..llm import LLMError, make_llm
 from .. import notes
 from ..posttext import write_post_text_with_fallbacks, rule_based_post, write_post_text
-from ..titles import clip_text, polish_text
+from ..titles import clip_text, polish_text, video_label
 from .. import moments
 from ..media import make_thumb, probe
 from ..transcript_edit import merge_override
 from ..pipeline import Cancelled
-from ..presets import NEEDS_FACES, output_size
+from ..presets import NEEDS_FACES, WHISPER, output_size
 from .store import Store, export_subfolder_name, render_signature, screen_title
 from .ytauth import ONE_PIECE, auth_options, download_message, is_join_error  # noqa: F401  (download_message is re-exported)
 
@@ -512,14 +512,36 @@ class Manager:
                       message=f"Listening to clip {k + 1} of {len(indexes)} for captions (first time takes a little longer)...")
             try:
                 start, end = float(c["start"]), float(c["end"])
-                words = clipasr.words_for_range(src, start, end, out, model=s.get("whisper", "base"), language=s.get("language") or None,
-                                                device=os.environ.get("WANTEDCLIP_DEVICE", "auto"), hints=speech_hints(s.get("vocabulary", ""), p.get("title", "")), log=log)
+                model = s.get("whisper", "base")
+                if model not in WHISPER or WHISPER.index(model) < WHISPER.index("small"):
+                    model = "small"                                # game sound and a shouting streamer: the "base" model hears far too much wrong
+                words = clipasr.words_for_range(src, start, end, out, model=model, language=s.get("language") or None,
+                                                device=os.environ.get("WANTEDCLIP_DEVICE", "auto"), hints=speech_hints(s.get("vocabulary", ""), video_label(p.get("title", ""))), log=log)
                 with self.store.lock:
                     clipasr.save_transcript(out / "transcript.json", words, start, end)
                 self.store.update(pid, lambda q, idx=idx, a=start, b=end: q["clips"][idx].update(asr=[a, b]))
                 log(f"  captions: {len(words)} words in clip {k + 1}")
             except (SystemExit, Exception) as e:  # noqa: BLE001 - no captions is better than no clip
                 log(f"! Could not make captions for clip {k + 1}: {e}. It is exported without them.")
+
+    def _stream_hooks(self, pid: str, p: dict, indexes: list[int], words: list[dict]) -> None:
+        """Give each stream clip that has no title line one: the strongest opening phrase of what is said in it, or the channel's name
+        when nobody speaks. (The clips of a stream are cut by chat speed, so nothing has written a title for them yet.)"""
+        from ..titles import clip_text, make_hook, video_label
+        fallback = video_label(p.get("title", ""))
+        found = {}
+        for idx in indexes:
+            c = p["clips"][idx]
+            if (c.get("hook") or "").strip():
+                continue
+            text = clip_text(words, float(c["start"]), float(c["end"]))
+            units = [u for u in re.split(r"(?<=[.!?])\s+", text) if len(u.split()) >= 3]
+            found[idx] = make_hook(units) or fallback
+        if found:
+            def apply(q):
+                for idx, hook in found.items():
+                    q["clips"][idx]["hook"] = hook
+            self.store.update(pid, apply)
 
     def _render(self, pid: str, indexes: list[int], ev: threading.Event) -> None:
         def log(text: str) -> None:
@@ -533,6 +555,9 @@ class Manager:
         if p.get("stream") and exp.get("caption_style", "none") != "none":      # clips of a stream have no transcript yet: listen to just these clips
             self._caption_stream_clips(pid, p, indexes, src, ev, log)
         words = json.loads((out / "transcript.json").read_text(encoding="utf-8"))["words"]
+        if p.get("stream") and exp.get("hook") and (exp.get("title_mode") or "hook") == "hook":
+            self._stream_hooks(pid, p, indexes, words)                           # a title line for stream clips, from what is said in them
+            p = self.store.get(pid) or p
         def give_ids(q):  # projects made by older versions have no clip ids yet
             used = {c["uid"] for c in q["clips"] if c.get("uid")}
             nxt = max(used, default=0) + 1

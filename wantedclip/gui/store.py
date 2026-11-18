@@ -22,7 +22,7 @@ DEFAULTS = {
     "caption_style": "pop", "reframe": "auto", "hook": True, "auto_render": True, "res": "1080",
     "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "grade": "off", "fade": "off", "ending": "loop", "sound": "keep", "auto_music": "auto", "title_mode": "video", "end_text": "", "normalize": False, "music": False, "music_volume": 20, "cookies_browser": "", "export_folder": "", "export_subfolder": "", "export_day_start": "", "pick": "auto",
     "autoclip_folder": "", "autoclip_keep": 8, "ignore_certs": False,
-    "stream_format": {"reframe": "action"},
+    "stream_format": {"reframe": "facecam"},
     "groq_key": "",
 }
 

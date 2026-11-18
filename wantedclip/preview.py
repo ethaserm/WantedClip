@@ -42,7 +42,7 @@ def frame_for_layout(frame: np.ndarray, size: tuple[int, int], mode: str, detect
         found = facecam_box([(0.0, detector.detect(frame))], fw, fh) if detector is not None and out_w <= 0.7 * out_h else None
         if found:
             return _compose_facecam(frame, out_w, out_h, found[0], mode == "facecam_up")
-        return _compose_letterbox(frame, out_w, out_h, backdrop)
+        mode = "player"                                      # no facecam: the exporter follows the player, which sits near the middle
     if mode == "fit":
         return _compose_fit(frame, out_w, out_h)
     x0, y0 = (fw - cw) // 2, (fh - ch) // 2

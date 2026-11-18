@@ -276,11 +276,21 @@ def clean_stream_format(d) -> dict:
     """How the clips of a stream look: the framing always (default "follow the action"), and the caption style, the shape and the
     title only when they were chosen; what is not chosen follows the Settings."""
     d = d if isinstance(d, dict) else {}
-    out = {"reframe": d.get("reframe") if d.get("reframe") in REFRAMES else "action"}
-    for key, allowed in (("caption_style", CAPTION_STYLES), ("format", FORMATS), ("title_mode", TITLE_MODES)):
+    out = {"reframe": d.get("reframe") if d.get("reframe") in REFRAMES else "facecam"}
+    for key, allowed in (("caption_style", CAPTION_STYLES), ("format", FORMATS), ("title_mode", TITLE_MODES + ("none",))):
         if d.get(key) in allowed:
             out[key] = d[key]
     return out
+
+
+def stream_options(fmt: dict) -> dict:
+    """The stream format as export settings: "no title" is the title line switched off."""
+    o = dict(fmt)
+    if o.get("title_mode") == "none":
+        o["title_mode"], o["hook"] = "hook", False
+    elif "title_mode" in o:
+        o["hook"] = True
+    return o
 
 
 def export_from(s: dict) -> dict:
