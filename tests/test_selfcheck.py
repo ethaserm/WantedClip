@@ -178,3 +178,46 @@ def test_the_page_can_run_the_check_and_defaults_to_the_biggest_live_stream(app)
         assert call({"url": "not a link"})[0] == 400
     finally:
         server.shutdown()
+
+
+# ---------------------------------------------------------------- did the app stop by itself?
+
+def test_the_crash_log_is_read_and_explained(tmp_path):
+    assert sc.check_crashes(tmp_path) is None                                             # no log yet
+    log = tmp_path / "crash.log"
+    log.write_text("--- started 2026-11-18 09:00:00 ---\n--- stopped cleanly ---\n--- started 2026-11-18 10:00:00 ---\n", encoding="utf-8")
+    assert sc.check_crashes(tmp_path)["state"] == "ok"                                   # the current run is still going
+    log.write_text("".join(f"--- started 2026-11-18 0{i}:00:00 ---\n" for i in range(5)), encoding="utf-8")
+    r = sc.check_crashes(tmp_path)
+    assert r["state"] == "warn" and "4 times" in r["detail"]                              # four starts that never said they stopped
+    log.write_text("--- started 2026-11-18 09:00:00 ---\nWindows fatal exception: access violation\n\nThread 0x1 (most recent call first):\n  File \"ctranslate2\", line 5\n--- started 2026-11-18 09:05:00 ---\n", encoding="utf-8")
+    r = sc.check_crashes(tmp_path)
+    assert r["state"] == "bad" and "access violation" in r["detail"] and "ctranslate2" in r["detail"]
+    log.write_text("--- started x ---\nUNCAUGHT error in thread stream-ab12 at 09:01:02:\nTraceback...\nValueError: boom\n--- started y ---\n", encoding="utf-8")
+    assert sc.check_crashes(tmp_path)["state"] == "bad"
+
+
+def test_the_app_writes_a_crash_log_with_starts_stops_and_thread_errors(tmp_path):
+    import threading
+    from wantedclip.gui import server as srv
+    original = threading.excepthook
+    try:
+        fh = srv._start_crash_log(tmp_path)
+        t = threading.Thread(target=lambda: 1 / 0, name="a-broken-watch")
+        t.start()
+        t.join()
+        srv._crash_note(fh, "--- stopped cleanly ---")
+        text = (tmp_path / "crash.log").read_text(encoding="utf-8")
+        assert text.startswith("--- started ") and "UNCAUGHT error in thread a-broken-watch" in text and "ZeroDivisionError" in text and text.rstrip().endswith("--- stopped cleanly ---")
+    finally:
+        threading.excepthook = original
+        import faulthandler
+        faulthandler.disable()
+        fh.close()
+
+
+def test_the_launcher_starts_the_app_again_when_it_stops_by_itself():
+    from pathlib import Path
+    start = (Path(__file__).resolve().parent.parent / "Start WantedClip.bat").read_bytes().decode()
+    assert ":run\r\n%PY% -m wantedclip.gui %FOC_ARGS%\r\nif errorlevel 1" in start and "goto run" in start and "LSS 40" in start     # restarts, but not for ever
+    assert "timeout /t 5" in start and "crash.log" in start and start.rstrip().endswith("pause")

@@ -1931,6 +1931,36 @@ def _already_running(port: int) -> bool:
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
+def _crash_note(fh, text: str) -> None:
+    if fh is not None:
+        try:
+            fh.write(text + "\n")
+            fh.flush()
+        except (OSError, ValueError):
+            pass
+
+
+def _start_crash_log(root):
+    """crash.log in your WantedClip folder: a line each time the app starts and stops, any uncaught error from a background thread, and,
+    if the program itself crashes (not just an error), the stack at that moment. "Check my setup" reads it."""
+    try:
+        import faulthandler
+        fh = open(Path(root) / "crash.log", "a", buffering=1, encoding="utf-8", errors="replace")
+        fh.write(f"--- started {time.strftime('%Y-%m-%d %H:%M:%S')} ---\n")
+        faulthandler.enable(file=fh, all_threads=True)
+    except Exception:  # noqa: BLE001 - a log must never stop the app
+        return None
+
+    def thread_error(args):
+        if args.exc_type is SystemExit:
+            return
+        _crash_note(fh, f"UNCAUGHT error in thread {getattr(args.thread, 'name', '?')} at {time.strftime('%H:%M:%S')}:\n"
+                        + "".join(traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback))[-1500:])
+        traceback.print_exception(args.exc_type, args.exc_value, args.exc_traceback)
+    threading.excepthook = thread_error
+    return fh
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="wantedclip.gui", description="Open the WantedClip app.")
     ap.add_argument("--port", type=int, default=8795)
@@ -1957,6 +1987,7 @@ def main(argv: list[str] | None = None) -> None:
     except ValueError:
         max_mb = None
     app = App(password=password, public=not local, max_upload_mb=max_mb)
+    crash_log = _start_crash_log(app.store.root)
     server = None
     for port in (range(args.port, args.port + 20) if local else [args.port]):  # a website must use its port
         try:
@@ -1995,3 +2026,4 @@ def main(argv: list[str] | None = None) -> None:
         pass
     finally:
         server.server_close()
+        _crash_note(crash_log, "--- stopped cleanly ---")

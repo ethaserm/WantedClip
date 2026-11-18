@@ -58,7 +58,19 @@ if /i "%~1"=="startup" set "FOC_ARGS=--no-browser"
 
 %PY% -m wantedclip.ytupdate
 
+set "FOC_TRIES=0"
+:run
 %PY% -m wantedclip.gui %FOC_ARGS%
+if errorlevel 1 (
+  set /a FOC_TRIES+=1
+  if %FOC_TRIES% LSS 40 (
+    echo.
+    echo  WantedClip stopped unexpectedly ^(that was number %FOC_TRIES%^). Starting it again in 5 seconds; it picks the streams up where they were.
+    echo  What went wrong is written to crash.log in your WantedClip folder.
+    timeout /t 5 /nobreak >nul
+    goto run
+  )
+)
 echo.
 if /i "%~1"=="startup" exit /b
 pause

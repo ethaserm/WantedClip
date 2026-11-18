@@ -224,6 +224,28 @@ def check_power(app) -> dict | None:
                 "Streams tab → \"Keep watching with the lid closed\" (keep it plugged in and not in a bag: it gets warm).")
 
 
+def check_crashes(root: Path) -> dict | None:
+    """Did the app stop by itself? crash.log has a line when it starts and when it stops cleanly (see server._start_crash_log)."""
+    try:
+        text = (Path(root) / "crash.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    runs = re.split(r"(?m)^--- started ", text)[1:]
+    if not runs:
+        return None
+    last = runs[-1]
+    fatal = [r for r in runs if re.search(r"Fatal Python error|Windows fatal exception|UNCAUGHT error", r)]
+    unclean = sum(1 for r in runs[:-1] if "--- stopped cleanly ---" not in r)           # every earlier start that did not end cleanly (a closed window counts too)
+    if fatal:
+        tail = re.sub(r"\s+", " ", fatal[-1])[-400:]
+        return _row("crash", "Did the app stop by itself?", "bad", f"Yes: it stopped with an error ({len(fatal)} time{'s' if len(fatal) != 1 else ''}). Last one: {tail}",
+                    "Send this report: it names the cause. The app restarts by itself when started with Start WantedClip.bat.")
+    if unclean >= 3:
+        return _row("crash", "Did the app stop by itself?", "warn", f"It did not stop cleanly {unclean} times in the past (closing the black window or switching the computer off counts too).",
+                    "If you did not close it yourself, send this report.")
+    return _row("crash", "Did the app stop by itself?", "ok", "No crashes recorded.")
+
+
 def check_radar(app) -> dict | None:
     r = getattr(app, "radar", None)
     if r is None:
@@ -249,7 +271,7 @@ def run_checks(app, url: str = "") -> list[dict]:
     target = url.strip() or ZOO
     steps = [check_ffmpeg, check_parts, check_downloader, check_js, check_internet, lambda: check_open(target, extra),
              lambda: check_disk(app.store.root), lambda: check_whisper(str(settings.get("whisper") or "base")), check_faces,
-             lambda: check_folders(settings), lambda: check_account(app), lambda: check_power(app), lambda: check_radar(app)]
+             lambda: check_folders(settings), lambda: check_account(app), lambda: check_power(app), lambda: check_crashes(app.store.root), lambda: check_radar(app)]
     rows: list[dict] = []
     for step in steps:
         try:

@@ -1951,7 +1951,16 @@ function streamsView() {
     const r = await Notification.requestPermission();
     toast(r === 'granted' ? 'You will get a notification when a clip is made.' : 'Notifications are off.');
   } }, 'Notify me');
-  async function load() { try { watches = (await api('GET', '/api/streams')).watches; paint(); } catch (e) { fill(list, h('div', { class: 'err' }, icon('alert', 22), h('div', {}, e.message))); } }
+  let lost = 0;
+  async function load() {
+    try { watches = (await api('GET', '/api/streams')).watches; if (lost) { lost = 0; summary.style.color = ''; } paint(); }
+    catch (e) {
+      if (/fetch|network|load failed/i.test(e.message)) {                // the app itself cannot be reached: keep what was shown, and keep trying
+        lost += 1; summary.style.color = 'var(--bad)';
+        summary.textContent = 'Lost contact with the app (it may be restarting by itself: start it again with Start WantedClip.bat if this stays). Trying again... ' + lost;
+      } else fill(list, h('div', { class: 'err' }, icon('alert', 22), h('div', {}, e.message)));
+    }
+  }
   function moment(w, m) {
     const state = m.state === 'clipped' ? h('span', { class: 'tag good' }, icon('check', 13), m.manual ? 'Clipped (you)' : 'Clipped') : h('span', { class: 'tag' }, 'Flagged');
     return h('div', { class: 'moment' },
