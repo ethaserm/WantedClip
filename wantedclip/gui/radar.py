@@ -234,8 +234,7 @@ class Radar:
         self.events: list[dict] = []
         self._next_id = 1
         self.found: dict[str, dict] = {}                    # what was live at the last look: key -> item
-        self.alerted: set[str] = set()                      # streams already announced (never twice)
-        self.watching: dict[str, dict] = {}                 # key -> {"wid", "since"} for watches the radar started
+        self.alerted: set[str] = self._load_alerted()       # streams already announced (never twice, not even after the app is restarted)
         self.status = {"last": 0.0, "youtube": "", "twitch": "", "phone": "", "checking": False}
         self._thread: threading.Thread | None = None
         self._halt = threading.Event()
@@ -258,6 +257,18 @@ class Radar:
     @property
     def path(self) -> Path:
         return self.store.root / "radar.json"
+
+    def _load_alerted(self) -> set[str]:
+        try:
+            return set(json.loads((self.store.root / "radar_seen.json").read_text(encoding="utf-8"))[-400:])
+        except (OSError, ValueError, TypeError):
+            return set()
+
+    def _save_alerted(self) -> None:
+        try:
+            (self.store.root / "radar_seen.json").write_text(json.dumps(sorted(self.alerted)[-400:]), encoding="utf-8")
+        except OSError:
+            pass
 
     def settings(self) -> dict:
         try:
@@ -378,6 +389,7 @@ class Radar:
             if item["key"] in self.alerted:
                 continue
             self.alerted.add(item["key"])
+            self._save_alerted()
             text = f"{item['channel'] or 'A streamer'} is live with {item['viewers']:,} watching: {item['title'][:90]}"
             self._event("live", text, item["url"])
             self._phone(s, "GTA stream is live", text, item["url"])
@@ -385,7 +397,7 @@ class Radar:
                 self._auto_watch(item, s)
 
     def _auto_watch(self, item: dict, s: dict) -> None:
-        mine = sum(1 for k in self.watching if self._is_active(self.watching[k]["wid"]))
+        mine = len(self._radar_watches())
         if mine >= s["max_auto"]:
             self._event("info", f"Not watching {item['channel']}: you already have {mine} radar watch{'es' if mine != 1 else ''} running (the limit is {s['max_auto']}).")
             return
@@ -396,11 +408,10 @@ class Radar:
                 self._event("error", f"Not watching {item['channel']}: less than {MIN_FREE_BYTES // 1024 ** 3} GB is free on the disk.")
                 return
             w = self.streams.start(item["url"], name=item["channel"] or "", sensitivity=s["sensitivity"], autoclip=s["autoclip"], buildup=15,
-                                   auto_export=True, lookback=15)
+                                   auto_export=True, lookback=15, source="radar")
         except ValueError as e:
             self._event("error", f"Couldn't start watching {item['channel']}: {e}")
             return
-        self.watching[item["key"]] = {"wid": w["id"], "since": self.clock()}
         self._event("watching", f"Started watching {item['channel'] or item['url']}. It will record it and make the clips by itself.", item["url"])
 
     def watch_now(self, key: str) -> dict:
@@ -411,28 +422,27 @@ class Radar:
         if self._already_watched(item):
             raise ValueError("That stream is already being watched.")
         w = self.streams.start(item["url"], name=item["channel"] or "", sensitivity=self.settings()["sensitivity"], autoclip=self.settings()["autoclip"],
-                               buildup=15, auto_export=True, lookback=15)
-        self.watching[key] = {"wid": w["id"], "since": self.clock()}
+                               buildup=15, auto_export=True, lookback=15)               # by hand: not counted in the limit and never stopped by the clock
         return w
 
     def _already_watched(self, item: dict) -> bool:
         return any(item["id"] and item["id"] in str(w.get("url", "")) or w.get("url") == item["url"] for w in self.streams.list()
                    if w.get("status") in ACTIVE)
 
-    def _is_active(self, wid: str) -> bool:
-        return any(w["id"] == wid and w["status"] in ACTIVE for w in self.streams.list())
+    def _radar_watches(self) -> list[dict]:
+        """The watches the radar started itself and that are still running (they remember where they came from, even after a restart)."""
+        return [w for w in self.streams.list() if w.get("source") == "radar" and w.get("status") in ACTIVE]
 
     def _enforce_limits(self, s: dict) -> None:
-        for key, info in list(self.watching.items()):
-            if not self._is_active(info["wid"]):
-                self.watching.pop(key, None)
-            elif s["max_hours"] > 0 and self.clock() - info["since"] > s["max_hours"] * 3600:
+        if s["max_hours"] <= 0:                                  # Never: a watch stops only when you stop it
+            return
+        for w in self._radar_watches():
+            if self.clock() - float(w.get("started") or self.clock()) > s["max_hours"] * 3600:
                 try:
-                    self.streams.stop(info["wid"])
+                    self.streams.stop(w["id"])
                 except (KeyError, ValueError):
                     pass
-                self.watching.pop(key, None)
-                self._event("info", f"Stopped watching after {s['max_hours']} hours, as you asked. The clips so far are kept.")
+                self._event("info", f"Stopped watching {w.get('name') or 'a stream'} after {s['max_hours']} hours, as you asked. The clips so far are kept.")
 
     # -- telling you
     def _event(self, kind: str, text: str, url: str = "") -> None:
@@ -457,7 +467,6 @@ class Radar:
     def state(self) -> dict:
         s = self.settings()
         with self.lock:
-            live = [{**i, "watching": i["key"] in self.watching and self._is_active(self.watching[i["key"]]["wid"]) or self._already_watched(i)}
-                    for i in self.found.values()]
+            live = [{**i, "watching": self._already_watched(i)} for i in self.found.values()]
             return {"settings": self.public_settings(), "status": dict(self.status), "live": live, "events": self.events[-12:][::-1],
                     "last": self._next_id - 1, "running": bool(self._thread and self._thread.is_alive() and s["on"])}

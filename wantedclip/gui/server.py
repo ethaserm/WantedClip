@@ -1833,6 +1833,10 @@ def main(argv: list[str] | None = None) -> None:
     url = f"http://{'127.0.0.1' if local else args.host}:{port}/"
     if local and port != args.port:
         print(f"\n  (Port {args.port} is used by another program, so WantedClip is using {port} instead.)")
+    if app.streams is not None:
+        picked = app.streams.resume()               # the streams that were being watched when the app was closed are watched again
+        if picked:
+            print(f"\n  Picked up {picked} stream watch{'es' if picked != 1 else ''} from last time.")
     if app.radar is not None:
         app.radar.resume()                          # the stream radar carries on if you left it switched on
     print(f"\n  WantedClip is running at {url}" + ("" if local else "  (password protected)"))

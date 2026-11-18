@@ -19,11 +19,12 @@ class FakeStreams:
     def __init__(self):
         self.calls, self.stopped, self.watches = [], [], []
         self.full = False
+        self.clock = time.time
 
     def start(self, url, **kw):
         if self.full:
             raise ValueError("You can watch up to 3 streams at once. Stop one first.")
-        w = {"id": f"w{len(self.calls) + 1}", "url": url, "status": "waiting"}
+        w = {"id": f"w{len(self.calls) + 1}", "url": url, "status": "waiting", "source": kw.get("source", ""), "started": self.clock(), "name": kw.get("name", "")}
         self.calls.append((url, kw))
         self.watches.append(w)
         return w
@@ -47,6 +48,7 @@ def radar(tmp_path):
     clock = {"t": 1000.0}
     r = Radar(Store(tmp_path / "home"), FakeStreams(), clock=lambda: clock["t"])
     r.clock_box = clock
+    r.streams.clock = lambda: clock["t"]
     r.free_bytes = lambda: 500 * 1024 ** 3
     r.sent = []
     r.send_phone = lambda topic, title, text, url: r.sent.append((topic, title, text, url))
@@ -118,13 +120,13 @@ def test_the_limit_the_disk_and_the_stream_you_already_watch_are_respected(radar
     radar.check()
     assert [c[0][-2:] for c in radar.streams.calls] == ["a1", "b2"]                          # the third waits: two at once is the limit
     assert any("limit is 2" in e["text"] for e in radar.events)
-    r2 = Radar(radar.store, FakeStreams())
+    r2 = Radar(Store(radar.store.root.parent / "home2"), FakeStreams())
     r2.search_youtube = radar.search_youtube
     r2.send_phone = lambda *a: None
     r2.free_bytes = lambda: 2 * 1024 ** 3
     r2.check()
     assert r2.streams.calls == [] and any("GB is free" in e["text"] for e in r2.events if e["kind"] == "error")
-    r3 = Radar(radar.store, FakeStreams())
+    r3 = Radar(Store(radar.store.root.parent / "home3"), FakeStreams())
     r3.search_youtube, r3.send_phone, r3.free_bytes = radar.search_youtube, (lambda *a: None), (lambda: 10 ** 12)
     r3.streams.watches.append({"id": "mine", "url": "https://www.youtube.com/watch?v=a1", "status": "recording"})
     r3.check()
@@ -380,5 +382,24 @@ def test_a_watch_that_is_trying_again_still_counts_as_running(radar):
     radar.streams.watches[0]["status"] = "retrying"
     radar.clock_box["t"] += 10
     radar.check()
-    assert "yt:aaa111" in radar.watching                                                # not forgotten, not started a second time
+    assert len(radar._radar_watches()) == 1                                             # not forgotten, not started a second time
     assert len(radar.streams.calls) == 1
+
+
+def test_an_announced_stream_is_not_announced_again_after_the_app_is_restarted(radar):
+    radar.check()
+    again = Radar(radar.store, FakeStreams())
+    again.search_youtube, again.send_phone, again.free_bytes = radar.search_youtube, (lambda *a: None), (lambda: 10 ** 12)
+    again.check()
+    assert [e for e in again.events if e["kind"] == "live"] == [] and again.streams.calls == []                  # it already told you, last time
+    assert {"yt:aaa111"} <= again.alerted
+
+
+def test_watches_the_radar_started_still_count_after_a_restart(radar):
+    """The radar's watches carry the word "radar", which the app remembers, so the limit and the clock still apply."""
+    radar.save({"max_auto": 1})
+    radar.check()
+    assert [w["source"] for w in radar.streams.watches] == ["radar"]
+    radar.search_youtube = lambda q: [entry("zzz999")]
+    radar.check()
+    assert len(radar.streams.calls) == 1 and any("limit is 1" in e["text"] for e in radar.events)

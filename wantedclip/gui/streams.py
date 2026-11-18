@@ -71,6 +71,7 @@ class StreamWatches:
         self.rec_duration = sc.probe_duration
         self.clock = time.time
         self.sleep = time.sleep
+        self._saved_at = 0.0                           # when the list of running watches was last written to disk (see _persist)
 
     def _ytdlp_extra(self) -> dict:
         """The same YouTube helper settings the Downloader uses: the JavaScript runtime and your login, if any."""
@@ -90,13 +91,13 @@ class StreamWatches:
             return sum(1 for w in self._watches.values() if w["status"] in ACTIVE)
 
     def start(self, url: str, *, name: str = "", sensitivity: int = 75, autoclip: int = 60, buildup: int = 15,
-              auto_export: bool = False, quality: int = 720, lookback: int = 0) -> dict:
+              auto_export: bool = False, quality: int = 720, lookback: int = 0, source: str = "") -> dict:
         if self.active_count() >= MAX_WATCHES:
             raise ValueError(f"You can watch up to {MAX_WATCHES} streams at once. Stop one first.")
         wid = uuid.uuid4().hex[:10]
         auto_name = not name.strip() and channel_name(url) in ("youtube.com", "twitch.tv", "kick.com", "stream")
         w = {"id": wid, "url": url, "name": (name or channel_name(url))[:60], "auto_name": auto_name, "status": "waiting", "message": "Waiting for it to go live...",
-             "started": time.time(), "project": None, "moments": [], "sensitivity": int(sensitivity), "autoclip": int(autoclip),
+             "started": time.time(), "source": str(source)[:20], "project": None, "moments": [], "sensitivity": int(sensitivity), "autoclip": int(autoclip),
              "buildup": max(5, min(600, int(buildup))), "auto_export": bool(auto_export), "quality": int(quality),
              "size": 0, "free": 0, "lookback": max(0, min(WHOLE_STREAM, int(lookback))), "back": {"state": "off", "text": "", "pct": 0},
              "stop": threading.Event(), "watcher": None, "lock": threading.RLock(), "log": [], "parts": [],
@@ -104,6 +105,7 @@ class StreamWatches:
         with self._lock:
             self._watches[wid] = w
         threading.Thread(target=self._run, args=(w,), daemon=True, name=f"stream-{wid}").start()
+        self._persist(force=True)
         return self._public(w)
 
     def stop(self, wid: str) -> None:
@@ -111,6 +113,7 @@ class StreamWatches:
         if w["status"] in ("waiting", "recording", "retrying"):
             w["status"], w["message"] = "stopping", "Finishing up..."
         w["stop"].set()
+        self._persist(force=True)                          # you stopped it: it must not come back when the app is started again
 
     def clip_now(self, wid: str, seconds: float = 45.0) -> dict | None:
         w = self._get(wid)
@@ -163,6 +166,59 @@ class StreamWatches:
             raise ValueError("Stop it first.")
         with self._lock:
             self._watches.pop(wid, None)
+        self._persist(force=True)
+
+    # ------------------------------------------------------------------ remembering what is being watched
+    @property
+    def memory(self) -> Path:
+        return self.store.root / "watches.json"
+
+    def _persist(self, force: bool = False) -> None:
+        """Write down which watches are running, so closing the app (or the window, or a crash) does not forget them. A watch you stopped,
+        or one that ended, is not written. Called often and throttled: at most every 20 seconds unless `force`."""
+        now = time.time()
+        if not force and now - self._saved_at < 20.0:
+            return
+        self._saved_at = now
+        with self._lock:
+            entries = [{"url": w["url"], "name": w["name"], "sensitivity": w["sensitivity"], "autoclip": w["autoclip"], "buildup": w["buildup"],
+                        "auto_export": w["auto_export"], "quality": w["quality"], "lookback": w["lookback"], "source": w.get("source", ""),
+                        "recording": w["status"] == "recording", "last_seen": now}
+                       for w in sorted(self._watches.values(), key=lambda w: w["started"])
+                       if w["status"] in ACTIVE and not w["stop"].is_set()]
+        try:
+            tmp = self.memory.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"watches": entries, "saved": now}, indent=1), encoding="utf-8")
+            tmp.replace(self.memory)
+        except OSError:
+            pass
+
+    def resume(self) -> int:
+        """Start again every watch that was running when the app was closed. A stream that was being recorded is also looked back at for
+        the minutes missed while the app was off (as far as YouTube lets a stream be rewound), so those moments are not lost.
+        Returns how many were started."""
+        try:
+            entries = json.loads(self.memory.read_text(encoding="utf-8")).get("watches", [])
+        except (OSError, ValueError, AttributeError):
+            return 0
+        started = 0
+        for e in entries if isinstance(entries, list) else []:
+            if not isinstance(e, dict) or not re.match(r"https?://", str(e.get("url") or "")):
+                continue
+            gap = time.time() - float(e.get("last_seen") or 0)
+            look = 0
+            if e.get("recording") and gap < (HLS_MINUTES - 1) * 60:
+                look = max(2, min(HLS_MINUTES, int(gap // 60) + 2))
+            try:
+                w = self.start(e["url"], name=str(e.get("name") or ""), sensitivity=int(e.get("sensitivity", 75)), autoclip=int(e.get("autoclip", 60)),
+                               buildup=int(e.get("buildup", 15)), auto_export=bool(e.get("auto_export", True)), quality=int(e.get("quality", 720)),
+                               lookback=look, source=str(e.get("source") or ""))
+            except (ValueError, TypeError):
+                break
+            self._log(self._get(w["id"]), "Picked up again after the app was closed" + (f" (also looking back {look} min for what was missed)." if look else "."))
+            started += 1
+        self._persist(force=True)
+        return started
 
     # ------------------------------------------------------------------ internals
     def _get(self, wid: str) -> dict:
@@ -185,7 +241,7 @@ class StreamWatches:
 
     def _public(self, w: dict) -> dict:
         elapsed = (w["began"] and (self.clock() - w["began"])) if w.get("began") else 0
-        return {"id": w["id"], "url": w["url"], "name": w["name"], "status": w["status"], "message": w["message"],
+        return {"id": w["id"], "url": w["url"], "name": w["name"], "status": w["status"], "message": w["message"], "source": w.get("source", ""), "started": w["started"],
                 "project": w["project"], "moments": list(w["moments"]), "elapsed": int(elapsed or 0),
                 "clips": sum(1 for m in w["moments"] if m["state"] == "clipped"),
                 "sensitivity": w["sensitivity"], "autoclip": w["autoclip"], "buildup": w["buildup"], "auto_export": w["auto_export"],
@@ -329,6 +385,8 @@ class StreamWatches:
                     w["status"], w["message"] = "stopped", "Stopped before it went live." if not part else "Stopped."
         except Exception as e:  # noqa: BLE001 - one broken watch must never take the app down
             w["status"], w["message"] = "error", f"Something went wrong: {str(e)[:150]}"
+        finally:
+            self._persist(force=True)
 
     def _record_part(self, w: dict, part: int) -> str:
         """Record one stretch of the stream into its own project. Returns how it ended:
@@ -391,6 +449,7 @@ class StreamWatches:
                 on_clip=lambda plan: self._add_clip(w, plan), on_flag=lambda plan: None)
             w["watcher"] = watcher
             w["status"], w["message"] = "recording", "Recording and watching chat"
+            self._persist(force=True)
             preroll = float(getattr(rec, "preroll", 0.0) or 0.0)
             if part == 1 and w["lookback"] > HLS_MINUTES:                        # further back than a rewind reaches: the download from the start
                 threading.Thread(target=self._look_back_all, args=(w, watcher, part_stop), daemon=True).start()
@@ -424,6 +483,7 @@ class StreamWatches:
                     self._sync_moments(w)
                 self._touch_duration(w, video)
                 self._watch_disk(w, video, work)
+                self._persist()
             chat_ended, exited = part_stop.is_set(), rec.poll() is not None
             part_stop.set()
             with w["lock"]:
