@@ -959,3 +959,25 @@ def test_stream_clips_get_a_title_line_from_what_is_said_or_the_channel_name(api
     jobs._stream_hooks(pid, store.get(pid), [0, 1, 2], words)
     clips = store.get(pid)["clips"]
     assert clips[0]["hook"].startswith("Bro look at that") and clips[1]["hook"] == "Typical Gamer" and clips[2]["hook"] == "Already has one"
+
+
+def test_streams_are_recorded_in_1080p_unless_you_choose_otherwise_and_it_is_not_a_clip_setting(api):
+    sw, store = api.app.streams, api.app.store
+    sw.is_live = lambda url: False                                                           # just waiting: nothing is recorded
+    sw.poll_live_every = 0.05
+    assert api.call("POST", "/api/streams", {"url": "https://www.youtube.com/@a/live"})[0] == 201
+    api.call("POST", "/api/settings", {"stream_format": {"reframe": "facecam", "quality": 720}})
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/@b/live"})
+    api.call("POST", "/api/settings", {"stream_format": {"reframe": "facecam", "quality": 999}})                # not one of the choices: dropped
+    assert "quality" not in api.call("GET", "/api/status")[1]["stream_format"]
+    api.call("POST", "/api/settings", {"stream_format": {"reframe": "facecam", "quality": True}})
+    assert "quality" not in api.call("GET", "/api/status")[1]["stream_format"]
+    api.call("POST", "/api/settings", {"stream_format": {"reframe": "squash", "quality": 2160}})
+    assert api.call("GET", "/api/status")[1]["stream_format"] == {"reframe": "squash", "quality": 2160}
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/@c/live"})
+    heights = {w["url"][-7:]: w["quality"] for w in sw._watches.values()}
+    assert heights == {"@a/live": 1080, "@b/live": 720, "@c/live": 2160}
+    q = store.get(sw._make_project({"name": "x"}, "/nowhere.ts", "x"))
+    assert "quality" not in q["export"] and "quality" not in q["settings"]                                      # it is about the recording, not about how a clip looks
+    for w in list(sw._watches.values()):
+        api.call("POST", f"/api/streams/{w['id']}/stop", {})

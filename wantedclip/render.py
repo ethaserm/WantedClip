@@ -241,6 +241,18 @@ def game_crop(box: tuple, w: int, h: int, max_loss: float = 0.35) -> tuple:
     return tuple(int(v) // 2 * 2 for v in crop)
 
 
+def _enlarge(img: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    """A small picture made bigger without it turning to mush: Lanczos scaling, then a gentle sharpening that grows with how much it is enlarged
+    (a streamer's facecam is only a few hundred pixels wide and is stretched across the whole frame)."""
+    w, h = size
+    zoom = w / max(1, img.shape[1])
+    if zoom <= 1.0:
+        return cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+    big = cv2.resize(img, size, interpolation=cv2.INTER_LANCZOS4)
+    amount = min(0.9, 0.25 * zoom)
+    return cv2.addWeighted(big, 1.0 + amount, cv2.GaussianBlur(big, (0, 0), 1.4), -amount, 0)
+
+
 def _compose_facecam(frame: np.ndarray, out_w: int, out_h: int, box: tuple, face_first: bool = False) -> np.ndarray:
     """Two panels one above the other, filling the width: the game picture and, in its own box, the streamer's face (cut out of the
     corner it sat in). The game picture has that corner cropped away (so the streamer is not shown twice), and what is left is
@@ -259,7 +271,7 @@ def _compose_facecam(frame: np.ndarray, out_w: int, out_h: int, box: tuple, face
     game_h, face_h = max(2, int(round(game_h * k))), max(2, int(round(face_h * k)))
     canvas = np.zeros((out_h, out_w, 3), np.uint8)
     game = cv2.resize(frame[gy0:gy1, gx0:gx1], (pw, game_h), interpolation=cv2.INTER_AREA if pw < (gx1 - gx0) else cv2.INTER_LINEAR)
-    face = cv2.resize(frame[y0:y1, x0:x1], (pw, face_h), interpolation=cv2.INTER_AREA if pw < (x1 - x0) else cv2.INTER_CUBIC)
+    face = _enlarge(frame[y0:y1, x0:x1], (pw, face_h))
     y = top_pad + max(0, (room - game_h - face_h) // 2)
     x = (out_w - pw) // 2
     for panel in ((face, game) if face_first else (game, face)):

@@ -213,3 +213,21 @@ def test_the_streamer_is_only_in_the_face_panel_and_the_game_is_a_little_shorter
     assert 0.8 * natural < len(game_rows) < natural                                    # cropped and squeezed: a little shorter than the whole picture
     up = _compose_facecam(f, 540, 960, box, face_first=True)
     assert not (up[max(y for y in range(960) if (up[y, 270] == (0, 0, 255)).all()) + 1:] == (0, 0, 255)).all(axis=2).any()   # and the same when the face is on top
+
+
+def test_a_small_facecam_stretched_across_the_frame_stays_sharper_than_a_plain_enlargement():
+    import cv2
+    from wantedclip.render import _enlarge
+    face = np.full((60, 100, 3), 70, np.uint8)
+    face[:, 50:52] = (240, 240, 240)                                                     # a small face-sized picture with one sharp bright line in it
+    new = _enlarge(face, (1080, 648))
+    old = cv2.resize(face, (1080, 648), interpolation=cv2.INTER_CUBIC)
+    assert new.shape == old.shape == (648, 1080, 3)
+    edge_new = float(np.abs(np.diff(new.astype(np.int16), axis=1)).max())
+    edge_old = float(np.abs(np.diff(old.astype(np.int16), axis=1)).max())
+    assert edge_new > edge_old                                                            # the line has a harder edge than with the old enlargement
+    assert new.min() >= 0 and new.max() <= 255
+    assert _enlarge(np.zeros((200, 300, 3), np.uint8), (150, 100)).shape == (100, 150, 3)  # making something smaller still works
+    frame = np.full((720, 1280, 3), 40, np.uint8)
+    frame[500:560, 40:140] = face
+    assert _compose_facecam(frame, 1080, 1920, (40, 500, 140, 560), False).shape == (1920, 1080, 3)

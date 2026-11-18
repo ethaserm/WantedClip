@@ -21,6 +21,7 @@ MAX_WATCHES = 12            # streams watched at once (each recording copies the
 ACTIVE = ("waiting", "recording", "stopping", "retrying")        # a watch in one of these states is still running
 MIN_FREE_BYTES = 2 * 1024 ** 3     # a recording is stopped when the disk has less than this left
 HLS_MINUTES = 15            # a normal rewind of a live stream reaches back about this far; more needs the download from the start
+DEFAULT_QUALITY = 1080     # recordings are made in this height (a facecam is only a small part of the picture, so 720p makes it blurry)
 WHOLE_STREAM = 1000        # the look back value (minutes) that means "from the very start of the stream"
 MAX_MISSED_MOMENTS = 40    # how many moments a whole-stream look back keeps (the strongest)
 MAX_RETRIES = 5            # after this many drops in a row the card turns red ("Trying again"); it still never gives up by itself
@@ -91,7 +92,10 @@ class StreamWatches:
             return sum(1 for w in self._watches.values() if w["status"] in ACTIVE)
 
     def start(self, url: str, *, name: str = "", sensitivity: int = 75, autoclip: int = 60, buildup: int = 15,
-              auto_export: bool = False, quality: int = 720, lookback: int = 0, source: str = "") -> dict:
+              auto_export: bool = False, quality: int | None = None, lookback: int = 0, source: str = "") -> dict:
+        if quality is None:                                # the recording quality chosen on the Streams tab (a small facecam needs the sharper 1080p)
+            from .server import clean_stream_format
+            quality = clean_stream_format(self.store.settings().get("stream_format")).get("quality", DEFAULT_QUALITY)
         if self.active_count() >= MAX_WATCHES:
             raise ValueError(f"You can watch up to {MAX_WATCHES} streams at once. Stop one first.")
         wid = uuid.uuid4().hex[:10]
@@ -241,7 +245,7 @@ class StreamWatches:
                 look = max(2, min(HLS_MINUTES, int(gap // 60) + 2))
             try:
                 w = self.start(e["url"], name=str(e.get("name") or ""), sensitivity=int(e.get("sensitivity", 75)), autoclip=int(e.get("autoclip", 60)),
-                               buildup=int(e.get("buildup", 15)), auto_export=bool(e.get("auto_export", True)), quality=int(e.get("quality", 720)),
+                               buildup=int(e.get("buildup", 15)), auto_export=bool(e.get("auto_export", True)),
                                lookback=look, source=str(e.get("source") or ""))
             except (ValueError, TypeError):
                 break

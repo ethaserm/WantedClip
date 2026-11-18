@@ -280,12 +280,14 @@ def clean_stream_format(d) -> dict:
     for key, allowed in (("caption_style", CAPTION_STYLES), ("format", FORMATS), ("title_mode", TITLE_MODES + ("none",))):
         if d.get(key) in allowed:
             out[key] = d[key]
+    if not isinstance(d.get("quality"), bool) and d.get("quality") in (720, 1080, 2160):       # how sharp the recording is (not part of how a clip looks)
+        out["quality"] = int(d["quality"])
     return out
 
 
 def stream_options(fmt: dict) -> dict:
     """The stream format as export settings: "no title" is the title line switched off."""
-    o = dict(fmt)
+    o = {k: v for k, v in fmt.items() if k != "quality"}
     if o.get("title_mode") == "none":
         o["title_mode"], o["hook"] = "hook", False
     elif "title_mode" in o:

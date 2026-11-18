@@ -1901,15 +1901,15 @@ function formatCard() {
   const fields = {};
   const save = async () => {
     const body = {};
-    Object.entries(fields).forEach(([k, sel]) => { if (sel.value) body[k] = sel.value; });
+    Object.entries(fields).forEach(([k, sel]) => { if (sel.value) body[k] = k === 'quality' ? Number(sel.value) : sel.value; });
     try {
       const r = await api('POST', '/api/settings', { stream_format: body });
       if (lastStatus) lastStatus.stream_format = r.stream_format || body;
       toast('Saved. New clips from streams use this, and so do the streams being watched now (clips already exported show as out of date: export them again).');
     } catch (e) { toast(e.message, true); }
   };
-  const make = (label, key, options, withSame) => {
-    const f = selectField(label, withSame ? same.concat(options) : options, cur()[key] || (withSame ? '' : options[0][0]), save);
+  const make = (label, key, options, withSame, dflt) => {
+    const f = selectField(label, withSame ? same.concat(options) : options, cur()[key] || (withSame ? '' : dflt !== undefined ? dflt : options[0][0]), save);
     fields[key] = f.querySelector('select');
     return f;
   };
@@ -1921,7 +1921,8 @@ function formatCard() {
         make('Framing', 'reframe', REFRAMES, false),
         make('Captions', 'caption_style', CAPTION_DEFS.map(([v, t]) => [v, t]), true),
         make('Title', 'title_mode', [['video', 'The streamer\'s name, all clip'], ['hook', 'A line from what they say, first 3 seconds'], ['none', 'No title']], true),
-        make('Shape', 'format', FORMATS, true))),
+        make('Shape', 'format', FORMATS, true),
+        make('Recording quality', 'quality', [[720, '720p (smaller files)'], [1080, '1080p (sharper face, about 1.7x the disk space)'], [2160, 'Best available (biggest files)']], false, 1080))),
   };
 }
 function powerCard() {
