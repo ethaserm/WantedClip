@@ -47,6 +47,7 @@ from ..subtitles import build_cues, to_srt, to_vtt
 from ..tighten import caption_timeline
 from . import addons, jobs
 from . import radar as radar_mod
+from . import selfcheck
 from . import streams as streams_mod
 from .fetcher import Fetcher, QUALITIES
 from .ytauth import RUNTIMES, find_runtime
@@ -847,6 +848,20 @@ class Handler(BaseHTTPRequestHandler):
         importlib.invalidate_caches()
         self.app._status = None
         self._json({"ok": True})
+
+    def h_selfcheck(self, qs):
+        """Try everything the app depends on and say what works. A link to try opening can be given (a live stream is best);
+        otherwise it uses the biggest live YouTube stream the radar found, or an ordinary video."""
+        self._local_only()
+        url = str(self._body().get("url") or "").strip()
+        if url and not re.match(r"https?://", url):
+            raise ApiError(400, "Paste a link that starts with https://")
+        if not url and self.app.radar is not None:
+            live = [i for i in self.app.radar.found.values() if i.get("platform") == "youtube"]
+            if live:
+                url = max(live, key=lambda i: i.get("viewers") or 0)["url"]
+        rows = selfcheck.run_checks(self.app, url)
+        self._json({"rows": rows, "report": selfcheck.report(rows), "tried": url or selfcheck.ZOO})
 
     def h_streams_update_downloader(self, qs):
         """One click to update yt-dlp (the part that opens YouTube streams) when YouTube changed and recordings fail."""
@@ -1669,6 +1684,7 @@ class Handler(BaseHTTPRequestHandler):
 
 ROUTES = [
     ("GET", re.compile(r"/api/status"), Handler.h_status),
+    ("POST", re.compile(r"/api/selfcheck"), Handler.h_selfcheck),
     ("GET", re.compile(r"/api/settings"), Handler.h_settings_get),
     ("POST", re.compile(r"/api/settings"), Handler.h_settings_post),
     ("POST", re.compile(r"/api/browse"), Handler.h_browse),

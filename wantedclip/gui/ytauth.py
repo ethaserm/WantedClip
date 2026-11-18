@@ -88,9 +88,23 @@ def download_message(raw: str, browser: str = "") -> str:
     return msg + NO_RUNTIME_HINT if youtube_trouble and not have_js_runtime() else msg
 
 
+BOILERPLATE = re.compile(r";?\s*please report this issue.*$", re.I | re.S)       # yt-dlp adds this ("... confirm you are on the latest version") to almost every error
+NETWORK = re.compile(r"unable to connect to proxy|tunnel connection failed|getaddrinfo|name or service not known|temporary failure in name resolution|"
+                     r"network is unreachable|timed out|connection (reset|refused|aborted)|winerror 100(54|60|61)|ssl:|certificate verify|remote end closed", re.I)
+
+
+def plain_error(raw) -> str:
+    """yt-dlp's error without its colours and without the boilerplate sentence that makes every error look like "update me"."""
+    text = re.sub(r"\x1b\[[0-9;]*m|\[[0-9;]*m", "", str(raw)).replace("ERROR:", "").strip()
+    return BOILERPLATE.sub("", text).strip()
+
+
 def _download_message(raw: str, browser: str = "") -> str:
-    text = re.sub(r"\x1b\[[0-9;]*m|\[[0-9;]*m", "", raw).replace("ERROR:", "").strip()
+    text = plain_error(raw)
     low = text.lower()
+    if NETWORK.search(text) and not re.search(r"sign in|age-restricted|private video", low):
+        return ("Couldn't reach YouTube from this computer. Check the internet connection. A school or work network, a VPN or a firewall can block it: "
+                "try another network (your phone's hotspot works), then try again.")
     if "confirm your age" in low or "age-restricted" in low or "sign in to confirm" in low:
         if browser == "cookies.txt":
             return ("This video is age-restricted. The app used your cookies.txt, but YouTube still said no. The usual "
@@ -110,7 +124,7 @@ def _download_message(raw: str, browser: str = "") -> str:
                 "newer versions encrypt it). Easiest fix: sign in to YouTube in Firefox and choose Firefox in Settings. "
                 "Or export a cookies.txt file with a cookies-export browser extension and save it as cookies.txt in "
                 "your WantedClip folder; the app uses it automatically.")
-    if "player response" in low or "latest version" in low or "yt-dlp -u" in low or "unable to extract" in low:
+    if "player response" in low or "unable to extract" in low or "nsig" in low or "signature extraction" in low or "challenge solving" in low:
         return ("The downloader inside the app is out of date (YouTube changes often). Double-click \"Update Downloader.bat\" "
                 "in your WantedClip folder, then start the app again and try again. If it still fails after that, your "
                 "network may be blocking YouTube: then drag a video file into the app instead.")

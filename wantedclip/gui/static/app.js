@@ -210,6 +210,7 @@ async function openSettings() {
       toggle('', window.FOCDisguise && window.FOCDisguise.on(), (v) => window.FOCDisguise && window.FOCDisguise.set(v))),
     s.public ? null : row('YouTube channel', 'Connect your channel to upload clips from the app, with their titles, descriptions and tags.', h('button', { class: 'btn small', id: 'yt-settings', onclick: () => { m.close(); openYouTube(); } }, icon('upload', 15), 'Set up')),
     s.public && !s.tools ? null : row('YouTube downloads helper', s.js_runtime ? `Found: ${s.js_runtime}. YouTube downloads can use it.` : 'Not found. YouTube downloads need a small helper program now. Double-click "Update Downloader.bat" in the app folder, or see the README.', tag(!!s.js_runtime, 'Ready', 'Missing')),
+    s.public ? null : row('Check my setup', 'Tries the downloader, the YouTube helper, the internet, a real YouTube link, the disk, your folders and your YouTube login, and says what to fix.', h('button', { class: 'btn small primary', id: 'selfcheck', onclick: () => { m.close(); openSelfCheck(); } }, icon('check', 15), 'Check')),
     s.public ? null : row('Graphics card (faster)', s.gpu ? 'An NVIDIA card was found, so speech recognition can use it.' : 'Optional. With an NVIDIA card, speech recognition is much faster. See Enable GPU.bat.', tag(s.gpu, 'Found', 'Not used')),
     h('div', { style: { marginTop: '16px' } },
       h('div', { class: 'label' }, 'Free online AI (optional): Groq key'),
@@ -318,6 +319,34 @@ async function openYouTube(onClose) {
   }
   draw();
   if (st.connecting) poll();
+}
+
+/* ------------------------------------------------------------------ check my setup */
+function openSelfCheck(firstUrl = '') {
+  const body = h('div');
+  const urlIn = h('input', { type: 'text', placeholder: 'Optional: a YouTube link to try opening (a live stream is best)', value: firstUrl, 'aria-label': 'Link to try' });
+  const m = openModal(h('div', {},
+    h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'Check my setup'), h('div', { class: 'hint' }, 'Tries everything the app needs and tells you what to fix. It takes up to a minute.')),
+      h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))),
+    h('div', { class: 'linkrow' }, urlIn, h('button', { class: 'btn small primary', onclick: () => run() }, icon('refresh', 15), 'Check again')), body), { wide: true });
+  let report = '';
+  async function run() {
+    fill(body, h('div', { class: 'hint', style: { margin: '18px 0' } }, h('span', { class: 'spinner', style: { width: '14px', height: '14px', borderWidth: '2px', marginRight: '8px' } }), 'Checking...'));
+    try {
+      const r = await api('POST', '/api/selfcheck', { url: urlIn.value.trim() });
+      report = r.report;
+      const bad = r.rows.filter((x) => x.state === 'bad').length, warn = r.rows.filter((x) => x.state === 'warn').length;
+      fill(body,
+        h('div', { class: 'ytnote', style: { margin: '12px 0', background: bad ? 'var(--bad-bg)' : warn ? 'var(--warn-bg)' : 'var(--good-bg)' } },
+          bad ? `${bad} thing${bad > 1 ? 's' : ''} to fix (red). Fix the first red one, then check again.` : warn ? 'Everything essential works. A few things are worth a look (amber).' : 'Everything checks out.'),
+        r.rows.map((x) => h('div', { class: 'kv' }, h('div', { class: 'k' }, h('b', {}, x.title), h('small', { style: { overflowWrap: 'anywhere' } }, x.detail), x.fix && x.state !== 'ok' ? h('small', { style: { color: 'var(--text)', marginTop: '3px' } }, 'Fix: ' + x.fix) : null),
+          h('span', { class: 'tag ' + (x.state === 'ok' ? 'good' : x.state === 'bad' ? 'bad' : 'warn') }, x.state === 'ok' ? 'OK' : x.state === 'bad' ? 'Fix this' : 'Look'))),
+        h('div', { class: 'hint' }, 'Tried opening: ' + r.tried),
+        h('div', { style: { display: 'flex', gap: '8px', marginTop: '12px' } },
+          h('button', { class: 'btn small', onclick: async () => { toast(await copyText(report) ? 'Copied. Paste it into a message.' : 'Could not copy.', false); } }, icon('copy', 14), 'Copy this report')));
+    } catch (e) { fill(body, h('div', { class: 'err' }, icon('alert', 22), h('div', {}, e.message))); }
+  }
+  run();
 }
 
 /* ------------------------------------------------------------------ shared UI pieces */
@@ -1861,6 +1890,7 @@ function streamsView() {
         (w.project || (w.back && w.back.project)) && !w.auto_export ? h('button', { class: 'btn small', onclick: async () => { try { const r = await api('POST', `/api/streams/${w.id}/auto-export`, { on: true }); await load(); toast(r.queued ? `Exporting ${r.queued} clip${r.queued === 1 ? '' : 's'}. New clips will be exported by themselves.` : 'New clips will be exported by themselves.'); } catch (e) { toast(e.message, true); } } }, 'Export clips by themselves') : null,
         w.auto_export && (w.project || (w.back && w.back.project)) ? h('button', { class: 'btn small ghost', title: 'Stop exporting new clips by themselves', onclick: async () => { try { await api('POST', `/api/streams/${w.id}/auto-export`, { on: false }); await load(); } catch (e) { toast(e.message, true); } } }, 'Auto-export: on') : null,
         w.status === 'recording' ? h('button', { class: 'btn small', onclick: async () => { try { await api('POST', `/api/streams/${w.id}/clip-now`, {}); await load(); toast('Clipped the last 45 seconds.'); } catch (e) { toast(e.message, true); } } }, 'Clip now') : null,
+        w.status === 'retrying' ? h('button', { class: 'btn small', title: 'Tries everything with this stream link and says what is wrong', onclick: () => openSelfCheck(w.url) }, 'Find out why') : null,
         w.status === 'retrying' ? h('button', { class: 'btn small primary', title: 'Updates the part of the app that opens YouTube streams (about a minute), then you start the app again', onclick: async (e) => {
           e.target.disabled = true; e.target.textContent = 'Updating (about a minute)...';
           try { const r = await api('POST', '/api/streams/update-downloader', {}); toast('Updated' + (r.version ? ' to ' + r.version : '') + '. Close the app window and start it again, then press Watch it.'); }

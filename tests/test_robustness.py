@@ -143,3 +143,18 @@ def test_a_missing_program_without_a_file_name_gets_a_plain_message():
     from wantedclip.gui.jobs import friendly
     assert "ffmpeg" in friendly(FileNotFoundError(2, "The system cannot find the file specified"))
     assert "x.mp4" in friendly(FileNotFoundError(2, "No such file", "x.mp4"))          # a missing FILE keeps its own message
+
+
+def test_yt_dlps_boilerplate_does_not_make_every_error_look_like_an_old_downloader():
+    from wantedclip.gui.ytauth import download_message, plain_error
+    tail = "; please report this issue on https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U"
+    net = download_message("ERROR: [youtube] x: Unable to download webpage: HTTPSConnectionPool(host='www.youtube.com'): Max retries exceeded (Caused by ProxyError('Unable to connect to proxy'))" + tail)
+    assert "Couldn't reach YouTube" in net and "out of date" not in net
+    timeout = download_message("ERROR: [youtube] x: Unable to download API page: The read operation timed out" + tail)
+    assert "Couldn't reach YouTube" in timeout
+    odd = download_message("ERROR: [youtube] x: Some strange new problem nobody has seen" + tail)
+    assert "out of date" not in odd and odd.startswith("The download failed")                          # unknown: say what it was, do not guess "update"
+    real = download_message("ERROR: [youtube] x: nsig extraction failed: Some formats may be missing" + tail)
+    assert "out of date" in real                                                                       # a real sign of an old downloader still says so
+    assert plain_error("\x1b[0;31mERROR:\x1b[0m [youtube] x: boom" + tail) == "[youtube] x: boom"
+    assert "age-restricted" in download_message("ERROR: [youtube] x: Sign in to confirm your age" + tail)             # a real age check is still explained as one
