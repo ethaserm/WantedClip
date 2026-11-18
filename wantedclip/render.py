@@ -321,7 +321,7 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
     use_bar = opts.captions_available and bool(brand and brand["bar"])   # the bar is drawn with the subtitle engine
     logo = (prepare_logo(opts.logo, opts.size, brand)
             if brand and brand["logo"] and opts.logo and Path(opts.logo).is_file() else None)
-    use_card = opts.captions_available and opts.ending in ("card", "both") and bool(opts.end_text.strip()) and end_card_frames(n_frames, fps) > 0
+    use_card = False          # the "watch the full trailer" end card was removed for good: a clip stops (or loops), it never says anything at the end
     use_loop = opts.ending in ("loop", "both") and loop_frames(n_frames, fps) > 0
     use_mark = opts.captions_available and watermark.active()        # the animated name mark: on every clip unless the owner's key says otherwise
     ass_name = f"{name}.ass"

@@ -20,7 +20,7 @@ LLMS = ("auto", "groq", "none")
 DEFAULTS = {
     "whisper": "base", "llm": "auto", "language": "", "vocabulary": "", "base_tags": "gta 6, gta vi, grand theft auto 6, rockstar games, gta 6 trailer", "length": "medium", "n": 5,
     "caption_style": "pop", "reframe": "auto", "hook": True, "auto_render": True, "res": "1080",
-    "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "grade": "off", "fade": "off", "ending": "both", "sound": "keep", "auto_music": "auto", "title_mode": "video", "end_text": "Full trailer on the channel", "normalize": False, "music": False, "music_volume": 20, "cookies_browser": "", "export_folder": "", "export_subfolder": "", "export_day_start": "", "pick": "auto",
+    "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "grade": "off", "fade": "off", "ending": "loop", "sound": "keep", "auto_music": "auto", "title_mode": "video", "end_text": "", "normalize": False, "music": False, "music_volume": 20, "cookies_browser": "", "export_folder": "", "export_subfolder": "", "export_day_start": "", "pick": "auto",
     "autoclip_folder": "", "autoclip_keep": 8,
     "groq_key": "",
 }
@@ -77,10 +77,11 @@ def render_signature(clip: dict, export: dict, brand: dict | None = None, title_
     if (export.get("zoom") or "off") != "off":
         sig["zoom"] = export["zoom"]
     for k in ("grade", "fade", "ending", "sound"):
-        if (export.get(k) or "off") != "off":
-            sig[k] = export[k]
-    if (export.get("ending") or "off") in ("card", "both") and export.get("end_text"):
-        sig["end_text"] = export["end_text"]
+        v = export.get(k) or "off"
+        if k == "ending":
+            v = {"card": "off", "both": "loop"}.get(v, v)             # the end card is gone: only the loop is left
+        if v != "off":
+            sig[k] = v
     brand = brand or {}
     from ..brand import render_relevant
     look = render_relevant(export.get("brand"))
@@ -160,6 +161,9 @@ class Store:
             merged["groq_key"] = env_key
             if "llm" not in saved:
                 merged["llm"] = "groq"
+        if merged.get("ending") in ("card", "both"):                      # the end card ("watch the full trailer") was removed: keep only the loop
+            merged["ending"] = "loop" if merged["ending"] == "both" else "off"
+        merged["end_text"] = ""
         # hosted copies can pick their own defaults (e.g. 720p exports, a bigger speech model on a GPU)
         for env_name, key, allowed in (("WANTEDCLIP_DEFAULT_RES", "res", RESOLUTIONS),
                                        ("WANTEDCLIP_DEFAULT_WHISPER", "whisper", WHISPER)):

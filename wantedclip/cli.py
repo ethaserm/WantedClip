@@ -77,7 +77,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ending", default="off", choices=["off", "card", "loop", "both"],
                    help="how each clip ends: an end card with text, a blend back into the first frame (loops), or both")
     p.add_argument("--title-text", default="", help="words shown at the top for the whole clip instead of the hook line (e.g. the video's name)")
-    p.add_argument("--end-text", default="Full trailer on the channel", help="the words on the end card")
+    p.add_argument("--end-text", default="", help="(no longer used: the end card was removed)")
     p.add_argument("--fade", default="off", choices=["off", "on"], help="fade each clip in from black and out at the end")
     p.add_argument("--normalize", action="store_true", help="even out each clip's volume (about -14 LUFS)")
     p.add_argument("--music", help="background music file, played quietly under the speech")

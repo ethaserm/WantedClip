@@ -256,8 +256,9 @@ def clean_options(o: dict, base: dict) -> dict:
     for key in ("hook", "auto_render", "normalize", "music"):
         if isinstance(o.get(key), bool):
             s[key] = o[key]
-    if isinstance(o.get("end_text"), str):
-        s["end_text"] = re.sub(r"[\x00-\x1f]+", " ", o["end_text"]).strip()[:60]
+    s["end_text"] = ""                                         # the end card was removed
+    if s.get("ending") in ("card", "both"):
+        s["ending"] = "loop" if s["ending"] == "both" else "off"
     if isinstance(o.get("base_tags"), str):
         s["base_tags"] = ", ".join(clean_tags(o["base_tags"], 8))
     if isinstance(o.get("vocabulary"), str):

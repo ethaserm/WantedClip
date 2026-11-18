@@ -382,7 +382,8 @@ const GRADES = [['off', 'Original colours'], ['vivid', 'Vivid'], ['punchy', 'Pun
 const TITLE_MODES = [['video', 'The video\'s name, all clip (like "GTA VI Trailer 1")'], ['hook', 'A hook line, first 3 seconds']];
 const HOOK_STYLE_LIST = [['clean', 'Clean: no background'], ['gold', 'Gold: no background'], ['news', 'Breaking news: red box'], ['soft', 'Soft: see-through dark box'], ['box', 'Box: white box, black words']];
 const SOUNDS = [['keep', 'Keep the video\'s sound'], ['low', 'Turn it down (30%)'], ['off', 'Remove it (use my own music)']];
-const ENDINGS = [['off', 'Just stop'], ['card', 'End card with text'], ['loop', 'Loop back to the start'], ['both', 'End card and loop']];
+const ENDINGS = [['off', 'Just stop'], ['loop', 'Loop back to the start']];
+const endingOf = (v) => ({ card: 'off', both: 'loop' }[v] || v || 'loop');
 const FADES = [['off', 'Off'], ['on', 'Fade in and out']];
 const ZOOMS = [['off', 'Off'], ['subtle', 'Slow push-in'], ['dynamic', 'Punch in on sentences']];
 const SORTS = [['found', 'Order found'], ['score', 'Best score first'], ['time', 'Order in the video']];
@@ -534,10 +535,7 @@ function homeView() {
       selectField('Title on screen', TITLE_MODES, o.title_mode || 'video', (v) => { o.title_mode = v; }, 'What is written at the top of the clip. The video\'s name is taken from the video\'s title and stays for the whole clip.'),
       selectField('Music when the sound is removed', AUTO_MUSICS, o.auto_music || 'auto', (v) => { o.auto_music = v; }, 'With "Original sound: Remove it" and no song chosen, the app adds one of its own tracks (made inside the app, so nothing is copyrighted). Automatic picks the mood from how strong the clip is.'),
       selectField('Original sound', SOUNDS, o.sound || 'keep', (v) => { o.sound = v; }, 'Remove it so no licensed music from the video stays in your clip. The app then adds its own music by itself (or your song, if you chose one).'),
-      selectField('Ending', ENDINGS, o.ending || 'both', (v) => { o.ending = v; }, 'An end card with text over the last two seconds, and/or the last moment blending back into the first so the clip loops.'),
-      h('div', { class: 'field wide' }, h('label', {}, 'End card text'),
-        (() => { const i = h('input', { type: 'text', maxlength: 60, value: o.end_text == null ? 'Full trailer on the channel' : o.end_text, placeholder: 'Full trailer on the channel', 'aria-label': 'End card text' }); i.addEventListener('input', () => { o.end_text = i.value; }); return i; })(),
-        h('div', { class: 'hint' }, 'Shown over the last two seconds of every clip when the ending is an end card.')),
+      selectField('Ending', ENDINGS, endingOf(o.ending), (v) => { o.ending = v; }, 'Loop: the last moment blends back into the first, so a Short loops without a jump.'),
       selectField('Fade', FADES, o.fade || 'off', (v) => { o.fade = v; }, 'Fades in from black at the start and out at the end, picture and sound.'),
       (state.looks || []).length ? selectField('Start from a saved look', [['', 'None (use the settings here)'], ...state.looks.map((n) => [n, n])], o.look || '', (v) => { o.look = v; }, 'Your captions, logo, progress bar and audio settings.') : null,
       selectField('Export quality', RESES, o.res, (v) => { o.res = v; }),
@@ -975,11 +973,8 @@ function projectView(pid) {
             f.querySelector('label').remove(); titleStyleSel = f.querySelector('select');
             return h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Title style'), f);
           })(),
-          picker('Ending', ENDINGS, e.ending || 'off', 'ending'),
-          picker('Original sound', SOUNDS, e.sound || 'keep', 'sound'),
-          h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'End card text'),
-            (() => { const i = h('input', { type: 'text', maxlength: 60, value: e.end_text || '', placeholder: 'Full trailer on the channel', 'aria-label': 'End card text', style: { minWidth: '190px' } });
-              i.addEventListener('change', () => post({ end_text: i.value })); return i; })()))),
+          picker('Ending', ENDINGS, endingOf(e.ending), 'ending'),
+          picker('Original sound', SOUNDS, e.sound || 'keep', 'sound'))),
         h('div', { class: 'trow' }, (() => {
           const file = h('input', { type: 'file', accept: 'audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac', style: { display: 'none' } });
           file.addEventListener('change', () => { if (file.files[0]) uploadMusic(file.files[0]); file.value = ''; });

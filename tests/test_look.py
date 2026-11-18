@@ -136,7 +136,7 @@ def test_the_end_card_text_is_added_to_the_subtitles_for_the_last_seconds():
 
 
 @needs_ffmpeg
-def test_the_ending_dims_for_a_card_and_loops_back_to_the_first_frame(tmp_path):
+def test_there_is_no_end_card_any_more_and_the_loop_still_blends_back_to_the_first_frame(tmp_path):
     video = tmp_path / "rb.mp4"
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=red:size=320x180:rate=30:duration=4",
                     "-f", "lavfi", "-i", "color=c=blue:size=320x180:rate=30:duration=4", "-f", "lavfi", "-i", "sine=frequency=300:duration=8",
@@ -154,25 +154,36 @@ def test_the_ending_dims_for_a_card_and_loops_back_to_the_first_frame(tmp_path):
     plain, card, loop = render("plain", "off"), render("card", "card"), render("loop", "loop")
     b, g, r = _frame(plain, 7.9).reshape(-1, 3).mean(axis=0)
     assert b > 150 and r < 60                                                    # the clip ends on blue
-    assert _frame(card, 7.7).mean() < _frame(plain, 7.7).mean() * 0.85           # dimmed under the end-card text
-    assert abs(float(_frame(card, 3.0).mean()) - float(_frame(plain, 3.0).mean())) < 3   # nothing changes earlier
+    assert abs(float(_frame(card, 7.7).mean()) - float(_frame(plain, 7.7).mean())) < 3     # asking for an end card changes nothing: it is gone
+    assert abs(float(_frame(card, 3.0).mean()) - float(_frame(plain, 3.0).mean())) < 3
     lb, lg, lr = _frame(loop, 7.95).reshape(-1, 3).mean(axis=0)
     assert lr > 150 and lb < 80                                                  # the last frame is the first frame (red)
     assert abs(probe(str(loop)).duration - probe(str(plain)).duration) < 0.15   # the length does not change
 
 
-def test_the_ending_settings_are_saved_checked_and_part_of_the_signature():
+def test_the_end_card_is_gone_from_the_settings_and_old_choices_become_the_loop_or_nothing():
     base = dict(DEFAULTS)
-    assert base["ending"] == "both" and base["end_text"] == "Full trailer on the channel"
+    assert base["ending"] == "loop" and base["end_text"] == ""
     got = clean_options({"ending": "card", "end_text": "  Part 2 soon\n\n "}, base)
-    assert got["ending"] == "card" and got["end_text"] == "Part 2 soon"
-    assert clean_options({"ending": "sparkles", "end_text": "x" * 200}, base)["ending"] == "both"
-    assert len(clean_options({"end_text": "x" * 200}, base)["end_text"]) == 60
+    assert got["ending"] == "off" and got["end_text"] == ""                       # an old "end card" setting is nothing, its words are never kept
+    assert clean_options({"ending": "both", "end_text": "x"}, base)["ending"] == "loop"
+    assert clean_options({"ending": "sparkles"}, base)["ending"] == "loop"
     clip = {"start": 0, "end": 10, "title": "t", "hook": "h"}
     off = export_from(dict(base, ending="off"))
     assert render_signature(clip, export_from(base)) != render_signature(clip, off)
-    assert render_signature(clip, export_from(dict(base, end_text="Other"))) != render_signature(clip, export_from(base))
-    assert render_signature(clip, export_from(dict(base, ending="loop", end_text="A"))) == render_signature(clip, export_from(dict(base, ending="loop", end_text="B")))
+    assert render_signature(clip, export_from(dict(base, ending="both", end_text="A"))) == render_signature(clip, export_from(dict(base, ending="loop", end_text="B")))
+    assert render_signature(clip, export_from(dict(base, ending="card"))) == render_signature(clip, off)
+    assert "end_text" not in render_signature(clip, export_from(dict(base, ending="both", end_text="A")))
+
+
+def test_saved_settings_from_before_lose_the_end_card_too(tmp_path):
+    from wantedclip.gui.store import Store
+    store = Store(tmp_path)
+    (tmp_path / "settings.json").write_text('{"ending": "both", "end_text": "Full trailer on the channel"}', encoding="utf-8")
+    s = store.settings()
+    assert s["ending"] == "loop" and s["end_text"] == ""
+    (tmp_path / "settings.json").write_text('{"ending": "card", "end_text": "Full trailer on the channel"}', encoding="utf-8")
+    assert store.settings()["ending"] == "off" and store.settings()["end_text"] == ""
 
 
 # ---------------------------------------------------------------- the video's name as the on-screen title
