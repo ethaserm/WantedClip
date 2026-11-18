@@ -108,16 +108,20 @@ def clean_settings(body: dict, old: dict) -> dict:
 
 # ------------------------------------------------------------------------------------------- the network parts
 
-def _friendly(raw: str) -> str:
-    raw = re.sub(r"\x1b\[[0-9;]*m", "", str(raw)).replace("ERROR:", "").strip()
-    if re.search(r"not a bot|confirm you.re not a (bot|robot)", raw, re.I):
-        return ("YouTube is asking this computer to prove it is not a robot. Open Settings, choose the browser you are signed in to "
-                "YouTube with (YouTube login), and look again in a few minutes.")
-    try:
-        from .ytauth import download_message
-        return download_message(raw, "")[:260]
-    except Exception:  # noqa: BLE001
-        return raw[:260]
+def _friendly(raw) -> str:
+    """The reason in plain words, followed by what yt-dlp itself said (so a wrong guess can be corrected from a screenshot)."""
+    from .ytauth import plain_error
+    said = plain_error(raw)
+    if re.search(r"not a bot|confirm you.re not a (bot|robot)", said, re.I):
+        msg = ("YouTube is asking this computer to prove it is not a robot. Open Settings, choose the browser you are signed in to "
+               "YouTube with (YouTube login), and look again in a few minutes.")
+    else:
+        try:
+            from .ytauth import download_message
+            msg = download_message(raw, "")[:260]
+        except Exception:  # noqa: BLE001
+            msg = said[:260]
+    return f"{msg} [yt-dlp said: {said[:200]}]"
 
 
 def yt_search(query: str, extra: dict, limit: int = 15) -> list[dict]:
