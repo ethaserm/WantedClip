@@ -48,6 +48,8 @@ from ..tighten import caption_timeline
 from . import addons, jobs
 from . import radar as radar_mod
 from . import selfcheck
+from .. import power as power_mod
+from ..keepawake import KeepAwake
 from .. import sfx as sfx_mod
 from . import streams as streams_mod
 from .fetcher import Fetcher, QUALITIES
@@ -99,6 +101,7 @@ class App:
         self.fetcher = Fetcher(self.store)
         self.streams = None if public and not tools else streams_mod.StreamWatches(self.store, self.manager)   # stream watches: your own computer only
         self.radar = radar_mod.Radar(self.store, self.streams) if self.streams is not None else None     # looks for big live streams (your own computer only)
+        self.keepawake = KeepAwake(self._needs_awake)           # started by main(): keeps the computer awake while streams are watched
         self.youtube = ytupload.Account(self.store.root / "youtube")          # your channel's login: your own computer only, never in a zip
         self.uploads = ytupload.UploadQueue(self.youtube, on_done=self._youtube_saved)
         self.extensions: list[dict] = []          # filled in by make_server
@@ -168,6 +171,14 @@ class App:
         }
         self._status = (time.time(), data)
         return data
+
+    def _needs_awake(self) -> bool:
+        """True while a stream is being watched (or waited for), or the radar is switched on and looking."""
+        try:
+            return bool((self.streams is not None and self.streams.active_count() > 0)
+                        or (self.radar is not None and self.radar.settings()["on"]))
+        except Exception:  # noqa: BLE001
+            return False
 
     def _youtube_saved(self, job: dict, video: dict) -> None:
         """A clip reached YouTube: remember where, so the clip shows it (and isn't uploaded twice by mistake)."""
@@ -924,6 +935,27 @@ class Handler(BaseHTTPRequestHandler):
         importlib.invalidate_caches()
         self.app._status = None
         self._json({"ok": True})
+
+    def _power_state(self) -> dict:
+        lid = power_mod.lid_state()
+        return {"supported": power_mod.supported(), "keeping_awake": bool(self.app.keepawake.keeping), "lid": lid,
+                "lid_sleeps": bool(lid and (lid["ac"] != power_mod.DO_NOTHING or lid["dc"] != power_mod.DO_NOTHING)), "needs_awake": self.app._needs_awake()}
+
+    def h_power_get(self, qs):
+        self._local_only()
+        self._json(self._power_state())
+
+    def h_power_lid(self, qs):
+        """Closing the lid: "keep" = do nothing (the streams keep being watched), "normal" = sleep again."""
+        self._local_only()
+        mode = self._body().get("mode")
+        if mode not in ("keep", "normal"):
+            raise ApiError(400, "Choose keep or normal.")
+        try:
+            power_mod.set_lid(power_mod.DO_NOTHING if mode == "keep" else power_mod.SLEEP)
+        except RuntimeError as e:
+            raise ApiError(400, str(e))
+        self._json(self._power_state())
 
     def h_selfcheck(self, qs):
         """Try everything the app depends on and say what works. A link to try opening can be given (a live stream is best);
@@ -1761,6 +1793,8 @@ class Handler(BaseHTTPRequestHandler):
 ROUTES = [
     ("GET", re.compile(r"/api/status"), Handler.h_status),
     ("POST", re.compile(r"/api/selfcheck"), Handler.h_selfcheck),
+    ("GET", re.compile(r"/api/power"), Handler.h_power_get),
+    ("POST", re.compile(r"/api/power/lid"), Handler.h_power_lid),
     ("GET", re.compile(r"/api/settings"), Handler.h_settings_get),
     ("POST", re.compile(r"/api/settings"), Handler.h_settings_post),
     ("POST", re.compile(r"/api/browse"), Handler.h_browse),
@@ -1931,6 +1965,8 @@ def main(argv: list[str] | None = None) -> None:
     url = f"http://{'127.0.0.1' if local else args.host}:{port}/"
     if local and port != args.port:
         print(f"\n  (Port {args.port} is used by another program, so WantedClip is using {port} instead.)")
+    if local:
+        app.keepawake.start()                       # the computer is kept awake while streams are watched
     if app.streams is not None:
         picked = app.streams.resume()               # the streams that were being watched when the app was closed are watched again
         if picked:

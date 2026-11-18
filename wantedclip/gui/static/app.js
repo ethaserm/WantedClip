@@ -1895,8 +1895,36 @@ function radarCard() {
   return { el, async refresh() { try { st = await api('GET', '/api/radar'); sync(); } catch (e) { status.textContent = e.message; } } };
 }
 
+/* ------------------------------------------------------------------ keep watching (sleep, lid, shutdown) */
+function powerCard() {
+  let st = null;
+  const line = h('div', { class: 'hint', style: { margin: 0 } }), lid = h('div', { class: 'hint', style: { margin: 0 } });
+  const btn = h('button', { class: 'btn small' });
+  const el = h('div', { class: 'card', style: { padding: '14px 16px', display: 'none', gap: '8px', marginBottom: '18px' } },
+    h('div', { style: { display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' } }, h('h3', { style: { margin: 0, fontSize: '16px' } }, 'Keep watching'), line),
+    h('div', { style: { display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' } }, lid, btn),
+    h('div', { class: 'hint', style: { margin: 0 } }, 'Shutting down or restarting stops everything. Start the app again and it picks the streams up where they were, looking back over what it missed (up to about 15 minutes). Double-click "Start With Windows.bat" once and the app starts by itself when you sign in. Keep a laptop plugged in and in the open: a closed laptop that is recording gets warm.'));
+  function paint() {
+    if (!st || !st.supported) { el.style.display = 'none'; return; }
+    el.style.display = 'grid';
+    line.textContent = st.keeping_awake ? 'The computer is being kept awake (the screen can still turn off).' : (st.needs_awake ? 'Starting to keep the computer awake...' : 'Nothing is being watched, so the computer may sleep as usual.');
+    if (!st.lid) { lid.textContent = 'This computer has no lid setting.'; btn.style.display = 'none'; return; }
+    btn.style.display = '';
+    lid.textContent = 'Closing the laptop lid: ' + (st.lid_sleeps ? 'puts it to sleep, which stops every watch.' : 'does nothing, so the watches carry on.');
+    btn.textContent = st.lid_sleeps ? 'Keep watching with the lid closed' : 'Back to normal (sleep when closed)';
+    btn.className = 'btn small' + (st.lid_sleeps ? ' primary' : '');
+  }
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try { st = await api('POST', '/api/power/lid', { mode: st.lid_sleeps ? 'keep' : 'normal' }); paint(); toast(st.lid_sleeps ? 'Closing the lid puts it to sleep again.' : 'Done. You can close the lid now: the streams keep being watched.'); }
+    catch (e) { toast(e.message, true); }
+    btn.disabled = false;
+  });
+  return { el, async refresh() { try { st = await api('GET', '/api/power'); paint(); } catch (e) { el.style.display = 'none'; } } };
+}
+
 function streamsView() {
-  let dead = false, timer = null, watches = [], known = new Set();
+  let dead = false, timer = null, powerTimer = null, watches = [], known = new Set();
   const root = h('div', { class: 'page' });
   const url = h('input', { type: 'text', placeholder: 'Paste a Twitch or YouTube channel or live link, e.g. https://www.twitch.tv/name', 'aria-label': 'Channel or live stream link' });
   const slider = (label, min, max, value, hint, fmt) => {
@@ -1912,6 +1940,7 @@ function streamsView() {
   const exportAuto = h('div', { class: 'field' }, toggle('Export every clip by itself, as a finished vertical video (uses your export settings and folder)', true, () => {}));
   const list = h('div');
   const radar = radarCard();
+  const power = powerCard();
   const start = h('button', { class: 'btn primary', onclick: async () => {
     if (!/^https?:\/\//.test(url.value.trim())) return toast('Paste a link that starts with https://', true);
     try {
@@ -1984,16 +2013,18 @@ function streamsView() {
         catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Install the chat helper'; }
       } }, 'Install the chat helper')) : null,
     radar.el,
+    power.el,
     h('div', { class: 'section-title' }, h('h2', {}, 'Or add one yourself')),
     h('div', { class: 'card', style: { padding: '16px', display: 'grid', gap: '12px' } }, url, sens.el, auto.el, build, look, exportAuto, h('div', { style: { display: 'flex', gap: '10px' } }, start, notify)),
     h('div', { class: 'section-title' }, h('h2', {}, 'Watching')), h('div', { class: 'card', style: { padding: '4px 16px' } }, list)].filter(Boolean));
   return {
     root,
     async start() {
-      await load(); radar.refresh();
+      await load(); radar.refresh(); power.refresh();
       timer = setInterval(() => { if (!dead && document.hidden === false) { load(); radar.refresh(); } }, 3000);
+      powerTimer = setInterval(() => { if (!dead && document.hidden === false) power.refresh(); }, 15000);
     },
-    destroy() { dead = true; clearInterval(timer); },
+    destroy() { dead = true; clearInterval(timer); clearInterval(powerTimer); },
   };
 }
 

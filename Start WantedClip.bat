@@ -52,8 +52,13 @@ if errorlevel 1 (
 )
 
 rem YouTube changes every week or two and an old downloader stops recording streams: look for a newer one (at most once a day)
+rem Started by Windows when you sign in ("Start With Windows.bat" sets that up): no browser pop-up and no waiting for a key at the end
+set "FOC_ARGS="
+if /i "%~1"=="startup" set "FOC_ARGS=--no-browser"
+
 %PY% -m wantedclip.ytupdate
 
-%PY% -m wantedclip.gui
+%PY% -m wantedclip.gui %FOC_ARGS%
 echo.
+if /i "%~1"=="startup" exit /b
 pause

@@ -209,6 +209,21 @@ def check_account(app) -> dict:
     return _row("youtube", "YouTube upload", "warn", "Not set up yet (optional).", "Settings → YouTube channel.")
 
 
+def check_power(app) -> dict | None:
+    from .. import power
+    if not power.supported():
+        return None
+    lid = power.lid_state()
+    watching = app._needs_awake()
+    if lid is None:
+        return _row("power", "Sleep and the laptop lid", "ok", "This computer has no lid setting (a desktop): it only sleeps if Windows is set to, and the app keeps it awake while streams are watched.")
+    if lid["ac"] == power.DO_NOTHING and lid["dc"] == power.DO_NOTHING:
+        return _row("power", "Sleep and the laptop lid", "ok", "Closing the lid does nothing, so streams keep being watched. The app also keeps the computer awake while it watches.")
+    return _row("power", "Sleep and the laptop lid", "warn" if watching else "ok",
+                f"Closing the lid puts this laptop to sleep (plugged in: {lid['ac_name']}, on battery: {lid['dc_name']}), which stops every stream watch.",
+                "Streams tab → \"Keep watching with the lid closed\" (keep it plugged in and not in a bag: it gets warm).")
+
+
 def check_radar(app) -> dict | None:
     r = getattr(app, "radar", None)
     if r is None:
@@ -234,7 +249,7 @@ def run_checks(app, url: str = "") -> list[dict]:
     target = url.strip() or ZOO
     steps = [check_ffmpeg, check_parts, check_downloader, check_js, check_internet, lambda: check_open(target, extra),
              lambda: check_disk(app.store.root), lambda: check_whisper(str(settings.get("whisper") or "base")), check_faces,
-             lambda: check_folders(settings), lambda: check_account(app), lambda: check_radar(app)]
+             lambda: check_folders(settings), lambda: check_account(app), lambda: check_power(app), lambda: check_radar(app)]
     rows: list[dict] = []
     for step in steps:
         try:

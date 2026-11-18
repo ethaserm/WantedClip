@@ -240,7 +240,7 @@ def test_a_laptop_with_no_javascript_helper_gets_one_by_itself():
     root = Path(__file__).resolve().parent.parent
     start = (root / "Start WantedClip.bat").read_bytes().decode()
     assert "have_js_runtime" in start and 'call "%~dp0Install Download Helper.bat"' in start and 'set "FOC_AUTO=1"' in start
-    assert start.index("have_js_runtime") < start.index("wantedclip.gui\r\n")                    # before the app opens, not after
+    assert start.index("have_js_runtime") < start.index("wantedclip.gui %FOC_ARGS%")                    # before the app opens, not after
     helper = (root / "Install Download Helper.bat").read_bytes().decode()
     assert "win-arm64" in helper and "win-x64" in helper and "SHA256" in helper                  # both kinds of Windows laptop, checksum-verified
     assert 'if "%FOC_AUTO%"=="" pause' in helper and "\r\npause\r\n" not in helper             # it does not stop and wait when the start file runs it
