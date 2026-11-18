@@ -442,3 +442,47 @@ def test_nothing_is_recorded_by_itself_until_you_switch_that_on(tmp_path):
     assert r.settings()["auto_watch"] is True
     r.save({"auto_watch": False})
     assert Radar(r.store, FakeStreams()).settings()["auto_watch"] is False
+
+
+def test_a_huge_stream_that_a_plain_search_buries_is_found_by_the_most_viewed_search(monkeypatch):
+    asked = {}
+
+    class Y:
+        def __init__(self, opts):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=False):
+            asked["url"] = url
+            return {"entries": []}
+    monkeypatch.setitem(sys.modules, "yt_dlp", types.SimpleNamespace(YoutubeDL=Y))
+    rd.yt_search("gta 6", {}, 40, "views")
+    assert urllib.parse.parse_qs(urllib.parse.urlsplit(asked["url"]).query)["sp"] == ["CAMSAkAB"]      # live, sorted by view count
+    import base64
+    assert base64.b64decode("CAMSAkAB") == b"\x08\x03" + base64.b64decode("EgJAAQ==")                  # the sort, then the very same live filter as before
+
+
+def test_the_radar_asks_for_the_words_big_streams_use_and_lists_the_biggest_first(radar):
+    asked = []
+
+    def search(q):
+        asked.append(q)
+        if q == "gta 6 early access":
+            return [entry("big999", title="PLAYING GTA 6 EARLY ACCESS GAMEPLAY GET IN HERE!", viewers=251000, channel="IShowSpeed")]
+        if q == "gta vi":
+            raise RadarError("couldn't look")                                         # one search failing does not stop the others
+        return [entry("aaa111", viewers=2000)]
+    radar.search_youtube = search
+    radar.save({"auto_watch": False})
+    radar.check()
+    assert {"gta 6", "gta vi", "grand theft auto vi", "gta 6 early access", "gta 6 gameplay", "gta 6 launch", "gta 6 live"} <= set(asked)
+    live = [i["id"] for i in radar.found.values()]
+    assert live[0] == "big999" and "aaa111" in live and radar.found["yt:big999"]["big"]
+    radar.search_youtube = lambda q: (_ for _ in ()).throw(RadarError("YouTube said no"))
+    radar.check()
+    assert "YouTube said no" in radar.status["youtube"]                                # every search failing is reported

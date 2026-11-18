@@ -24,6 +24,7 @@ from .streams import ACTIVE
 DEFAULTS = {"on": False, "keywords": "gta 6, gta vi, grand theft auto vi", "min_viewers": 500, "auto_watch": False, "auto_choice": False, "max_auto": 4,
             "every": 5, "max_hours": 0, "youtube": True, "twitch_id": "", "twitch_secret": "", "ntfy": "", "sensitivity": 75, "autoclip": 60,
             "lookback": 1000}                     # when you are late: 0 off, 15 / 60 / 180 minutes, 1000 the whole stream
+EXTRA_WORDS = ("live", "early access", "gameplay", "launch")      # added to the first search word: what big streams put in their titles
 MIN_FREE_BYTES = 15 * 1024 ** 3             # the radar never starts a recording when the disk has less than this free
 SYNONYMS = ("gta 6", "gta vi", "gta6", "gtavi", "grand theft auto vi", "grand theft auto 6")      # one game, many spellings
 TWITCH_API = "https://api.twitch.tv/helix"
@@ -129,11 +130,16 @@ def _friendly(raw) -> str:
     return f"{msg} [yt-dlp said: {said[:200]}]"
 
 
-def yt_search(query: str, extra: dict, limit: int = 15) -> list[dict]:
-    """YouTube's search, filtered to streams that are live now: [{id, url, title, channel, viewers or None}]."""
+LIVE_FILTER = "EgJAAQ=="            # YouTube's "Live" filter
+LIVE_MOST_VIEWED = "CAMSAkAB"       # the same filter, with the results sorted by view count (the biggest streams first)
+
+
+def yt_search(query: str, extra: dict, limit: int = 15, sort: str = "relevance") -> list[dict]:
+    """YouTube's search, filtered to streams that are live now: [{id, url, title, channel, viewers or None}].
+    sort "views" puts the streams with the most viewers first (a plain search lists them by relevance, so a huge stream can be far down)."""
     try:
         import yt_dlp
-        url = "https://www.youtube.com/results?" + urllib.parse.urlencode({"search_query": query, "sp": "EgJAAQ=="})
+        url = "https://www.youtube.com/results?" + urllib.parse.urlencode({"search_query": query, "sp": LIVE_MOST_VIEWED if sort == "views" else LIVE_FILTER})
         opts = {"quiet": True, "no_warnings": True, "skip_download": True, "extract_flat": True, "playlistend": limit,
                 "socket_timeout": 20, "logger": sc._QuietLog(), **(extra or {})}
         with yt_dlp.YoutubeDL(opts) as y:
@@ -249,7 +255,7 @@ class Radar:
         self._halt = threading.Event()
         self.twitch = Twitch(clock=clock)
         # the parts that touch the network or the disk (tests swap them)
-        self.search_youtube = lambda q: yt_search(q, self._ytdlp_extra())
+        self.search_youtube = self._search_both
         self.details_youtube = lambda url: yt_details(url, self._ytdlp_extra())
         self.fetch_twitch = lambda cid, secret, terms: self.twitch.live(cid, secret, terms)
         self.send_phone = send_ntfy
@@ -375,16 +381,48 @@ class Radar:
         finally:
             self.status["checking"] = False
 
+    def _search_both(self, q: str) -> list[dict]:
+        """One search two ways: the streams with the most viewers first, then the ones YouTube thinks fit best. Either one failing is not a problem."""
+        got, failure = [], None
+        for limit, sort in ((40, "views"), (25, "relevance")):
+            try:
+                got += yt_search(q, self._ytdlp_extra(), limit, sort)
+            except RadarError as e:
+                failure = failure or e
+        if not got and failure:
+            raise failure
+        return got
+
+    def _queries(self, words: list[str]) -> list[str]:
+        """What to ask YouTube: your words, and the first one with the words big streams put in their titles (early access, gameplay, launch ...)."""
+        queries = list(words[:3])
+        for extra in EXTRA_WORDS:
+            if words and f"{words[0]} {extra}" not in queries:
+                queries.append(f"{words[0]} {extra}")
+        return queries
+
     def _look_youtube(self, words: list[str], terms: list[str]) -> list[dict]:
+        from concurrent.futures import ThreadPoolExecutor
+        queries = self._queries(words)
+
+        def one(q):
+            try:
+                return self.search_youtube(q), None
+            except RadarError as e:
+                return [], e
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            answers = list(pool.map(one, queries))
+        if all(err for _, err in answers):
+            raise answers[0][1]                                  # every search failed: say why
         seen: dict[str, dict] = {}
-        for q in words[:3]:
-            for e in self.search_youtube(q):
+        for found, _ in answers:
+            for e in found:
                 if e["id"] not in seen and matches(e["title"], terms):
                     seen[e["id"]] = e
         out, lookups = [], 0
-        for e in seen.values():
+        for e in sorted(seen.values(), key=lambda e: -(e["viewers"] or 0)):
             viewers = e["viewers"]
-            if viewers is None and lookups < 8:                 # the search gave no audience count: ask about this one video
+            if viewers is None and lookups < 12:                 # the search gave no audience count: ask about this one video
                 lookups += 1
                 d = self.details_youtube(e["url"])
                 if d is None or not d["live"]:
