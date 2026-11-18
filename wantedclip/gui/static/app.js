@@ -1884,10 +1884,10 @@ function radarCard() {
   }
   const el = h('div', { class: 'card', style: { padding: '16px', display: 'grid', gap: '12px', marginBottom: '18px' } },
     h('div', { style: { display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' } }, h('h3', { style: { margin: 0, fontSize: '16px' } }, 'Stream radar'), onBox, h('span', { style: { flex: 1 } }), lookBtn, allow),
-    status, liveList,
-    h('div', { class: 'opts' }, kw.el, minV.el, every.el, maxAuto.el, hours.el),
-    autoOn,
-    h('details', { class: 'more' }, h('summary', {}, 'Phone alerts and Twitch'), h('div', { class: 'opts', style: { marginTop: '10px' } }, ntfy.el, twId.el, twSecret.el)),
+    status, h('div', { class: 'radar-live' }, liveList),
+    h('details', { class: 'more' }, h('summary', {}, 'Radar settings'),
+      h('div', { class: 'opts', style: { marginTop: '10px' } }, kw.el, minV.el, every.el, maxAuto.el, hours.el), autoOn,
+      h('details', { class: 'more' }, h('summary', {}, 'Phone alerts and Twitch'), h('div', { class: 'opts', style: { marginTop: '10px' } }, ntfy.el, twId.el, twSecret.el))),
     eventList);
   return { el, async refresh() { try { st = await api('GET', '/api/radar'); sync(); } catch (e) { status.textContent = e.message; } } };
 }
@@ -1935,7 +1935,8 @@ function streamsView() {
   const build = selectField('Build-up kept before the moment', BUILDUPS, 15, () => {}, 'Chat reacts after something happens, so the clip starts before the chat began to climb.');
   const look = selectField('If the stream is already live, look back at what I missed', LOOKBACKS, 15, () => {}, 'It goes back, downloads the part you missed and finds its loudest moments (YouTube keeps no old chat, so this goes by sound). YouTube only lets a quick rewind reach back about 15 minutes. The longer choices download the stream from its start (several GB, can take a while) and keep the part you asked for.');
   const exportAuto = h('div', { class: 'field' }, toggle('Export every clip by itself, as a finished vertical video (uses your export settings and folder)', true, () => {}));
-  const list = h('div');
+  const list = h('div', { class: 'watchgrid' });
+  const summary = h('div', { class: 'hint', style: { margin: '0 0 8px' } });
   const radar = radarCard();
   const power = powerCard();
   const start = h('button', { class: 'btn primary', onclick: async () => {
@@ -1957,27 +1958,36 @@ function streamsView() {
       h('b', {}, '#' + m.n), h('span', {}, m.time), h('span', { class: 'tag' }, 'Rating ' + m.rating), h('span', { class: 'hint' }, m.source === 'video' ? 'From the sound' + (m.top.length ? ' · ' + m.top.join(', ') : '') : (m.ratio ? m.ratio + 'x normal chat' + (m.top.length ? ' · ' + m.top.join(', ') : '') : 'Clip now')),
       state, m.state === 'flagged' ? h('button', { class: 'btn small primary', onclick: async () => { try { await api('POST', `/api/streams/${w.id}/moments/${m.n}/clip`, {}); await load(); } catch (e) { toast(e.message, true); } } }, 'Clip it') : null);
   }
+  const openWatches = new Set();                       // cards whose "More" is open: kept when the list repaints every few seconds
   function card(w) {
     const [text, kind] = STREAM_STATUS[w.status] || [w.status, ''];
     const active = ['waiting', 'recording', 'stopping', 'retrying'].includes(w.status);
     const mins = Math.floor(w.elapsed / 60);
-    return h('div', { class: 'dl-item' },
-      h('div', { class: 't' }, w.status === 'recording' ? h('span', { class: 'tag bad', style: { marginRight: '8px' } }, 'LIVE') : null, w.name),
+    const flagged = w.moments.filter((m) => m.state === 'flagged').length;
+    const hasProject = !!(w.project || (w.back && w.back.project));
+    const stats = [w.status === 'recording' ? `${mins} min watched` : null, `${w.clips} clip${w.clips === 1 ? '' : 's'}`, flagged ? `${flagged} moment${flagged === 1 ? '' : 's'} to look at` : null,
+      w.size ? `${(w.size / 1e9).toFixed(1)} GB` : null, w.chat && w.chat.count ? `${w.chat.count.toLocaleString()} chat messages` : null].filter(Boolean);
+    const showMsg = (w.status === 'stopped' || w.status === 'waiting' || w.status === 'retrying' || w.status === 'error') && w.message && w.message !== text;
+    const more = h('details', { class: 'wmore' }, h('summary', {}, 'More' + (w.moments.length ? ` · ${w.moments.length} moment${w.moments.length === 1 ? '' : 's'}` : '')),
       h('div', { class: 'u' }, w.url),
-      h('div', {}, h('span', { class: 'tag ' + kind }, w.status === 'error' ? w.message : text), w.status === 'recording' ? h('span', { class: 'hint', style: { marginLeft: '10px' } }, `${mins} min watched · ${w.clips} clip${w.clips === 1 ? '' : 's'}`) : null),
-      (w.status === 'stopped' || w.status === 'waiting' || w.status === 'retrying') && w.message && w.message !== text ? h('div', { class: w.status === 'retrying' ? 'hint warn' : 'hint', style: { overflowWrap: 'anywhere' } }, w.message) : null,
-      w.size ? h('div', { class: 'hint' }, `Recording: ${(w.size / 1e9).toFixed(1)} GB on your computer` + (w.free ? ` · ${(w.free / 1e9).toFixed(0)} GB free` : '')) : null,
-      backLine(w),
-      chatLine(w),
+      w.size && w.free ? h('div', { class: 'hint' }, `${(w.free / 1e9).toFixed(0)} GB free on this computer`) : null,
+      backLine(w), chatLine(w),
       h('div', { class: 'hint' }, `Sensitivity ${w.sensitivity} · clips by itself above ${w.autoclip} · build-up ${w.buildup >= 60 ? w.buildup / 60 + ' min' : w.buildup + ' s'}` + (w.auto_export ? ' · exports by itself' : '')),
       w.moments.length ? h('div', { class: 'moments' }, ...w.moments.slice().reverse().map((m) => moment(w, m))) : (w.status === 'recording' ? h('div', { class: 'hint' }, 'Learning what normal chat looks like. Moments appear after about 5 minutes.') : null),
       w.log && w.log.length ? h('details', { class: 'more' }, h('summary', {}, 'What happened'), ...w.log.map((t) => h('div', { class: 'hint' }, t))) : null,
-      h('div', { class: 'dl-actions' },
-        w.project ? h('a', { class: 'btn small primary', href: '#/p/' + w.project }, icon('scissors', 14), w.parts && w.parts.length > 1 ? 'Open the latest clips' : 'Open the clips') : null,
+      h('div', { class: 'wacts', style: { marginTop: '6px' } },
         w.back && w.back.project ? h('a', { class: 'btn small', href: '#/p/' + w.back.project }, 'Open the earlier part') : null,
         ...((w.parts || []).length > 1 ? w.parts.slice(0, -1).map((p, i) => h('a', { class: 'btn small', href: '#/p/' + p.project }, 'Part ' + (i + 1))) : []),
-        (w.project || (w.back && w.back.project)) && !w.auto_export ? h('button', { class: 'btn small', onclick: async () => { try { const r = await api('POST', `/api/streams/${w.id}/auto-export`, { on: true }); await load(); toast(r.queued ? `Exporting ${r.queued} clip${r.queued === 1 ? '' : 's'}. New clips will be exported by themselves.` : 'New clips will be exported by themselves.'); } catch (e) { toast(e.message, true); } } }, 'Export clips by themselves') : null,
-        w.auto_export && (w.project || (w.back && w.back.project)) ? h('button', { class: 'btn small ghost', title: 'Stop exporting new clips by themselves', onclick: async () => { try { await api('POST', `/api/streams/${w.id}/auto-export`, { on: false }); await load(); } catch (e) { toast(e.message, true); } } }, 'Auto-export: on') : null,
+        hasProject && !w.auto_export ? h('button', { class: 'btn small', onclick: async () => { try { const r = await api('POST', `/api/streams/${w.id}/auto-export`, { on: true }); await load(); toast(r.queued ? `Exporting ${r.queued} clip${r.queued === 1 ? '' : 's'}. New clips will be exported by themselves.` : 'New clips will be exported by themselves.'); } catch (e) { toast(e.message, true); } } }, 'Export clips by themselves') : null,
+        w.auto_export && hasProject ? h('button', { class: 'btn small ghost', title: 'Stop exporting new clips by themselves', onclick: async () => { try { await api('POST', `/api/streams/${w.id}/auto-export`, { on: false }); await load(); } catch (e) { toast(e.message, true); } } }, 'Auto-export: on') : null));
+    more.open = openWatches.has(w.id);
+    more.addEventListener('toggle', () => { if (more.open) openWatches.add(w.id); else openWatches.delete(w.id); });
+    return h('div', { class: 'wcard' + (w.status === 'retrying' || w.status === 'error' ? ' bad' : w.status === 'recording' ? ' live' : '') },
+      h('div', { class: 'wt' }, w.status === 'recording' ? h('span', { class: 'tag bad' }, 'LIVE') : null, h('span', { class: 'n', title: w.url }, w.name), h('span', { class: 'tag ' + kind }, w.status === 'error' ? 'Problem' : text)),
+      h('div', { class: 'wstats' }, stats.map((t) => h('span', {}, t))),
+      showMsg ? h('div', { class: w.status === 'retrying' || w.status === 'error' ? 'hint warn' : 'hint', style: { overflowWrap: 'anywhere', margin: 0 } }, w.message) : null,
+      h('div', { class: 'wacts' },
+        w.project ? h('a', { class: 'btn small primary', href: '#/p/' + w.project }, icon('scissors', 14), w.parts && w.parts.length > 1 ? 'Latest clips' : 'Open the clips') : null,
         w.status === 'recording' ? h('button', { class: 'btn small', onclick: async () => { try { await api('POST', `/api/streams/${w.id}/clip-now`, {}); await load(); toast('Clipped the last 45 seconds.'); } catch (e) { toast(e.message, true); } } }, 'Clip now') : null,
         w.status === 'retrying' ? h('button', { class: 'btn small', title: 'Tries everything with this stream link and says what is wrong', onclick: () => openSelfCheck(w.url) }, 'Find out why') : null,
         w.status === 'retrying' ? h('button', { class: 'btn small primary', title: 'Updates the part of the app that opens YouTube streams (about a minute), then you start the app again', onclick: async (e) => {
@@ -1987,7 +1997,8 @@ function streamsView() {
           e.target.disabled = false; e.target.textContent = 'Update the downloader';
         } }, 'Update the downloader') : null,
         active ? h('button', { class: 'btn small', onclick: () => api('POST', `/api/streams/${w.id}/stop`, {}).then(load).catch((e) => toast(e.message, true)) }, 'Stop') : null,
-        !active ? h('button', { class: 'btn small ghost danger', onclick: () => api('DELETE', `/api/streams/${w.id}`).then(load).catch((e) => toast(e.message, true)) }, icon('trash', 14), 'Remove') : null));
+        !active ? h('button', { class: 'btn small ghost danger', onclick: () => api('DELETE', `/api/streams/${w.id}`).then(load).catch((e) => toast(e.message, true)) }, icon('trash', 14), 'Remove') : null),
+      more);
   }
   function paint() {
     for (const w of watches) for (const m of w.moments) {
@@ -1997,11 +2008,20 @@ function streamsView() {
         if (m.state === 'clipped' && known.size > 0 && 'Notification' in window && Notification.permission === 'granted' && !document.hasFocus()) new Notification(w.name + ': new clip', { body: `Moment at ${m.time}, rating ${m.rating}` });
       }
     }
-    fill(list, watches.length ? watches.map(card) : h('div', { class: 'empty' }, 'No streams are being watched. Paste a channel link above.'));
+    const live = watches.filter((w) => w.status === 'recording').length, waiting = watches.filter((w) => ['waiting', 'retrying'].includes(w.status)).length;
+    fill(summary, watches.length ? `${watches.length} stream${watches.length === 1 ? '' : 's'}: ${live} recording, ${waiting} waiting or retrying · ${watches.reduce((n, w) => n + w.clips, 0)} clips so far` : '');
+    const rank = { recording: 0, retrying: 1, waiting: 2, stopping: 3 };
+    const ordered = watches.slice().sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9));   // the ones recording first
+    fill(list, watches.length ? ordered.map(card) : h('div', { class: 'empty', style: { gridColumn: '1 / -1' } }, 'No streams are being watched yet. The radar below finds big live streams, or add a channel or link yourself.'));
   }
+  const addBox = h('details', { class: 'card addbox', style: { padding: '12px 16px', marginBottom: '18px' } }, h('summary', { style: { cursor: 'pointer', fontWeight: 650 } }, 'Add a channel or live link yourself'),
+    h('div', { style: { display: 'grid', gap: '12px', marginTop: '12px' } }, url, sens.el, auto.el, build, look, exportAuto, h('div', { style: { display: 'flex', gap: '10px' } }, start, notify)));
   root.append(...[
-    h('div', { class: 'section-title' }, h('h2', {}, 'Streams')),
-    h('p', { class: 'hint' }, 'Add a channel and walk away. It waits for the channel to go live, records it, reads the chat, and clips the moments the chat goes wild, starting a little before each one. The clips appear as a project here, ready to export in your usual format. Keep the app open and the computer on. Up to 12 streams at once, and a watch carries on until you press Stop.'),
+    h('div', { class: 'section-title', style: { marginTop: '8px' } }, h('h2', {}, 'Watching')),
+    summary, list,
+    radar.el,
+    power.el,
+    addBox,
     lastStatus && lastStatus.chat_helper === false ? h('div', { class: 'card', style: { padding: '14px 16px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' } },
       h('div', { class: 'hint', style: { flex: '1 1 260px' } }, 'Optional one-time setup: Twitch chat needs a small free helper program. YouTube chat works without it.'),
       h('button', { class: 'btn small primary', onclick: async (e) => {
@@ -2009,11 +2029,7 @@ function streamsView() {
         try { await api('POST', '/api/streams/install-helper', {}); await refreshStatus(true); toast('Installed. You can start watching.'); location.reload(); }
         catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Install the chat helper'; }
       } }, 'Install the chat helper')) : null,
-    radar.el,
-    power.el,
-    h('div', { class: 'section-title' }, h('h2', {}, 'Or add one yourself')),
-    h('div', { class: 'card', style: { padding: '16px', display: 'grid', gap: '12px' } }, url, sens.el, auto.el, build, look, exportAuto, h('div', { style: { display: 'flex', gap: '10px' } }, start, notify)),
-    h('div', { class: 'section-title' }, h('h2', {}, 'Watching')), h('div', { class: 'card', style: { padding: '4px 16px' } }, list)].filter(Boolean));
+    h('p', { class: 'hint' }, 'A watch records the stream, reads the chat, and clips the moments the chat goes wild, starting a little before each one. The clips appear as a project, ready to export in your usual format. Keep the app open and the computer on. Up to 12 streams at once, and a watch carries on until you press Stop.')].filter(Boolean));
   return {
     root,
     async start() {
