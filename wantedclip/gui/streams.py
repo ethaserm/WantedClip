@@ -399,10 +399,12 @@ class StreamWatches:
         dropping, is tried again and again, waiting a little longer each time (up to 5 minutes), and says why on the card."""
         part, failures = 0, 0
         how = "stopped"
+        reconnect = False                                                           # after a drop: record again at once, do not wait for a check that may fail
         try:
             while not w["stop"].is_set():
-                if not self._wait_live(w):
+                if not reconnect and not self._wait_live(w):
                     break
+                reconnect = False
                 began = time.time()
                 how = self._record_part(w, part + 1)
                 if how == "error":                                                  # could not be opened at all: no new part was made
@@ -423,6 +425,7 @@ class StreamWatches:
                 if not w["stop"].is_set() and not self._still_live(w):                # it ended while we were reconnecting
                     how = "ended"
                     break
+                reconnect = True
             if w["status"] in ACTIVE:
                 if how == "ended":
                     w["status"], w["message"] = "stopped", "The stream ended."
@@ -652,11 +655,29 @@ class StreamWatches:
             if past is not None:
                 past.discard()
 
+    recheck_ended = 45.0                 # seconds between the two looks that must both say "not live" before a stream counts as over
+
     def _still_live(self, w: dict) -> bool:
-        try:
-            return bool(self.is_live(w["url"]))
-        except Exception:  # noqa: BLE001
-            return False
+        """False only when the platform clearly says the stream is over, twice in a row. A check that fails (no network, a certificate
+        problem, YouTube's robot check) is not an answer: the watch then assumes the stream is still on and reconnects, so a hiccup
+        never ends the watch of a stream that is still going."""
+        note = ""
+        for attempt in range(2):
+            began = time.time()
+            try:
+                if self.is_live(w["url"]):
+                    return True
+            except Exception:  # noqa: BLE001 - could not even ask
+                return True
+            state, note, when = self._checks.get(w["url"], ("", "", 0.0))
+            if state == "error" and when >= began:
+                return True
+            if attempt == 0:
+                self._sleep_until(w, self.recheck_ended)
+                if w["stop"].is_set():
+                    return True
+        self._log(w, "Checked twice: it is not live any more" + (f" ({note})" if note else "") + ".")
+        return False
 
     def _watch_disk(self, w: dict, video: str, work: Path) -> None:
         """Keep an eye on how big the recording is and how much room the disk has: a long stream must not fill the computer up."""

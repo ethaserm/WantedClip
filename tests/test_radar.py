@@ -123,11 +123,13 @@ def test_the_limit_the_disk_and_the_stream_you_already_watch_are_respected(radar
     r2 = Radar(Store(radar.store.root.parent / "home2"), FakeStreams())
     r2.search_youtube = radar.search_youtube
     r2.send_phone = lambda *a: None
+    r2.save({"auto_watch": True})
     r2.free_bytes = lambda: 2 * 1024 ** 3
     r2.check()
     assert r2.streams.calls == [] and any("GB is free" in e["text"] for e in r2.events if e["kind"] == "error")
     r3 = Radar(Store(radar.store.root.parent / "home3"), FakeStreams())
     r3.search_youtube, r3.send_phone, r3.free_bytes = radar.search_youtube, (lambda *a: None), (lambda: 10 ** 12)
+    r3.save({"auto_watch": True})
     r3.streams.watches.append({"id": "mine", "url": "https://www.youtube.com/watch?v=a1", "status": "recording"})
     r3.check()
     assert [c[0][-2:] for c in r3.streams.calls] == ["b2", "c3"] and r3.found["yt:a1"]["big"]
@@ -420,3 +422,23 @@ def test_when_you_are_late_both_watch_it_and_the_automatic_watch_go_back_as_far_
     radar.search_youtube = lambda q: [entry("zzz999")]
     radar.check()
     assert radar.streams.calls[-1][0].endswith("zzz999") and radar.streams.calls[-1][1]["lookback"] == 180 and radar.streams.calls[-1][1]["source"] == "radar"
+
+
+def test_nothing_is_recorded_by_itself_until_you_switch_that_on(tmp_path):
+    r = Radar(Store(tmp_path / "home"), FakeStreams())
+    r.send_phone = lambda *a: None
+    r.free_bytes = lambda: 10 ** 12
+    r.search_youtube = lambda q: [entry("aaa111")]
+    assert r.settings()["auto_watch"] is False                                                # off for a new radar
+    r.check()
+    assert r.streams.calls == [] and any(e["kind"] == "live" for e in r.events)               # it tells you, it does not record
+    r.watch_now("yt:aaa111")
+    assert len(r.streams.calls) == 1                                                          # Watch it still does
+    r.path.write_text(json.dumps({"auto_watch": True, "min_viewers": 500}), encoding="utf-8")   # a file from an earlier version: it was on
+    assert r.settings()["auto_watch"] is False
+    r.save({"auto_watch": True})                                                              # switched on by you: kept
+    assert r.settings()["auto_watch"] is True and Radar(r.store, FakeStreams()).settings()["auto_watch"] is True
+    r.save({"keywords": "gta 6"})
+    assert r.settings()["auto_watch"] is True
+    r.save({"auto_watch": False})
+    assert Radar(r.store, FakeStreams()).settings()["auto_watch"] is False

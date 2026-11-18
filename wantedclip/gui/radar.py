@@ -21,7 +21,7 @@ from pathlib import Path
 from .. import streamclip as sc
 from .streams import ACTIVE
 
-DEFAULTS = {"on": False, "keywords": "gta 6, gta vi, grand theft auto vi", "min_viewers": 500, "auto_watch": True, "max_auto": 4,
+DEFAULTS = {"on": False, "keywords": "gta 6, gta vi, grand theft auto vi", "min_viewers": 500, "auto_watch": False, "auto_choice": False, "max_auto": 4,
             "every": 5, "max_hours": 0, "youtube": True, "twitch_id": "", "twitch_secret": "", "ntfy": "", "sensitivity": 75, "autoclip": 60,
             "lookback": 1000}                     # when you are late: 0 off, 15 / 60 / 180 minutes, 1000 the whole stream
 MIN_FREE_BYTES = 15 * 1024 ** 3             # the radar never starts a recording when the disk has less than this free
@@ -76,6 +76,8 @@ def clean_settings(body: dict, old: dict) -> dict:
     for key in ("on", "auto_watch", "youtube"):
         if isinstance(body.get(key), bool):
             s[key] = body[key]
+    if isinstance(body.get("auto_watch"), bool):
+        s["auto_choice"] = True                       # you chose it yourself: from now on it is kept as you set it
     num("min_viewers", 0, 1_000_000)
     num("max_auto", 1, 12)
     num("every", 3, 60)
@@ -282,7 +284,10 @@ class Radar:
             saved = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             saved = {}
-        return {**DEFAULTS, **{k: v for k, v in saved.items() if k in DEFAULTS}}
+        s = {**DEFAULTS, **{k: v for k, v in saved.items() if k in DEFAULTS}}
+        if not s["auto_choice"]:
+            s["auto_watch"] = False                   # earlier versions started watching by themselves; now only a stream you press Watch it on is recorded, until you switch this on
+        return s
 
     def public_settings(self) -> dict:
         s = self.settings()

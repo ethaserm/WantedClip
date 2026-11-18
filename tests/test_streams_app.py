@@ -30,7 +30,7 @@ def wire(app, recording, chat, t0=1000.0, live_after=0, latency=15.0):
     sim = {"t": t0, "checks": 0}
     sw.clock = lambda: sim["t"]
     sw.sleep = lambda s: time.sleep(0.003)
-    sw.step_every, sw.poll_live_every = 0.02, 0.01
+    sw.step_every, sw.poll_live_every, sw.recheck_ended = 0.02, 0.01, 0
 
     def is_live(url):
         sim["checks"] += 1
@@ -237,7 +237,7 @@ def fast_watch(api, recording, live=lambda url: True):
     sw = api.app.streams
     sw.is_live = live
     sw.sleep = lambda s: time.sleep(0.003)
-    sw.step_every, sw.poll_live_every, sw.retry_wait, sw.chat_retry = 0.02, 0.01, 0.02, (0.01, 0.02)
+    sw.step_every, sw.poll_live_every, sw.retry_wait, sw.chat_retry, sw.recheck_ended = 0.02, 0.01, 0.02, (0.01, 0.02), 0
     sw.rec_duration = lambda video: 100.0
     procs = []
 
@@ -888,3 +888,45 @@ def test_changing_the_format_also_changes_the_projects_of_the_streams_being_watc
     assert store.get(watched)["export"]["reframe"] == "facecam" and store.get(watched)["export"]["format"] == "portrait"
     assert store.get(watched)["settings"]["reframe"] == "facecam"
     assert store.get(ended)["export"]["reframe"] == "action" and store.get(mine)["export"]["reframe"] == "face"      # only running streams, never your own videos
+
+
+def _bare_watch():
+    import threading as th
+    return {"url": "https://www.youtube.com/watch?v=abc", "stop": th.Event(), "log": [], "watcher": None}
+
+
+def test_a_failed_check_is_not_the_end_of_the_stream(api):
+    sw = api.app.streams
+    sw.recheck_ended = 0
+    w = _bare_watch()
+    sw.is_live = lambda url: (sw._checks.__setitem__(url, ("error", "The check failed: certificate", time.time())), "")[1]
+    assert sw._still_live(w) is True                                                     # "I could not ask" is not "it is over"
+    def boom(url):
+        raise RuntimeError("network down")
+    sw.is_live = boom
+    assert sw._still_live(w) is True
+
+
+def test_a_stream_is_over_only_when_it_is_not_live_twice_in_a_row(api):
+    sw = api.app.streams
+    sw.recheck_ended = 0
+    answers = iter([False, True])
+    sw.is_live = lambda url: (sw._checks.__setitem__(url, ("offline", "It is not live right now.", time.time())), next(answers))[1]
+    assert sw._still_live(_bare_watch()) is True                                         # one odd answer does not end it
+    sw.is_live = lambda url: (sw._checks.__setitem__(url, ("ended", "That stream has ended.", time.time())), False)[1]
+    w = _bare_watch()
+    assert sw._still_live(w) is False and "Checked twice" in w["log"][-1]
+
+
+@needs_ffmpeg
+def test_a_recording_that_drops_while_the_check_fails_is_reconnected_not_ended(api, recording, monkeypatch):
+    up = {"v": True}
+    sw, procs = fast_watch(api, recording, live=lambda url: True if up["v"] else (api.app.streams._checks.__setitem__(url, ("error", "no network", time.time())), "")[1])
+    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: stop.wait(30) or 0)
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})
+    wait_for(lambda: procs and watches(api)[0]["status"] == "recording")
+    up["v"] = False                                                                      # from now on nobody can tell whether it is still live
+    procs[0].ended = True                                                                # ffmpeg stops
+    w = wait_for(lambda: len(procs) == 2 and next((x for x in watches(api) if x["status"] == "recording"), None))
+    assert w["status"] == "recording" and len(procs) == 2                                # recording again, not "The stream ended."
+    api.call("POST", f"/api/streams/{w['id']}/stop", {})
