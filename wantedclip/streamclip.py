@@ -478,6 +478,26 @@ class LiveWatcher:
                 return None
         return None
 
+    def window_stats(self, t_from: float, t_to: float) -> dict:
+        """How lively chat was in a stretch (chat time, seconds) against the stream's normal speed: the numbers a chat spike would have,
+        so a clip made by hand can be rated and explained the same way."""
+        mine = [(t, m) for t, m in self.chat if t_from <= t <= t_to]
+        out = {"n_messages": len(mine), "ratio": 0.0, "msgs_per_s": 0.0, "baseline_per_s": 0.0, "hype": 0.0, "top": [], "score": 0.0, "rating": 0}
+        if not mine or t_to <= t_from:
+            return out
+        span = max(30.0, self.chat[-1][0] - self.chat[0][0])
+        bins = np.zeros(int(span // 30) + 1)
+        for t, _ in self.chat:
+            bins[min(len(bins) - 1, int(max(0.0, t - self.chat[0][0]) // 30))] += 1
+        base = max(0.05, float(np.median(bins)) / 30.0)                          # the usual messages per second over the whole recording so far
+        rate = len(mine) / (t_to - t_from)
+        hype = sum(1 for _, m in mine if HYPE.search(m)) / len(mine)
+        ratio = rate / base
+        score = max(0.0, (ratio - 1.0) * 5.0) * (1 + 0.5 * hype)
+        out.update(ratio=round(ratio, 2), msgs_per_s=round(rate, 2), baseline_per_s=round(base, 2), hype=round(hype, 2), score=round(score, 2),
+                   top=top_tokens([m for _, m in mine]), rating=rating_of(score))
+        return out
+
     def clip_now(self, now: float, seconds: float = 45.0) -> dict | None:
         """The "Clip now" button: clip the last `seconds` of the recording, whatever the chat did."""
         rec_len = self.rec_duration()
@@ -489,6 +509,7 @@ class LiveWatcher:
                 "msgs_per_s": 0.0, "baseline_per_s": 0.0, "hype": 0.0, "n_messages": 0, "top": [], "start": 0.0, "end": 0.0,
                 "rec_start": start, "rec_end": end, "manual": True}
         plan["start"], plan["end"] = plan["time"] - (end - start), plan["time"]
+        plan.update(self.window_stats(plan["start"], plan["time"]))               # rate it by the chat in those seconds, like any moment
         if self._do_clip(plan):
             if not self.on_clip:
                 self.write()

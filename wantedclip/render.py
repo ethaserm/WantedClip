@@ -50,8 +50,8 @@ class Rendered:
     removed: float = 0.0           # seconds cut out by tightening
 
 
-def _compose_fit(frame: np.ndarray, out_w: int, out_h: int) -> np.ndarray:
-    """Whole frame centred over a blurred, zoomed copy of itself (for content without a face)."""
+def _blurred_backdrop(frame: np.ndarray, out_w: int, out_h: int) -> np.ndarray:
+    """A dimmed, blurred, zoomed copy of the picture that fills the whole tall frame (what shows around and behind the real picture)."""
     h, w = frame.shape[:2]
     target = out_w / out_h
     if w / h > target:
@@ -62,7 +62,19 @@ def _compose_fit(frame: np.ndarray, out_w: int, out_h: int) -> np.ndarray:
     small = cv2.resize(frame[y0:y0 + ch, x0:x0 + cw], (max(2, out_w // 8), max(2, out_h // 8)),
                        interpolation=cv2.INTER_AREA)
     small = cv2.convertScaleAbs(cv2.GaussianBlur(small, (0, 0), 3), alpha=0.55)   # dim the tiny picture, not the big one
-    canvas = cv2.resize(small, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+    return cv2.resize(small, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+
+
+def _compose_fit(frame: np.ndarray, out_w: int, out_h: int) -> np.ndarray:
+    """Whole frame centred over a blurred, zoomed copy of itself (for content without a face)."""
+    h, w = frame.shape[:2]
+    target = out_w / out_h
+    if w / h > target:
+        cw, ch = int(h * target), h
+    else:
+        cw, ch = w, int(w / target)
+    x0, y0 = (w - cw) // 2, (h - ch) // 2
+    canvas = _blurred_backdrop(frame, out_w, out_h)
     fh = int(round(h * out_w / w))
     fg = cv2.resize(frame, (out_w, fh), interpolation=cv2.INTER_AREA if w > out_w else cv2.INTER_LINEAR)
     top = (out_h - fh) // 2
@@ -253,7 +265,7 @@ def _enlarge(img: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     return cv2.addWeighted(big, 1.0 + amount, cv2.GaussianBlur(big, (0, 0), 1.4), -amount, 0)
 
 
-def _compose_facecam(frame: np.ndarray, out_w: int, out_h: int, box: tuple, face_first: bool = False) -> np.ndarray:
+def _compose_facecam(frame: np.ndarray, out_w: int, out_h: int, box: tuple, face_first: bool = False, backdrop: str = "black") -> np.ndarray:
     """Two panels one above the other, filling the width: the game picture and, in its own box, the streamer's face (cut out of the
     corner it sat in). The game picture has that corner cropped away (so the streamer is not shown twice), and what is left is
     squeezed into a panel a little shorter than the whole picture would have filled, so it focuses on the middle of the screen. If the
@@ -277,7 +289,7 @@ def _compose_facecam(frame: np.ndarray, out_w: int, out_h: int, box: tuple, face
     k = min(1.0, room / (game_h + face_h))                              # too tall for the frame: shrink both a little
     pw = max(2, int(round(out_w * k)))
     game_h, face_h = max(2, int(round(game_h * k))), max(2, int(round(face_h * k)))
-    canvas = np.zeros((out_h, out_w, 3), np.uint8)
+    canvas = _blurred_backdrop(frame, out_w, out_h) if backdrop == "blur" else np.zeros((out_h, out_w, 3), np.uint8)       # blurred: no black bars at all
     game = cv2.resize(frame[gy0:gy1, gx0:gx1], (pw, game_h), interpolation=cv2.INTER_AREA if pw < (gx1 - gx0) else cv2.INTER_LINEAR)
     face = _enlarge(frame[y0:y1, x0:x1], (pw, face_h))
     y = top_pad + max(0, (room - game_h - face_h) // 2)
@@ -416,7 +428,7 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
                                 zx, zy = (out_w - zw) // 2, (out_h - zh) // 2
                                 out = cv2.resize(out[zy:zy + zh, zx:zx + zw], (out_w, out_h), interpolation=cv2.INTER_LINEAR)
                         elif plan.mode in ("facecam", "facecam_up") and plan.box:
-                            out = _compose_facecam(frame, out_w, out_h, plan.box, plan.mode == "facecam_up")
+                            out = _compose_facecam(frame, out_w, out_h, plan.box, plan.mode == "facecam_up", opts.backdrop)
                             if z > 1.001:
                                 zw, zh = int(out_w / z), int(out_h / z)
                                 zx, zy = (out_w - zw) // 2, (out_h - zh) // 2

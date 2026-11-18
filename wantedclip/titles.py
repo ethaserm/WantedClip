@@ -90,6 +90,27 @@ _NOISE_BRACKETS = re.compile(
 _PLACEHOLDERS = {"", "untitled video", "video from link", "video"}
 
 
+def speech_bounds(words: list[dict], start: float, end: float, lead: float = 2.5, tail: float = 2.0, min_len: float = 15.0,
+                  max_trim: float = 0.4) -> tuple[float, float]:
+    """Cut a clip to where the talking is: from a moment before the first word to a moment after the last one, so it does not open and end on
+    dead air. It never makes the clip shorter than `min_len`, never takes off more than `max_trim` of it, and leaves it alone when there is
+    hardly any speech (a clip of pure gameplay)."""
+    inside = [w for w in words if float(w["e"]) > start and float(w["s"]) < end]
+    if len(inside) < 6:
+        return start, end
+    first, last = float(inside[0]["s"]), float(inside[-1]["e"])
+    new_start, new_end = max(start, first - lead), min(end, last + tail)
+    total = end - start
+    need = max(min(min_len, total), (1.0 - max_trim) * total)
+    if new_end - new_start < need:                                     # too much would go: give the time back, evenly on both sides
+        extra = (need - (new_end - new_start)) / 2
+        new_start, new_end = max(start, new_start - extra), min(end, new_end + extra)
+        short = need - (new_end - new_start)
+        if short > 0:
+            new_start, new_end = max(start, new_start - short), min(end, new_end + short)
+    return round(new_start, 2), round(new_end, 2)
+
+
 def video_label(name: str, max_chars: int = 32) -> str:
     """A short on-screen name from a video's title or file name, e.g.
     "Grand Theft Auto VI Trailer 1 | Rockstar Games [4K]" -> "GTA VI Trailer 1". Empty when there is no real name."""

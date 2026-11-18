@@ -277,7 +277,7 @@ def clean_stream_format(d) -> dict:
     title only when they were chosen; what is not chosen follows the Settings."""
     d = d if isinstance(d, dict) else {}
     out = {"reframe": d.get("reframe") if d.get("reframe") in REFRAMES else "facecam"}
-    for key, allowed in (("caption_style", CAPTION_STYLES), ("format", FORMATS), ("title_mode", TITLE_MODES + ("none",))):
+    for key, allowed in (("caption_style", CAPTION_STYLES), ("format", FORMATS), ("title_mode", TITLE_MODES + ("none",)), ("backdrop", BACKDROPS)):
         if d.get(key) in allowed:
             out[key] = d[key]
     if not isinstance(d.get("quality"), bool) and d.get("quality") in (720, 1080, 2160):       # how sharp the recording is (not part of how a clip looks)

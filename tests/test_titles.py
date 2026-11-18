@@ -132,3 +132,16 @@ def test_clip_text_is_just_the_words_inside_the_clip():
     text = clip_text(words, 10, 12)
     assert 4 <= len(text.split()) <= 8 and all(w["w"] in words_text for w in words if w["e"] > 10 and w["s"] < 12
                                               for words_text in [text.split() + [w["w"]]])
+
+
+def test_a_clip_is_cut_to_where_the_talking_is_without_going_too_short_or_losing_gameplay():
+    from wantedclip.titles import speech_bounds
+    words = [{"w": "word", "s": 20.0 + i * 0.5, "e": 20.4 + i * 0.5} for i in range(20)]               # talking from 20 s to 30 s
+    a, b = speech_bounds(words, 0.0, 60.0)
+    assert 17.0 <= a <= 18.5 and 31.0 <= b <= 33.0 or (b - a) >= 36.0                                       # never more than 40% taken off a 60 s clip
+    a, b = speech_bounds(words, 15.0, 45.0)
+    assert 15.0 <= a <= 17.0 and (b - a) >= 17.9                                                            # a tighter window on the same words
+    assert speech_bounds(words[:3], 0.0, 60.0) == (0.0, 60.0)                                              # hardly any speech: pure gameplay stays whole
+    assert speech_bounds([], 5.0, 40.0) == (5.0, 40.0)
+    a, b = speech_bounds(words, 18.0, 33.0)
+    assert (a, b) == (18.0, 33.0)                                                                           # already tight (and at the minimum length): unchanged

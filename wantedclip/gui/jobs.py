@@ -524,23 +524,56 @@ class Manager:
             except (SystemExit, Exception) as e:  # noqa: BLE001 - no captions is better than no clip
                 log(f"! Could not make captions for clip {k + 1}: {e}. It is exported without them.")
 
+    GENERIC_TITLE = re.compile(r"chat moment at|loud moment,|^you pressed", re.I)
+
     def _stream_hooks(self, pid: str, p: dict, indexes: list[int], words: list[dict]) -> None:
-        """Give each stream clip that has no title line one: the strongest opening phrase of what is said in it, or the channel's name
-        when nobody speaks. (The clips of a stream are cut by chat speed, so nothing has written a title for them yet.)"""
-        from ..titles import clip_text, make_hook, video_label
-        fallback = video_label(p.get("title", ""))
-        found = {}
+        """Make stream clips ready to post, once each, now that the clip's own words are known. The clips of a stream are cut by chat speed, so
+        until now nothing had written them a title: (1) the cut is tightened to where the talking is (no dead air at the start or end), (2) the
+        title line shown at the start of the clip is written from what is said (by the AI when a Groq key is saved, else from the strongest
+        opening phrase, else the streamer's name) and (3) a title like "TGG: chat moment at 0:04:37" becomes a real one."""
+        from ..titles import clip_text, make_hook, make_title, speech_bounds, video_label
+        label = video_label(p.get("title", ""))
+        changes: dict[int, dict] = {}
         for idx in indexes:
             c = p["clips"][idx]
-            if (c.get("hook") or "").strip():
+            if c.get("titled"):
                 continue
-            text = clip_text(words, float(c["start"]), float(c["end"]))
-            units = [u for u in re.split(r"(?<=[.!?])\s+", text) if len(u.split()) >= 3]
-            found[idx] = make_hook(units) or fallback
-        if found:
+            start, end = float(c["start"]), float(c["end"])
+            units = [u for u in re.split(r"(?<=[.!?])\s+", clip_text(words, start, end)) if len(u.split()) >= 3]
+            row: dict = {"titled": True}
+            if not c.get("natural"):
+                a, b = speech_bounds(words, start, end)
+                if (a, b) != (start, end):
+                    row.update(start=a, end=b)
+                row["natural"] = True
+            if not (c.get("hook") or "").strip():
+                row["hook"] = make_hook(units) or label
+            if self.GENERIC_TITLE.search(c.get("title") or "") and units:
+                row["title"] = f"{label}: {make_title(units)}" if label else make_title(units)
+            changes[idx] = row
+        ask = [i for i in changes if "hook" in changes[i] and len(clip_text(words, float(p["clips"][i]["start"]), float(p["clips"][i]["end"])).split()) >= 8]
+        key = self.store.settings().get("groq_key")
+        if ask and key and (p.get("settings") or {}).get("llm") != "none":
+            clips = [Clip.from_dict(c) for c in p["clips"]]
+            last = None
+            for model in (None, "openai/gpt-oss-20b", "qwen/qwen3-32b"):               # free-tier model names change: try a few
+                try:
+                    polish_text(clips, words, make_llm("groq", model=model, api_key=key), only=ask, log=lambda t: self._log(pid, t), context=label)
+                    for i in ask:
+                        if clips[i].hook:
+                            changes[i]["hook"] = clips[i].hook
+                        if "title" in changes[i] and clips[i].title:
+                            changes[i]["title"] = clips[i].title
+                    self._log(pid, f"The AI wrote titles for {len(ask)} stream clip(s).")
+                    break
+                except Exception as e:  # noqa: BLE001 - the simple titles stay
+                    last = e
+            else:
+                self._log(pid, f"  (the AI couldn't write titles, so the simple ones are used: {last})")
+        if changes:
             def apply(q):
-                for idx, hook in found.items():
-                    q["clips"][idx]["hook"] = hook
+                for idx, row in changes.items():
+                    q["clips"][idx].update(row)
             self.store.update(pid, apply)
 
     def _render(self, pid: str, indexes: list[int], ev: threading.Event) -> None:
@@ -555,8 +588,8 @@ class Manager:
         if p.get("stream") and exp.get("caption_style", "none") != "none":      # clips of a stream have no transcript yet: listen to just these clips
             self._caption_stream_clips(pid, p, indexes, src, ev, log)
         words = json.loads((out / "transcript.json").read_text(encoding="utf-8"))["words"]
-        if p.get("stream") and exp.get("hook") and (exp.get("title_mode") or "hook") == "hook":
-            self._stream_hooks(pid, p, indexes, words)                           # a title line for stream clips, from what is said in them
+        if p.get("stream"):
+            self._stream_hooks(pid, p, indexes, words)                           # titles and a tight cut for stream clips, from what is said in them
             p = self.store.get(pid) or p
         def give_ids(q):  # projects made by older versions have no clip ids yet
             used = {c["uid"] for c in q["clips"] if c.get("uid")}

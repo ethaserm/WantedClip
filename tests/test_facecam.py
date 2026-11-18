@@ -246,3 +246,17 @@ def test_a_small_facecam_does_not_leave_black_gaps_around_the_picture():
         assert out[:int(1920 * 0.13)].max() == 0                                          # and the title's black space is still empty
     big = _compose_facecam(frame, 1080, 1920, (30, 400, 430, 700), False)                # a big facecam fills the room by itself: nothing changes shape
     assert big.shape == (1920, 1080, 3)
+
+
+def test_the_blurred_background_leaves_no_black_bars_in_the_facecam_layout():
+    frame = np.full((720, 1280, 3), 150, np.uint8)
+    frame[:, 640:] = 200
+    frame[540:600, 30:110] = (90, 120, 160)
+    box = (30, 540, 110, 600)
+    black = _compose_facecam(frame, 1080, 1920, box, False, "black")
+    blur = _compose_facecam(frame, 1080, 1920, box, False, "blur")
+    assert (black.max(axis=2) < 10).mean() > 0.1                                           # black above (the title's space) and below the panels
+    assert (blur.max(axis=2) < 10).mean() < 0.01                                           # blurred: nothing is black any more
+    assert blur.shape == black.shape == (1920, 1080, 3)
+    mid = slice(int(1920 * 0.2), int(1920 * 0.6))
+    assert np.array_equal(blur[mid], black[mid]) or (blur[mid] != black[mid]).mean() < 0.5   # the pictures themselves are the same ones

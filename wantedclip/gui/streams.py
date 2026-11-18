@@ -152,7 +152,7 @@ class StreamWatches:
         from .server import clean_options, clean_stream_format, export_from, stream_options
         settings = self.store.settings()
         s = clean_options({"length": "short", **stream_options(clean_stream_format(settings.get("stream_format")))}, settings)
-        fmt = {k: v for k, v in export_from(s).items() if k in ("reframe", "caption_style", "format", "title_mode", "hook")}      # what is not chosen goes back to your Settings
+        fmt = {k: v for k, v in export_from(s).items() if k in ("reframe", "caption_style", "format", "title_mode", "hook", "backdrop")}      # what is not chosen goes back to your Settings
         with self._lock:
             pids = list(dict.fromkeys(pid for w in self._watches.values() if w["status"] in ACTIVE for pid in self._projects_of(w)))
 
@@ -329,8 +329,12 @@ class StreamWatches:
         else:
             title = f"{w['name']}: chat moment at {sc.hms(plan['time'])}"
             top = ", ".join(f"{k} x{v}" for k, v in plan.get("top", []))
-            reason = ("You pressed Clip now." if plan.get("manual") else
-                      f"Chat went {plan['ratio']:.1f}x faster than normal" + (f" ({top})" if top else "") + f". Rating {plan['rating']}.")
+            if plan.get("manual"):
+                reason = "You pressed Clip now." + (
+                    f" Chat sent {plan['n_messages']} messages in these seconds, {plan['ratio']:.1f}x its normal speed" + (f" ({top})" if top else "") + f". Rating {plan['rating']}."
+                    if plan.get("n_messages") else " There was no chat in these seconds to rate it by.")
+            else:
+                reason = f"Chat went {plan['ratio']:.1f}x faster than normal" + (f" ({top})" if top else "") + f". Rating {plan['rating']}."
         clip = Clip(start=float(plan["rec_start"]), end=float(plan["rec_end"]), score=float(plan["rating"]), title=title, hook="",
                     reason=reason, scores={"chat": plan["rating"]}, scorer="chat")
         index = {}

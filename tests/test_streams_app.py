@@ -866,9 +866,10 @@ def test_empty_stream_projects_from_older_versions_can_be_deleted_in_one_click(a
 def test_the_clips_of_a_stream_take_the_format_you_chose(api):
     sw = api.app.streams
     store = api.app.store
-    assert api.call("GET", "/api/status")[1]["stream_format"] == {"reframe": "facecam"}          # game on top, the streamer's face below, until you choose
+    assert api.call("GET", "/api/status")[1]["stream_format"] == {"reframe": "facecam", "title_mode": "hook", "backdrop": "blur"}      # until you choose: face below, a title line from the speech, a blurred background
     p = sw._make_project({"name": "x"}, "/nowhere.ts", "x")
-    assert store.get(p)["export"]["reframe"] == "facecam" and store.get(p)["settings"]["reframe"] == "facecam"
+    e = store.get(p)["export"]
+    assert e["reframe"] == "facecam" and store.get(p)["settings"]["reframe"] == "facecam" and e["title_mode"] == "hook" and e["hook"] is True and e["backdrop"] == "blur"
     code, body, _ = api.call("POST", "/api/settings", {"stream_format": {"reframe": "squash", "caption_style": "minimal", "title_mode": "hook", "format": "square", "res": "480", "junk": 1}})
     assert code == 200 and body["stream_format"] == {"reframe": "squash", "caption_style": "minimal", "title_mode": "hook", "format": "square"}
     assert api.call("GET", "/api/status")[1]["stream_format"] == body["stream_format"]
@@ -1034,3 +1035,40 @@ def test_putting_a_choice_back_to_same_as_my_settings_really_resets_the_projects
     e, st_ = store.get(watched)["export"], store.get(watched)["settings"]
     assert e["format"] == mine["format"] and e["caption_style"] == mine["caption_style"] and e["title_mode"] == mine["title_mode"]
     assert e["hook"] is bool(mine["hook"]) and e["reframe"] == "facecam" and st_["hook"] is bool(mine["hook"])
+
+
+def test_stream_clips_are_cut_to_the_talking_and_given_real_titles(api):
+    store, jobs = api.app.store, api.app.manager
+    p = store.create(title="Typical Gamer (part 3)", source=None, url=None, settings={"llm": "none"}, export={})
+    pid = p["id"]
+    generic = "Typical Gamer: chat moment at 0:04:37"
+    store.update(pid, lambda q: q.update(stream=True, clips=[
+        {"start": 100.0, "end": 150.0, "hook": "", "title": generic},
+        {"start": 300.0, "end": 330.0, "hook": "", "title": "My own title"}]))
+    words = [{"w": w, "s": 112.0 + i * 0.4, "e": 112.3 + i * 0.4} for i, w in enumerate(("Bro look at that insane car jump right there. I cannot believe it. " * 4).split())]
+    jobs._stream_hooks(pid, store.get(pid), [0, 1], words)
+    a, b = store.get(pid)["clips"]
+    assert 107.0 <= a["start"] <= 110.0 and a["end"] < 150.0 and a["end"] - a["start"] >= 29.9               # opens a moment before the first word, not 12 s early; at most 40% is taken off
+    assert a["hook"].startswith("Bro look at that") and a["title"].startswith("Typical Gamer: ") and a["title"] != generic
+    assert b["start"] == 300.0 and b["end"] == 330.0 and b["title"] == "My own title" and b["hook"] == "Typical Gamer"     # no speech: left alone; the name is the title line
+    before = dict(a)
+    jobs._stream_hooks(pid, store.get(pid), [0, 1], words)
+    assert store.get(pid)["clips"][0] == before                                                              # once only: later edits are not overwritten
+
+
+def test_a_clip_made_by_hand_is_rated_by_the_chat_in_its_seconds():
+    w = sc.LiveWatcher("/nowhere", rec_duration=lambda: 600.0, cut=lambda *a: None, on_clip=lambda plan: None, log=lambda *_: None)
+    w.t0 = 1000.0
+    for sec in range(0, 600):                                                                                  # a calm chat: one message every 3 s
+        if sec % 3 == 0:
+            w.chat.append((float(sec), "just chatting"))
+    for k in range(120):                                                                                      # then the last 30 s go wild: 4 messages a second
+        for j in range(4):
+            w.chat.append((570.0 + k / 4.0, "LOL NO WAY" if j else "omg"))
+    w.chat.sort()
+    plan = w.clip_now(1000.0 + 600.0 + w.latency, 45.0)
+    assert plan["manual"] and plan["n_messages"] >= 100 and plan["ratio"] > 3 and plan["rating"] >= 40
+    assert plan["top"] and plan["top"][0][0].upper() in ("LOL", "NO", "WAY")
+    calm = w.window_stats(0.0, 45.0)
+    assert calm["ratio"] < 1.5 and calm["rating"] < 25
+    assert w.window_stats(1000.0, 1010.0)["rating"] == 0                                                      # no chat there: nothing to rate

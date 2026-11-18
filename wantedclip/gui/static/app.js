@@ -1922,6 +1922,7 @@ function formatCard() {
         make('Captions', 'caption_style', CAPTION_DEFS.map(([v, t]) => [v, t]), true),
         make('Title', 'title_mode', [['video', 'The streamer\'s name, all clip'], ['hook', 'A line from what they say, first 3 seconds'], ['none', 'No title']], true),
         make('Shape', 'format', FORMATS, true),
+        make('Background', 'backdrop', [['blur', 'A blurred copy of the picture'], ['black', 'Black']], true),
         make('Recording quality', 'quality', [[720, '720p (smaller files)'], [1080, '1080p (sharper face, about 1.7x the disk space)'], [2160, 'Best available (biggest files)']], false, 1080))),
   };
 }
