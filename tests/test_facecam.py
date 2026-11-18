@@ -200,7 +200,7 @@ def test_a_huge_facecam_box_leaves_the_game_picture_whole():
     assert game_crop((0, 0, 700, 520), W, H) == (0, 0, W, H)
 
 
-def test_the_streamer_is_only_in_the_face_panel_and_the_game_is_a_little_shorter():
+def test_the_streamer_is_only_in_the_face_panel_and_the_game_fills_the_room_above_it():
     f = frame_with_facecam()
     box = (0, H - 300, 400, H)
     out = _compose_facecam(f, 540, 960, box)
@@ -210,7 +210,7 @@ def test_the_streamer_is_only_in_the_face_panel_and_the_game_is_a_little_shorter
     assert not (above == (0, 0, 255)).all(axis=2).any()                                # no blue (the face box) anywhere in the game panel
     game_rows = np.where(above.sum(axis=(1, 2)) > 0)[0]
     natural = 540 * H / W                                                              # the whole picture, uncropped, would be this tall
-    assert 0.8 * natural < len(game_rows) < natural                                    # cropped and squeezed: a little shorter than the whole picture
+    assert len(game_rows) >= 0.8 * natural                                             # cropped and squeezed, and zoomed in to use any room the small face box leaves
     up = _compose_facecam(f, 540, 960, box, face_first=True)
     assert not (up[max(y for y in range(960) if (up[y, 270] == (0, 0, 255)).all()) + 1:] == (0, 0, 255)).all(axis=2).any()   # and the same when the face is on top
 
@@ -231,3 +231,18 @@ def test_a_small_facecam_stretched_across_the_frame_stays_sharper_than_a_plain_e
     frame = np.full((720, 1280, 3), 40, np.uint8)
     frame[500:560, 40:140] = face
     assert _compose_facecam(frame, 1080, 1920, (40, 500, 140, 560), False).shape == (1920, 1080, 3)
+
+
+def test_a_small_facecam_does_not_leave_black_gaps_around_the_picture():
+    frame = np.full((720, 1280, 3), 150, np.uint8)
+    frame[:, 640:] = 200                                                                 # something to look at on both halves
+    frame[540:600, 30:110] = (90, 120, 160)                                              # a small overlay face in the corner, 80x60 px
+    box = (30, 540, 110, 600)
+    for first in (False, True):
+        out = _compose_facecam(frame, 1080, 1920, box, first)
+        top, bottom = int(1920 * 0.14), int(1920 * 0.96)
+        lit = (out[top:bottom].max(axis=(1, 2)) > 20).mean()
+        assert lit > 0.97, lit                                                           # the picture fills the room under the title
+        assert out[:int(1920 * 0.13)].max() == 0                                          # and the title's black space is still empty
+    big = _compose_facecam(frame, 1080, 1920, (30, 400, 430, 700), False)                # a big facecam fills the room by itself: nothing changes shape
+    assert big.shape == (1920, 1080, 3)

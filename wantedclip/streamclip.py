@@ -787,11 +787,16 @@ class PastDownload:
             tail = ""
         return re.sub(r"\x1b\[[0-9;]*m", "", tail).strip()
 
+    MEDIA = (".mp4", ".m4a", ".webm", ".mkv", ".mp3", ".opus", ".ogg", ".aac", ".ts", ".m4v", ".mov", ".flac", ".wav")
+
     def files(self) -> list[Path]:
-        return sorted(f for f in self.work.glob("past*") if f.is_file() and f.suffix not in (".log", ".ytdl", ".json") and f.name != self.log_path.name)
+        """The finished picture and sound files. The loose pieces yt-dlp keeps while a part is arriving (past.f299.mp4.part-Frag123, .part, .ytdl, .temp)
+        are not media: joining them in would make the join fail."""
+        return sorted(f for f in self.work.glob("past*") if f.is_file() and f.suffix.lower() in self.MEDIA and "-Frag" not in f.name
+                      and ".part" not in f.name and ".temp" not in f.name)
 
     def size(self) -> int:
-        return sum(f.stat().st_size for f in self.files())
+        return sum(f.stat().st_size for f in self.work.glob("past*") if f.is_file() and f.name != self.log_path.name)
 
     def stop(self) -> None:
         if self.proc.poll() is None:
@@ -803,11 +808,12 @@ class PastDownload:
 
     def discard(self) -> None:
         self.stop()
-        for f in self.files():
-            try:
-                f.unlink()
-            except OSError:
-                pass
+        for f in self.work.glob("past*"):                                     # the finished files and the loose pieces
+            if f.is_file() and f.name != self.log_path.name:
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
 
 
 def plain_past_error(raw: str) -> str:
@@ -822,6 +828,9 @@ def plain_past_error(raw: str) -> str:
                 "(YouTube login), and try again.")
     if re.search(r"members-only|members only|join this channel|private video", low):
         return "This stream is for members only, so its past cannot be downloaded."
+    if re.search(r"fragment \d+ not found|unable to continue|http error 40[34]|http error 410", low):
+        return ("YouTube no longer has the first part of this stream: it only keeps the most recent hours of a long live stream, so it cannot be "
+                "downloaded from its start. The app looks back as far as YouTube still allows instead.")
     if re.search(r"requested format is not available|no video formats", low):
         return "The site would not give the early part of this stream. Not every stream can be watched from its start."
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]

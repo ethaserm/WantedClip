@@ -149,8 +149,10 @@ class StreamWatches:
     def apply_format(self) -> int:
         """Give the projects of the streams being watched now the format chosen for stream clips (clips already exported show as out of
         date and can be exported again). New projects take it when they are made. Returns how many projects were changed."""
-        from .server import clean_stream_format, stream_options
-        fmt = stream_options(clean_stream_format(self.store.settings().get("stream_format")))
+        from .server import clean_options, clean_stream_format, export_from, stream_options
+        settings = self.store.settings()
+        s = clean_options({"length": "short", **stream_options(clean_stream_format(settings.get("stream_format")))}, settings)
+        fmt = {k: v for k, v in export_from(s).items() if k in ("reframe", "caption_style", "format", "title_mode", "hook")}      # what is not chosen goes back to your Settings
         with self._lock:
             pids = list(dict.fromkeys(pid for w in self._watches.values() if w["status"] in ACTIVE for pid in self._projects_of(w)))
 
@@ -411,6 +413,9 @@ class StreamWatches:
                 reconnect = False
                 began = time.time()
                 how = self._record_part(w, part + 1)
+                if how == "error" and w.get("fatal"):                              # age-restricted / members-only: trying again can never work
+                    self._log(w, "Not trying again: this stream needs a signed-in account (see Settings → YouTube login).")
+                    break
                 if how == "error":                                                  # could not be opened at all: no new part was made
                     failures += 1
                     wait = min(self.retry_cap, self.error_wait * failures)
@@ -430,7 +435,9 @@ class StreamWatches:
                     how = "ended"
                     break
                 reconnect = True
-            if w["status"] in ACTIVE:
+            if w["status"] in ACTIVE and w.get("fatal"):
+                w["status"] = "error"                                               # the message already says what to do
+            elif w["status"] in ACTIVE:
                 if how == "ended":
                     w["status"], w["message"] = "stopped", "The stream ended."
                 else:
@@ -453,16 +460,20 @@ class StreamWatches:
             self._log(w, "It is live: recording ..." if part == 1 else f"Reconnecting to the live stream (part {part}) ...")
             try:
                 lookback = w["lookback"] * 60.0 if part == 1 and 0 < w["lookback"] <= HLS_MINUTES else 0.0                 # only the first part looks back; a reconnect carries on live
+                if w.pop("rewind_next", False):
+                    lookback = HLS_MINUTES * 60.0                                                                        # the whole-stream download failed: the quick rewind instead
                 if lookback:
                     rec = self.start_recorder(w["url"], work, w["quality"], lambda t: self._log(w, t), lookback=lookback)
                 else:
                     rec = self.start_recorder(w["url"], work, w["quality"], lambda t: self._log(w, t))
             except Exception as e:  # noqa: BLE001 - yt-dlp could not open the stream
-                from .ytauth import download_message
+                from .ytauth import download_message, is_permanent
                 raw = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR:", "").strip()
-                reason = download_message(str(e), "")[:300]
+                reason = download_message(str(e), self.store.settings().get("cookies_browser", ""))[:400]
                 self._log(w, "Could not record. What yt-dlp said: " + raw[:500])
-                if part > 1:
+                if is_permanent(e):
+                    w["fatal"] = True                                       # no point trying again: it needs a signed-in adult account
+                if part > 1 and not w.get("fatal"):
                     return "dropped"
                 w["status"], w["message"] = "error", f"Could not record the stream. {reason} (yt-dlp said: {raw[:160]})"
                 return "error"
@@ -527,7 +538,7 @@ class StreamWatches:
                 def note(_self, state, text=""):
                     w["chat"] = {"state": state, "text": text}
             threading.Thread(target=self.chat_source, args=(w["url"], Feed(), part_stop, lambda t: self._log(w, t)), daemon=True).start()
-            while not w["stop"].is_set() and not part_stop.is_set() and rec.poll() is None:
+            while not w["stop"].is_set() and not part_stop.is_set() and rec.poll() is None and not w.get("restart_part"):
                 self.sleep(self.step_every)
                 with w["lock"]:
                     watcher.step(self.clock())
@@ -536,12 +547,16 @@ class StreamWatches:
                 self._watch_disk(w, video, work)
                 self._persist()
             chat_ended, exited = part_stop.is_set(), rec.poll() is not None
+            restart = bool(w.pop("restart_part", False))
             part_stop.set()
             with w["lock"]:
                 watcher.step(self.clock(), final=True)
                 self._sync_moments(w)
             if w["stop"].is_set():
                 how = "stopped"
+            elif restart:
+                self._log(w, "Starting the recording again, so it can look back as far as YouTube allows (the download from the start was not possible).")
+                how = "dropped"
             elif exited and not chat_ended and self._still_live(w):
                 tail = ""
                 try:
@@ -654,10 +669,12 @@ class StreamWatches:
                 f"{what}: found {len(plans)} moment{'' if len(plans) == 1 else 's'}{more}" + (f" and clipped {len(done)}." if done else ".")
                 if plans else f"{what}: nothing stood out.")}
         except Exception as e:  # noqa: BLE001 - looking back is a bonus: it must never end the live watch
-            w["back"] = {"state": "failed", "pct": 0, "text": f"Could not look back: {str(e)[:300]}"}
+            w["back"] = {"state": "failed", "pct": 0, "text": f"Could not look back from the very start: {str(e)[:300]} Trying the quick rewind (what YouTube still keeps) instead."}
             self._log(w, "Whole-stream look back failed: " + str(e)[:300])
             if past is not None:
                 past.discard()
+            if not part_stop.is_set() and not w["stop"].is_set():
+                w["rewind_next"], w["restart_part"] = True, True                 # restart the recording with the quick rewind, so the earlier minutes are not lost
 
     recheck_ended = 45.0                 # seconds between the two looks that must both say "not live" before a stream counts as over
 

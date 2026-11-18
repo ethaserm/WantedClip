@@ -240,6 +240,10 @@ def check_crashes(root: Path) -> dict | None:
         tail = re.sub(r"\s+", " ", fatal[-1])[-400:]
         return _row("crash", "Did the app stop by itself?", "bad", f"Yes: it stopped with an error ({len(fatal)} time{'s' if len(fatal) != 1 else ''}). Last one: {tail}",
                     "Send this report: it names the cause. The app restarts by itself when started with Start WantedClip.bat.")
+    if "ended without saying goodbye" in last:
+        said = re.sub(r"\s+", " ", re.search(r"The run before this one ended without saying goodbye[^\n]*", last).group(0))[:420]
+        return _row("crash", "Did the app stop by itself?", "warn", said + " If you did not close it yourself, send this report.",
+                    "Look for \"asleep\" or \"black window was closed\" lines in crash.log: they say what happened.")
     if unclean >= 3:
         return _row("crash", "Did the app stop by itself?", "warn", f"It did not stop cleanly {unclean} times in the past (closing the black window or switching the computer off counts too).",
                     "If you did not close it yourself, send this report.")

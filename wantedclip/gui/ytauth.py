@@ -92,6 +92,15 @@ def download_message(raw: str, browser: str = "") -> str:
     return msg + NO_RUNTIME_HINT if youtube_trouble and not have_js_runtime() else msg
 
 
+PERMANENT = re.compile(r"confirm your age|age[- ]restricted|inappropriate for some users|members[- ]only|join this channel|private video", re.I)
+
+
+def is_permanent(raw) -> bool:
+    """True when trying again can never help until YOU change something (the video is age-restricted or members-only: it needs a signed-in
+    account). "Prove you are not a bot" is not one of these: that one passes by itself."""
+    return bool(PERMANENT.search(plain_error(raw)))
+
+
 BOILERPLATE = re.compile(r";?\s*please report this issue.*$", re.I | re.S)       # yt-dlp adds this ("... confirm you are on the latest version") to almost every error
 NETWORK = re.compile(r"unable to connect to proxy|tunnel connection failed|getaddrinfo|name or service not known|temporary failure in name resolution|"
                      r"network is unreachable|timed out|connection (reset|refused|aborted)|winerror 100(54|60|61)|ssl:|certificate verify|remote end closed", re.I)

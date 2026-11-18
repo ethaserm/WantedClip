@@ -221,3 +221,34 @@ def test_the_launcher_starts_the_app_again_when_it_stops_by_itself():
     start = (Path(__file__).resolve().parent.parent / "Start WantedClip.bat").read_bytes().decode()
     assert ":run\r\n%PY% -m wantedclip.gui %FOC_ARGS%\r\nif errorlevel 1" in start and "goto run" in start and "LSS 40" in start     # restarts, but not for ever
     assert "timeout /t 5" in start and "crash.log" in start and start.rstrip().endswith("pause")
+
+
+def test_a_run_that_ended_without_saying_goodbye_is_noted_with_when_it_was_last_seen_and_sleep_is_noticed(tmp_path):
+    import time as _t
+    from wantedclip.gui import server as srv
+    log = tmp_path / "crash.log"
+    log.write_text("--- started 2026-11-18 19:00:00 ---\n", encoding="utf-8")
+    (tmp_path / "alive.txt").write_text(str(_t.mktime((2026, 11, 18, 19, 43, 10, 0, 0, -1))), encoding="utf-8")
+    note = srv._previous_run_note(tmp_path)
+    assert "ended without saying goodbye" in note and "19:43:10" in note
+    log.write_text("--- started 2026-11-18 19:00:00 ---\n--- stopped cleanly ---\n", encoding="utf-8")
+    assert srv._previous_run_note(tmp_path) == ""                                         # a clean stop says nothing
+    assert srv._previous_run_note(tmp_path / "nothing-here") == ""
+    log.write_text("--- started 2026-11-18 19:00:00 ---\n", encoding="utf-8")
+    import threading, faulthandler
+    original = threading.excepthook
+    try:
+        fh = srv._start_crash_log(tmp_path)
+        text = log.read_text(encoding="utf-8")
+        assert text.count("--- started") == 2 and "ended without saying goodbye" in text.split("--- started")[2]
+        r = sc.check_crashes(tmp_path)
+        assert r["state"] == "warn" and "last seen alive at 19:43:10" in r["detail"]
+        last = _t.time()
+        assert srv._heartbeat_step(tmp_path, fh, last, last + 30, 30) == last + 30        # a normal tick: nothing written
+        assert "asleep" not in log.read_text(encoding="utf-8")
+        srv._heartbeat_step(tmp_path, fh, last, last + 1500, 30)                          # 25 minutes with no tick
+        assert "asleep" in log.read_text(encoding="utf-8") and "25 min" in log.read_text(encoding="utf-8")
+        assert float((tmp_path / "alive.txt").read_text()) == last + 1500
+    finally:
+        threading.excepthook = original
+        faulthandler.disable()

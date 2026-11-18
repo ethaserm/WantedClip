@@ -256,8 +256,9 @@ def _enlarge(img: np.ndarray, size: tuple[int, int]) -> np.ndarray:
 def _compose_facecam(frame: np.ndarray, out_w: int, out_h: int, box: tuple, face_first: bool = False) -> np.ndarray:
     """Two panels one above the other, filling the width: the game picture and, in its own box, the streamer's face (cut out of the
     corner it sat in). The game picture has that corner cropped away (so the streamer is not shown twice), and what is left is
-    squeezed into a panel a little shorter than the whole picture would have filled, so it focuses on the middle of the screen without
-    taking more room. Black above for the title. face_first puts the face panel on top."""
+    squeezed into a panel a little shorter than the whole picture would have filled, so it focuses on the middle of the screen. If the
+    facecam box is small there is room left over: the game picture is then zoomed in on its middle until it fills it (no black gaps).
+    Black above for the title. face_first puts the face panel on top."""
     h, w = frame.shape[:2]
     x0, y0, x1, y1 = box
     gx0, gy0, gx1, gy1 = game_crop(box, w, h)
@@ -266,6 +267,13 @@ def _compose_facecam(frame: np.ndarray, out_w: int, out_h: int, box: tuple, face
     face_h = max(2, int(round(out_w * (y1 - y0) / max(1, x1 - x0))))
     top_pad = int(out_h * 0.14)                                        # the title lives here
     room = out_h - top_pad - int(out_h * 0.04)
+    spare = room - game_h - face_h
+    if spare > 0:                                                       # a small facecam box leaves room: zoom the game into its middle to use it (no black gaps)
+        grown = min(game_h + spare, int(game_h / 0.6))
+        rw = max(2, min(gx1 - gx0, int(round((gx1 - gx0) * game_h / grown))))
+        centre = (gx0 + gx1) / 2
+        gx0 = int(round(centre - rw / 2))
+        gx1, game_h = gx0 + rw, grown
     k = min(1.0, room / (game_h + face_h))                              # too tall for the frame: shrink both a little
     pw = max(2, int(round(out_w * k)))
     game_h, face_h = max(2, int(round(game_h * k))), max(2, int(round(face_h * k)))

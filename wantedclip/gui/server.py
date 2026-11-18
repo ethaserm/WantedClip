@@ -1973,14 +1973,84 @@ def _crash_note(fh, text: str) -> None:
             pass
 
 
+ALIVE_EVERY = 30.0                      # seconds between the "still here" marks (alive.txt)
+_CONSOLE_HANDLERS: list = []            # kept alive for as long as the app runs
+
+
+def _wall(t: float) -> str:
+    return time.strftime("%H:%M:%S", time.localtime(t))
+
+
+def _previous_run_note(root) -> str:
+    """If the run before this one never wrote "stopped cleanly", what is known about when it ended: the last time it was seen alive."""
+    try:
+        text = (Path(root) / "crash.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    runs = re.split(r"(?m)^--- started ", text)[1:]
+    if not runs or "--- stopped cleanly ---" in runs[-1]:
+        return ""
+    try:
+        seen = f" It was last seen alive at {_wall(float((Path(root) / 'alive.txt').read_text().strip()))}."
+    except (OSError, ValueError):
+        seen = ""
+    return ("The run before this one ended without saying goodbye (the black window was closed with its X, the program was ended in Task Manager or with "
+            f"Stop WantedClip.bat, the computer lost power or restarted, or it crashed so hard nothing could be written).{seen}")
+
+
+def _heartbeat_step(root, fh, last: float, now: float, every: float = ALIVE_EVERY) -> float:
+    """One tick of the "still here" mark. A gap much longer than the tick means the computer was asleep (or the app frozen): say so, with the times."""
+    if now - last > every * 3:
+        _crash_note(fh, f"The computer was asleep, or the app was frozen, from {_wall(last)} to {_wall(now)} ({int((now - last) // 60)} min). "
+                        "Recordings stop while the computer sleeps.")
+    try:
+        (Path(root) / "alive.txt").write_text(str(now), encoding="utf-8")
+    except OSError:
+        pass
+    return now
+
+
+def _start_heartbeat(root, fh) -> None:
+    def beat():
+        last = time.time()
+        while True:
+            time.sleep(ALIVE_EVERY)
+            last = _heartbeat_step(root, fh, last, time.time())
+    threading.Thread(target=beat, daemon=True, name="alive-mark").start()
+
+
+def _log_console_events(fh) -> None:
+    """Windows tells the app when its black window is closed, when you sign out and when the computer shuts down: write that down."""
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        import ctypes
+        routine = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_uint)
+        names = {0: "Ctrl+C", 1: "Ctrl+Break", 2: "the black window was closed", 5: "you signed out", 6: "the computer is shutting down"}
+
+        def handler(event):
+            _crash_note(fh, f"--- {_wall(time.time())}: {names.get(event, 'console event ' + str(event))} ---")
+            return 0                                                   # carry on with Windows' own handling (the app ends)
+        _CONSOLE_HANDLERS.append(routine(handler))
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(_CONSOLE_HANDLERS[-1], 1)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _start_crash_log(root):
     """crash.log in your WantedClip folder: a line each time the app starts and stops, any uncaught error from a background thread, and,
-    if the program itself crashes (not just an error), the stack at that moment. "Check my setup" reads it."""
+    if the program itself crashes (not just an error), the stack at that moment. It also says when the black window was closed, when the
+    computer slept, and when the run before this one was last seen alive. "Check my setup" reads it."""
     try:
         import faulthandler
+        previous = _previous_run_note(root)
         fh = open(Path(root) / "crash.log", "a", buffering=1, encoding="utf-8", errors="replace")
         fh.write(f"--- started {time.strftime('%Y-%m-%d %H:%M:%S')} ---\n")
+        if previous:
+            fh.write(previous + "\n")
         faulthandler.enable(file=fh, all_threads=True)
+        _start_heartbeat(root, fh)
+        _log_console_events(fh)
     except Exception:  # noqa: BLE001 - a log must never stop the app
         return None
 

@@ -3,6 +3,7 @@ import json
 import subprocess
 import sys
 import threading
+import types
 import time
 
 import pytest
@@ -570,7 +571,7 @@ def whole_stream_watch(api, recording, monkeypatch, die=False, hours=1.5):
     from test_streamclip import fake_loudness
     monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: stop.wait(30) or 0)
     sw, procs = fast_watch(api, recording)
-    made, asked = [], {}
+    made, asked = [], {"procs": procs}
 
     def start(url, work, quality, log, lookback=0.0):
         asked["lookback"] = lookback
@@ -633,9 +634,12 @@ def test_a_flagged_moment_from_the_past_is_clipped_into_the_past_project(api, re
 @needs_ffmpeg
 def test_a_failed_whole_stream_download_says_why_and_leaves_the_live_watch_running(api, recording, monkeypatch):
     sw, made, asked = whole_stream_watch(api, recording, monkeypatch, die=True)
+    sw_procs = asked["procs"]
     api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 1000})
     w = wait_for(lambda: next((x for x in watches(api) if x["back"]["state"] == "failed"), None))
-    assert w["status"] == "recording" and "not a bot" in w["back"]["text"] and made[0].discarded and made[0].files() == []
+    assert "not a bot" in w["back"]["text"] and "quick rewind" in w["back"]["text"] and made[0].discarded and made[0].files() == []
+    w = wait_for(lambda: next((x for x in watches(api) if x["status"] == "recording" and len(sw_procs) == 2), None))      # the recording starts again, now with the quick rewind
+    assert asked["lookback"] == 15 * 60.0 and w["back"]["state"] == "failed"
     api.call("POST", f"/api/streams/{w['id']}/stop", {})
 
 
@@ -981,3 +985,52 @@ def test_streams_are_recorded_in_1080p_unless_you_choose_otherwise_and_it_is_not
     assert "quality" not in q["export"] and "quality" not in q["settings"]                                      # it is about the recording, not about how a clip looks
     for w in list(sw._watches.values()):
         api.call("POST", f"/api/streams/{w['id']}/stop", {})
+
+
+def test_the_loose_pieces_of_a_download_are_not_joined_in_and_a_missing_first_part_is_explained(tmp_path):
+    work = tmp_path / "past"
+    work.mkdir()
+    for name in ("past.f299.mp4", "past.f140.m4a", "past.f299.mp4.part-Frag4521", "past.f299.mp4.part", "past.f299.mp4.ytdl", "past.f140.m4a.temp", "past_ytdlp.log"):
+        (work / name).write_bytes(b"x" * 10)
+    past = sc.PastDownload.__new__(sc.PastDownload)
+    past.work, past.log_path = work, work / "past_ytdlp.log"
+    assert [f.name for f in past.files()] == ["past.f140.m4a", "past.f299.mp4"]                        # only the finished picture and sound
+    assert past.size() == 60                                                                            # but the loose pieces still count as disk used
+    past.proc = types.SimpleNamespace(poll=lambda: 0)
+    past.discard()
+    assert [f.name for f in work.iterdir()] == ["past_ytdlp.log"]                                      # and all of them are cleaned away
+    said = sc.plain_past_error("ERROR: [youtube] fragment 1 not found, unable to continue")
+    assert "no longer has the first part" in said and "not found" not in said
+
+
+def test_an_age_restricted_stream_stops_with_what_to_do_instead_of_trying_forever(api, monkeypatch):
+    sw = api.app.streams
+    sw.is_live = lambda url: True
+    sw.sleep = lambda s: time.sleep(0.003)
+    sw.poll_live_every, sw.error_wait = 0.01, 0.01
+
+    def start(url, work, quality, log, lookback=0.0):
+        raise RuntimeError("ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users.")
+    sw.start_recorder = start
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})
+    w = wait_for(lambda: next((x for x in watches(api) if x["status"] == "error"), None))
+    assert "age-restricted" in w["message"] and "Settings" in w["message"]                              # says what to do
+    time.sleep(0.3)
+    assert watches(api)[0]["status"] == "error" and len(sw._watches) == 1                              # it does not go back to retrying
+    from wantedclip.gui.ytauth import is_permanent
+    assert is_permanent("Sign in to confirm your age") and is_permanent("Join this channel to get access to members-only content")
+    assert not is_permanent("Sign in to confirm you're not a bot") and not is_permanent("HTTP Error 503")
+
+
+def test_putting_a_choice_back_to_same_as_my_settings_really_resets_the_projects(api):
+    sw, store = api.app.streams, api.app.store
+    watched = sw._make_project({"name": "w"}, "/nowhere.ts", "w")
+    sw._watches["live"] = {"id": "live", "status": "recording", "parts": [{"project": watched, "name": "w"}], "back": {}}
+    mine = store.settings()
+    api.call("POST", "/api/settings", {"stream_format": {"reframe": "squash", "format": "square", "title_mode": "none", "caption_style": "none"}})
+    e = store.get(watched)["export"]
+    assert e["format"] == "square" and e["hook"] is False and e["caption_style"] == "none" and e["reframe"] == "squash"
+    api.call("POST", "/api/settings", {"stream_format": {"reframe": "facecam"}})                       # every other choice back to "Same as my Settings"
+    e, st_ = store.get(watched)["export"], store.get(watched)["settings"]
+    assert e["format"] == mine["format"] and e["caption_style"] == mine["caption_style"] and e["title_mode"] == mine["title_mode"]
+    assert e["hook"] is bool(mine["hook"]) and e["reframe"] == "facecam" and st_["hook"] is bool(mine["hook"])
