@@ -1836,6 +1836,7 @@ function radarCard() {
   const every = pick('Look every', 'every', [[3, '3 minutes'], [5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes']]);
   const maxAuto = pick('Watch at once (by itself)', 'max_auto', [[1, '1 stream'], [2, '2 streams'], [3, '3 streams'], [4, '4 streams'], [6, '6 streams'], [8, '8 streams'], [10, '10 streams'], [12, '12 streams']], 'You can watch up to 12 at once. Each recording takes disk space and some internet speed. Leave room for ones you add yourself.');
   const hours = pick('Stop each watch after', 'max_hours', [[0, 'Never (until I stop it)'], [2, '2 hours'], [4, '4 hours'], [6, '6 hours'], [8, '8 hours'], [12, '12 hours']], 'Recordings are big (1 to 2.5 GB an hour). With Never, the watch stops only when you press Stop or the stream ends; it also stops by itself if the disk is almost full.');
+  const late = pick('If I am late to a stream, go back and clip what I missed', 'lookback', LOOKBACKS, 'Used by the Watch it button and by the streams it watches by itself. YouTube only allows a quick rewind of about 15 minutes; the longer choices download the stream from its very start (several GB for a long stream) and find the loudest moments in it, which can take a while. The live part is clipped meanwhile.');
   const autoOn = toggle('Start watching them by itself (record, find the moments, cut and export the clips)', true, (v) => save({ auto_watch: v }));
   const ntfy = text('Alerts on your phone (free, optional)', 'ntfy', 'Install the free "ntfy" app on your phone and subscribe to the same made-up name here, for example gtaradar-9f3k2x. Only the stream\'s title and link are sent.');
   const twId = text('Twitch Client ID', 'twitch_id', '');
@@ -1867,7 +1868,7 @@ function radarCard() {
     onBox.querySelector('input').checked = !!c.on;
     autoOn.querySelector('input').checked = !!c.auto_watch;
     const put = (el, v) => { if (document.activeElement !== el) el.value = v; };
-    put(kw.i, c.keywords); put(minV.i, c.min_viewers); put(every.i, c.every); put(maxAuto.i, c.max_auto); put(hours.i, c.max_hours); put(ntfy.i, c.ntfy); put(twId.i, c.twitch_id);
+    put(kw.i, c.keywords); put(minV.i, c.min_viewers); put(every.i, c.every); put(maxAuto.i, c.max_auto); put(hours.i, c.max_hours); put(late.i, c.lookback); put(ntfy.i, c.ntfy); put(twId.i, c.twitch_id);
     twSecret.i.placeholder = c.twitch_secret_set ? 'Saved (type to replace)' : '';
     const s = st.status;
     status.textContent = s.last
@@ -1885,6 +1886,7 @@ function radarCard() {
   const el = h('div', { class: 'card', style: { padding: '16px', display: 'grid', gap: '12px', marginBottom: '18px' } },
     h('div', { style: { display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' } }, h('h3', { style: { margin: 0, fontSize: '16px' } }, 'Stream radar'), onBox, h('span', { style: { flex: 1 } }), lookBtn, allow),
     status, h('div', { class: 'radar-live' }, liveList),
+    h('div', { class: 'opts' }, late.el),                       // not folded away: it decides what Watch it does when you are late
     h('details', { class: 'more' }, h('summary', {}, 'Radar settings'),
       h('div', { class: 'opts', style: { marginTop: '10px' } }, kw.el, minV.el, every.el, maxAuto.el, hours.el), autoOn,
       h('details', { class: 'more' }, h('summary', {}, 'Phone alerts and Twitch'), h('div', { class: 'opts', style: { marginTop: '10px' } }, ntfy.el, twId.el, twSecret.el))),
@@ -1893,6 +1895,35 @@ function radarCard() {
 }
 
 /* ------------------------------------------------------------------ keep watching (sleep, lid, shutdown) */
+function formatCard() {
+  const cur = () => (lastStatus && lastStatus.stream_format) || { reframe: 'action' };
+  const same = [['', 'Same as my Settings']];
+  const fields = {};
+  const save = async () => {
+    const body = {};
+    Object.entries(fields).forEach(([k, sel]) => { if (sel.value) body[k] = sel.value; });
+    try {
+      const r = await api('POST', '/api/settings', { stream_format: body });
+      if (lastStatus) lastStatus.stream_format = r.stream_format || body;
+      toast('Saved. New clips from streams use this, and so do the streams being watched now (clips already exported show as out of date: export them again).');
+    } catch (e) { toast(e.message, true); }
+  };
+  const make = (label, key, options, withSame) => {
+    const f = selectField(label, withSame ? same.concat(options) : options, cur()[key] || (withSame ? '' : options[0][0]), save);
+    fields[key] = f.querySelector('select');
+    return f;
+  };
+  return {
+    el: h('div', { class: 'card', style: { padding: '14px 16px', marginBottom: '18px' } },
+      h('h3', { style: { margin: '0 0 4px', fontSize: '16px' } }, 'Format of the clips from streams'),
+      h('div', { class: 'hint', style: { margin: '0 0 10px' } }, 'How the clips a stream makes by itself look. The rest (sound, music, folder, end of the clip) follows your Settings. You can still change one clip in its project afterwards.'),
+      h('div', { class: 'opts' },
+        make('Framing', 'reframe', REFRAMES, false),
+        make('Captions', 'caption_style', CAPTION_DEFS.map(([v, t]) => [v, t]), true),
+        make('Title', 'title_mode', TITLE_MODES, true),
+        make('Shape', 'format', FORMATS, true))),
+  };
+}
 function powerCard() {
   let st = null;
   const line = h('div', { class: 'hint', style: { margin: 0 } }), lid = h('div', { class: 'hint', style: { margin: 0 } });
@@ -1939,6 +1970,7 @@ function streamsView() {
   const summary = h('div', { class: 'hint', style: { margin: '0 0 8px' } });
   const radar = radarCard();
   const power = powerCard();
+  const format = formatCard();
   const start = h('button', { class: 'btn primary', onclick: async () => {
     if (!/^https?:\/\//.test(url.value.trim())) return toast('Paste a link that starts with https://', true);
     try {
@@ -2028,6 +2060,7 @@ function streamsView() {
   root.append(...[
     h('div', { class: 'section-title', style: { marginTop: '8px' } }, h('h2', {}, 'Watching')),
     summary, list,
+    format.el,
     radar.el,
     power.el,
     addBox,

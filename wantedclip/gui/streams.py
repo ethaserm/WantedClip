@@ -142,6 +142,21 @@ class StreamWatches:
         pids = [p["project"] for p in w["parts"]] + ([w["back"]["project"]] if w["back"].get("project") else [])
         return list(dict.fromkeys(pids))
 
+    def apply_format(self) -> int:
+        """Give the projects of the streams being watched now the format chosen for stream clips (clips already exported show as out of
+        date and can be exported again). New projects take it when they are made. Returns how many projects were changed."""
+        from .server import clean_stream_format
+        fmt = clean_stream_format(self.store.settings().get("stream_format"))
+        with self._lock:
+            pids = list(dict.fromkeys(pid for w in self._watches.values() if w["status"] in ACTIVE for pid in self._projects_of(w)))
+
+        def change(q):
+            q.setdefault("export", {}).update(fmt)
+            q.setdefault("settings", {})["reframe"] = fmt["reframe"]
+        for pid in pids:
+            self.store.update(pid, change)
+        return len(pids)
+
     def clean_empty(self) -> int:
         """Delete the stream projects that have no clips (older versions made one for every watch, clips or not), with their recordings.
         The projects of a watch that is still running are left alone. Returns how many were removed."""
@@ -275,8 +290,8 @@ class StreamWatches:
             self.sleep(min(1.0, max(0.0, end - time.time())))
 
     def _make_project(self, w: dict, video: str, title: str = "") -> str:
-        from .server import clean_options, export_from
-        s = clean_options({"reframe": "action", "length": "short"}, self.store.settings())
+        from .server import clean_options, clean_stream_format, export_from
+        s = clean_options({"length": "short", **clean_stream_format(self.store.settings().get("stream_format"))}, self.store.settings())
         p = self.store.create(title=title or w["name"], source=video, url=None, settings=s, export=export_from(s))
         pid = p["id"]
         (self.store.dir(pid) / "transcript.json").write_text(

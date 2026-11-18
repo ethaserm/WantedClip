@@ -102,7 +102,7 @@ def test_a_big_matching_stream_is_announced_and_watched_once(radar):
     assert len(live) == 1 and "2,000 watching" in live[0]["text"] and live[0]["url"].endswith("aaa111")
     assert radar.sent == [("my-secret-topic-123", "GTA stream is live", live[0]["text"], live[0]["url"])]
     (url, kw), = radar.streams.calls
-    assert url.endswith("aaa111") and kw["auto_export"] is True and kw["lookback"] == 15 and kw["sensitivity"] == 75 and kw["autoclip"] == 60
+    assert url.endswith("aaa111") and kw["auto_export"] is True and kw["lookback"] == 1000 and kw["sensitivity"] == 75 and kw["autoclip"] == 60
     assert any(e["kind"] == "watching" for e in radar.events)
     radar.check()                                                                           # looking again says nothing new
     assert len(radar.streams.calls) == 1 and len([e for e in radar.events if e["kind"] == "live"]) == 1 and len(radar.sent) == 1
@@ -403,3 +403,20 @@ def test_watches_the_radar_started_still_count_after_a_restart(radar):
     radar.search_youtube = lambda q: [entry("zzz999")]
     radar.check()
     assert len(radar.streams.calls) == 1 and any("limit is 1" in e["text"] for e in radar.events)
+
+
+def test_when_you_are_late_both_watch_it_and_the_automatic_watch_go_back_as_far_as_you_chose(radar):
+    assert radar.settings()["lookback"] == 1000                                              # the whole stream, unless you say otherwise
+    radar.save({"lookback": 60, "auto_watch": False})
+    radar.check()
+    radar.watch_now("yt:aaa111")
+    assert radar.streams.calls[-1][1]["lookback"] == 60
+    for bad in (7, "15", True, None, 5000):                                                  # only the offered choices are kept
+        radar.save({"lookback": bad})
+        assert radar.settings()["lookback"] == 60
+    radar.save({"lookback": 0})
+    assert radar.settings()["lookback"] == 0
+    radar.save({"lookback": 180, "auto_watch": True})
+    radar.search_youtube = lambda q: [entry("zzz999")]
+    radar.check()
+    assert radar.streams.calls[-1][0].endswith("zzz999") and radar.streams.calls[-1][1]["lookback"] == 180 and radar.streams.calls[-1][1]["source"] == "radar"

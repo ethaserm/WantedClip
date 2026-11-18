@@ -167,6 +167,7 @@ class App:
             "export_day_start": self.store.settings().get("export_day_start", ""),
             "autoclip_folder": self.store.settings().get("autoclip_folder", ""), "autoclip_keep": self.store.settings().get("autoclip_keep", 8),
             "ignore_certs": bool(self.store.settings().get("ignore_certs")),
+            "stream_format": clean_stream_format(self.store.settings().get("stream_format")),
             "home": "" if self.public else str(self.store.root), "public": self.public, "tools": self.tools, "streams": self.streams is not None,
             "chat_helper": importlib.util.find_spec("chat_downloader") is not None,
         }
@@ -269,6 +270,17 @@ def clean_options(o: dict, base: dict) -> dict:
     s["find"] = str(o.get("find") or "").strip()[:200]
     s["min_s"], s["max_s"] = LENGTHS[s["length"]]
     return s
+
+
+def clean_stream_format(d) -> dict:
+    """How the clips of a stream look: the framing always (default "follow the action"), and the caption style, the shape and the
+    title only when they were chosen; what is not chosen follows the Settings."""
+    d = d if isinstance(d, dict) else {}
+    out = {"reframe": d.get("reframe") if d.get("reframe") in REFRAMES else "action"}
+    for key, allowed in (("caption_style", CAPTION_STYLES), ("format", FORMATS), ("title_mode", TITLE_MODES)):
+        if d.get(key) in allowed:
+            out[key] = d[key]
+    return out
 
 
 def export_from(s: dict) -> dict:
@@ -571,11 +583,15 @@ class Handler(BaseHTTPRequestHandler):
             patch["autoclip_folder"] = videos
         if isinstance(body.get("ignore_certs"), bool):
             patch["ignore_certs"] = body["ignore_certs"]
+        if isinstance(body.get("stream_format"), dict):          # how the clips of streams look (Streams tab)
+            patch["stream_format"] = clean_stream_format(body["stream_format"])
         keep = body.get("autoclip_keep")
         if isinstance(keep, int) and not isinstance(keep, bool) and 1 <= keep <= 12:
             patch["autoclip_keep"] = keep
         self.app.store.save_settings(patch)
         self.app._status = None
+        if "stream_format" in patch and self.app.streams is not None:
+            self.app.streams.apply_format()                       # the streams being watched now use it too
         self.h_settings_get(qs)
 
     # -- api: picking a video

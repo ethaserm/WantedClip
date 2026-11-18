@@ -857,3 +857,34 @@ def test_empty_stream_projects_from_older_versions_can_be_deleted_in_one_click(a
     assert code == 200 and body == {"removed": 1}
     assert store.get(empty) is None and store.get(with_clip) and store.get(mine)               # a video of your own is never touched
     assert api.call("POST", "/api/streams/clean-empty", {})[1] == {"removed": 0}
+
+
+def test_the_clips_of_a_stream_take_the_format_you_chose(api):
+    sw = api.app.streams
+    store = api.app.store
+    assert api.call("GET", "/api/status")[1]["stream_format"] == {"reframe": "action"}          # as before until you choose
+    p = sw._make_project({"name": "x"}, "/nowhere.ts", "x")
+    assert store.get(p)["export"]["reframe"] == "action" and store.get(p)["settings"]["reframe"] == "action"
+    code, body, _ = api.call("POST", "/api/settings", {"stream_format": {"reframe": "squash", "caption_style": "minimal", "title_mode": "hook", "format": "square", "res": "480", "junk": 1}})
+    assert code == 200 and body["stream_format"] == {"reframe": "squash", "caption_style": "minimal", "title_mode": "hook", "format": "square"}
+    assert api.call("GET", "/api/status")[1]["stream_format"] == body["stream_format"]
+    q = store.get(sw._make_project({"name": "y"}, "/nowhere.ts", "y"))
+    assert q["export"]["reframe"] == "squash" and q["settings"]["reframe"] == "squash"
+    assert q["export"]["caption_style"] == "minimal" and q["export"]["title_mode"] == "hook" and q["export"]["format"] == "square"
+    assert q["export"]["res"] == store.settings()["res"]                                      # what was not chosen follows the Settings
+    api.call("POST", "/api/settings", {"stream_format": {"reframe": "nonsense", "caption_style": "none"}})
+    assert api.call("GET", "/api/status")[1]["stream_format"] == {"reframe": "action", "caption_style": "none"}      # a bad framing falls back; the rest is dropped
+
+
+def test_changing_the_format_also_changes_the_projects_of_the_streams_being_watched_now(api):
+    sw = api.app.streams
+    store = api.app.store
+    mine = store.create(title="a video of mine", source=None, url=None, settings={"reframe": "face"}, export={"reframe": "face"})["id"]
+    watched = sw._make_project({"name": "w"}, "/nowhere.ts", "w")
+    ended = sw._make_project({"name": "e"}, "/nowhere.ts", "e")
+    sw._watches["live"] = {"id": "live", "status": "recording", "parts": [{"project": watched, "name": "w"}], "back": {}}
+    sw._watches["done"] = {"id": "done", "status": "stopped", "parts": [{"project": ended, "name": "e"}], "back": {}}
+    api.call("POST", "/api/settings", {"stream_format": {"reframe": "facecam", "format": "portrait"}})
+    assert store.get(watched)["export"]["reframe"] == "facecam" and store.get(watched)["export"]["format"] == "portrait"
+    assert store.get(watched)["settings"]["reframe"] == "facecam"
+    assert store.get(ended)["export"]["reframe"] == "action" and store.get(mine)["export"]["reframe"] == "face"      # only running streams, never your own videos

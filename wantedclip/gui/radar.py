@@ -22,7 +22,8 @@ from .. import streamclip as sc
 from .streams import ACTIVE
 
 DEFAULTS = {"on": False, "keywords": "gta 6, gta vi, grand theft auto vi", "min_viewers": 500, "auto_watch": True, "max_auto": 4,
-            "every": 5, "max_hours": 0, "youtube": True, "twitch_id": "", "twitch_secret": "", "ntfy": "", "sensitivity": 75, "autoclip": 60}
+            "every": 5, "max_hours": 0, "youtube": True, "twitch_id": "", "twitch_secret": "", "ntfy": "", "sensitivity": 75, "autoclip": 60,
+            "lookback": 1000}                     # when you are late: 0 off, 15 / 60 / 180 minutes, 1000 the whole stream
 MIN_FREE_BYTES = 15 * 1024 ** 3             # the radar never starts a recording when the disk has less than this free
 SYNONYMS = ("gta 6", "gta vi", "gta6", "gtavi", "grand theft auto vi", "grand theft auto 6")      # one game, many spellings
 TWITCH_API = "https://api.twitch.tv/helix"
@@ -81,6 +82,8 @@ def clean_settings(body: dict, old: dict) -> dict:
     num("max_hours", 0, 12)                       # 0 = never: a watch stops only when you stop it (or the stream ends)
     num("sensitivity", 50, 95)
     num("autoclip", 0, 100)
+    if not isinstance(body.get("lookback"), bool) and body.get("lookback") in (0, 15, 60, 180, 1000):
+        s["lookback"] = int(body["lookback"])
     if isinstance(body.get("keywords"), str):
         words = split_keywords(body["keywords"])
         if not words:
@@ -412,7 +415,7 @@ class Radar:
                 self._event("error", f"Not watching {item['channel']}: less than {MIN_FREE_BYTES // 1024 ** 3} GB is free on the disk.")
                 return
             w = self.streams.start(item["url"], name=item["channel"] or "", sensitivity=s["sensitivity"], autoclip=s["autoclip"], buildup=15,
-                                   auto_export=True, lookback=15, source="radar")
+                                   auto_export=True, lookback=s["lookback"], source="radar")
         except ValueError as e:
             self._event("error", f"Couldn't start watching {item['channel']}: {e}")
             return
@@ -426,7 +429,7 @@ class Radar:
         if self._already_watched(item):
             raise ValueError("That stream is already being watched.")
         w = self.streams.start(item["url"], name=item["channel"] or "", sensitivity=self.settings()["sensitivity"], autoclip=self.settings()["autoclip"],
-                               buildup=15, auto_export=True, lookback=15)               # by hand: not counted in the limit and never stopped by the clock
+                               buildup=15, auto_export=True, lookback=self.settings()["lookback"])      # by hand: not counted in the limit and never stopped by the clock
         return w
 
     def _already_watched(self, item: dict) -> bool:
