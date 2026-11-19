@@ -67,6 +67,10 @@ def clean_design(design) -> dict:
     n = design.get("words")
     if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 5:
         out["words"] = n
+    for key, lo, hi in (("caption_y", 5, 95), ("caption_scale", 50, 200), ("title_y", 3, 90), ("title_scale", 50, 200)):   # exact place and size (the Editor tab)
+        v = design.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v:
+            out[key] = int(round(max(lo, min(hi, v))))
     return out
 
 
@@ -149,10 +153,11 @@ def build_ass(words: list[dict], duration: float, size: tuple[int, int], style: 
 
     style is a preset name; design holds the user's overrides (font, colours, size, position...)."""
     st = resolve_style(style, design)
+    exact = clean_design(design)
     font = st.font or font
     w, h = size
     k = h / 1920.0
-    scale = SIZE_SCALE.get(st.size, 1.0)
+    scale = SIZE_SCALE.get(st.size, 1.0) * exact.get("caption_scale", 100) / 100.0
     fs, outline = int(round(100 * k * scale)), max(2, int(round(7 * k * scale)))
     if st.position == "top":
         cap_align, margin_v = 8, int(round(h * 0.12))
@@ -160,10 +165,15 @@ def build_ass(words: list[dict], duration: float, size: tuple[int, int], style: 
         cap_align, margin_v = 5, 0
     else:
         cap_align, margin_v = 2, int(round(h * 0.27))
+    if "caption_y" in exact:                                           # an exact place: the middle of the words sits this far down the frame
+        cap_align, margin_v = 8, max(0, int(round(h * exact["caption_y"] / 100.0 - fs * 0.6)))
     look = hook_look(st)
-    hook_fs = int(round((62 if look["box"] else 80) * k))              # plain words have no box to fit in, so they can be bigger
-    end_fs = int(round((78 if look["box"] else 92) * k))
+    title_k = exact.get("title_scale", 100) / 100.0
+    hook_fs = int(round((62 if look["box"] else 80) * k * title_k))    # plain words have no box to fit in, so they can be bigger
+    end_fs = int(round((78 if look["box"] else 92) * k * title_k))
     hook_align, hook_margin = (5, 0) if st.hook_position == "middle" else (8, int(round(h * 0.09)))
+    if "title_y" in exact:
+        hook_align, hook_margin = 8, max(0, int(round(h * exact["title_y"] / 100.0 - hook_fs * 0.6)))
 
     out = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {h}",

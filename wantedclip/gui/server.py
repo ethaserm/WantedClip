@@ -35,8 +35,10 @@ from ..highlights import Clip, build_units, fmt_ts
 from ..llm import LLMError, OllamaLLM, make_llm
 from ..brand import clean_brand
 from ..captions import CAPTION_FONTS, DEFAULT_HOOK_STYLE, HOOK_STYLES, SIZE_SCALE, STYLES, clean_design
+from ..layout import LIMITS as LAYOUT_LIMITS, clean_layout
 from ..presets import output_size
 from ..preview import render_preview
+from .. import preview as preview_mod
 from .. import notes, ytupload
 from ..posttext import PLATFORMS, clean_description, clean_hashtags, clean_tags, clean_title, rule_based_post, write_post_text_with_fallbacks, FALLBACK_MODELS
 from ..titles import clip_text, make_hook, make_title, polish_text
@@ -284,12 +286,19 @@ def clean_stream_format(d) -> dict:
         out["quality"] = int(d["quality"])
     if not isinstance(d.get("keep_minutes"), bool) and d.get("keep_minutes") in (0, 60, 120, 240, 480):     # how long a recording file grows before a new one starts
         out["keep_minutes"] = int(d["keep_minutes"])
+    layout, design = clean_layout(d.get("layout")), clean_design(d.get("design"))                         # the Editor's numbers and text styling
+    if d.get("editor") is True:                                                                            # the Editor has been used: it owns the layout and the text styling of stream clips
+        out["editor"] = True
+    if layout:
+        out["layout"] = layout
+    if design:
+        out["design"] = design
     return out
 
 
 def stream_options(fmt: dict) -> dict:
     """The stream format as export settings: "no title" is the title line switched off."""
-    o = {k: v for k, v in fmt.items() if k not in ("quality", "keep_minutes")}
+    o = {k: v for k, v in fmt.items() if k not in ("quality", "keep_minutes", "layout", "design", "editor")}
     if o.get("title_mode") == "none":
         o["title_mode"], o["hook"] = "hook", False
     elif "title_mode" in o:
@@ -301,7 +310,8 @@ def export_from(s: dict) -> dict:
     return {"caption_style": s["caption_style"], "reframe": s["reframe"], "hook": bool(s["hook"]),
             "res": s["res"], "format": s.get("format", "vertical"), "tighten": s.get("tighten", "off"),
             "zoom": s.get("zoom", "off"), "backdrop": s.get("backdrop", "black"), "grade": s.get("grade", "off"), "fade": s.get("fade", "off"), "title_mode": s.get("title_mode", "hook"), "sound": s.get("sound", "keep"), "auto_music": s.get("auto_music", "auto"), "ending": s.get("ending", "off"), "end_text": s.get("end_text", ""), "normalize": bool(s.get("normalize")), "music": bool(s.get("music")),
-            "music_volume": int(s.get("music_volume", 20)), "brand": clean_brand(s.get("brand")), "design": clean_design(s.get("design"))}
+            "music_volume": int(s.get("music_volume", 20)), "brand": clean_brand(s.get("brand")), "design": clean_design(s.get("design")),
+            "layout": clean_layout(s.get("layout"))}
 
 
 def look_snapshot(export: dict) -> dict:
@@ -309,6 +319,7 @@ def look_snapshot(export: dict) -> dict:
     snap = {k: export[k] for k in LOOK_KEYS if k in export}
     snap["design"] = clean_design(export.get("design"))
     snap["brand"] = clean_brand(export.get("brand"))
+    snap["layout"] = clean_layout(export.get("layout"))
     return snap
 
 
@@ -317,6 +328,7 @@ def export_with_look(look: dict, base: dict, brand_store: dict) -> dict:
     merged = clean_options({k: look[k] for k in LOOK_KEYS if k in look}, base)
     merged["design"] = clean_design(look.get("design"))
     merged["brand"] = clean_brand(look.get("brand"))
+    merged["layout"] = clean_layout(look.get("layout"))
     new = export_from(merged)
     if not brand_store.get("music"):
         new["music"] = False
@@ -957,6 +969,88 @@ class Handler(BaseHTTPRequestHandler):
         st = self._streams()
         self._json({"watches": st.list(), "disk": st.disk_info()})
 
+    def h_editor_state(self, qs):
+        """What the Editor tab needs: the limits of every number, the saved look of stream clips, and clips to look at."""
+        st = self.app.store
+        fmt = clean_stream_format(st.settings().get("stream_format"))
+        samples, projects = [], []
+        for p in st.all():
+            if not (p.get("source") and Path(p["source"]).is_file()):
+                continue
+            clips = p.get("clips", [])
+            if clips:
+                projects.append({"id": p["id"], "title": p.get("title", ""), "clips": len(clips), "stream": bool(p.get("stream"))})
+            for i, c in enumerate(clips[:6]):
+                samples.append({"pid": p["id"], "idx": i, "label": f"{p.get('title', '')}: {c.get('title', '')}"[:80], "seconds": round(float(c["end"]) - float(c["start"]), 1)})
+        self._json({"limits": {k: {"min": lo, "max": hi, "default": d, "label": text} for k, (lo, hi, d, text) in LAYOUT_LIMITS.items()},
+                    "stream": fmt, "samples": samples[:40], "projects": projects[:40], "fonts": list(CAPTION_FONTS),
+                    "hook_styles": {k: v["label"] for k, v in HOOK_STYLES.items()}, "settings": {k: st.settings().get(k) for k in ("caption_style", "format", "backdrop", "title_mode", "hook")}})
+
+    def h_editor_sample_preview(self, qs):
+        """The preview of the Editor with its made-up picture (when there is no real clip to look at). Nothing is saved."""
+        body = self._body()
+        style = body["caption_style"] if body.get("caption_style") in CAPTION_STYLES else "pop"
+        fmt = body["format"] if body.get("format") in FORMATS else "vertical"
+        mode = body["reframe"] if body.get("reframe") in REFRAMES else "facecam"
+        backdrop = body["backdrop"] if body.get("backdrop") in BACKDROPS else "blur"
+        layout = clean_layout(body.get("layout"))
+        if "face_box" not in layout and mode in ("facecam", "facecam_up"):
+            x0, y0, x1, y1 = preview_mod.SAMPLE_FACE_BOX
+            layout["face_box"] = [round(x0 / 12.8, 1), round(y0 / 7.2, 1), round(x1 / 12.8, 1), round(y1 / 7.2, 1)]
+        title = str(body.get("title_text") or "").strip()[:80]
+        full_w, full_h = output_size("1080", fmt)
+        scale = 640 / max(full_w, full_h)
+        size = (int(round(full_w * scale / 2) * 2), int(round(full_h * scale / 2) * 2))
+        try:
+            jpg = render_preview("", preview_mod._SampleClip(), preview_mod.sample_words(), t=None, size=size, mode=mode, caption_style=style,
+                                 design=clean_design(body.get("design")), hook_on=bool(body.get("hook", True)), backdrop=backdrop, title_text=title,
+                                 layout=layout, frame=preview_mod.sample_frame())
+        except RuntimeError as e:
+            raise ApiError(501, str(e))
+        self._send(200, jpg, "image/jpeg")
+
+    def h_editor_apply(self, qs):
+        """The Update button. target "streams": the look every stream clip gets from now on, and the streams being watched now; "all-streams":
+        also every stream project already in your list; or one project's id. reexport: make the clips that were already exported again."""
+        body = self._body()
+        st, streams = self.app.store, self.app.streams
+        target = str(body.get("target") or "streams")
+        current = clean_stream_format(st.settings().get("stream_format"))
+        wanted = {k: body[k] for k in ("reframe", "caption_style", "format", "backdrop", "title_mode") if k in body}
+        pids: list[str] = []
+        if target in ("streams", "all-streams"):
+            if streams is None:
+                raise ApiError(400, "Streams aren't available here.")
+            new = clean_stream_format({**{k: v for k, v in current.items() if k in ("quality", "keep_minutes")}, **wanted,
+                                       "layout": body.get("layout"), "design": body.get("design"), "editor": True})
+            st.save_settings({"stream_format": new})
+            self.app._status = None
+            streams.apply_format()
+            if target == "all-streams":
+                pids = [p["id"] for p in st.all() if p.get("stream")]
+                for pid in pids:
+                    streams.apply_format_to(pid)
+            else:
+                pids = streams.running_projects()
+        else:
+            p = self._project(target)
+            merged = clean_options(wanted, {**DEFAULTS, **p["settings"], **p["export"]})
+            new_export = export_from(merged)
+            new_export["design"] = clean_design(body.get("design")) if "design" in body else clean_design(p["export"].get("design"))
+            new_export["layout"] = clean_layout(body.get("layout")) if "layout" in body else clean_layout(p["export"].get("layout"))
+            new_export["brand"] = clean_brand(p["export"].get("brand"))
+            st.update(target, lambda q: q.update(export=new_export))
+            pids = [target]
+        queued = 0
+        if body.get("reexport"):
+            for pid in pids:
+                p = st.get(pid) or {}
+                todo = [i for i, c in enumerate(p.get("clips", [])) if c.get("render") == "done"]
+                if todo:
+                    self.app.manager.submit_render(pid, todo)
+                    queued += len(todo)
+        self._json({"projects": len(pids), "queued": queued})
+
     def h_clips_day(self, qs):
         """Every clip the streams have made, newest first, from all projects: one list to look through, post or skip."""
         from ..titles import video_label
@@ -1226,6 +1320,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "Add a music track first (use \"Choose music\"), then switch the music on.")
         new = export_from(merged)
         new["design"] = clean_design(body["design"]) if "design" in body else clean_design(p["export"].get("design"))
+        new["layout"] = clean_layout(body["layout"]) if "layout" in body else clean_layout(p["export"].get("layout"))
         new["brand"] = clean_brand(body["brand"]) if "brand" in body else clean_brand(p["export"].get("brand"))
         if new["brand"].get("logo") and not self.app.store.brand().get("logo"):
             raise ApiError(400, "Add your logo first (use \"Choose logo\"), then switch it on.")
@@ -1643,6 +1738,7 @@ class Handler(BaseHTTPRequestHandler):
         fmt = body["format"] if body.get("format") in FORMATS else exp.get("format", "vertical")
         mode = body["reframe"] if body.get("reframe") in REFRAMES else (p["clips"][i].get("reframe") or exp["reframe"])
         design = clean_design(body["design"]) if "design" in body else clean_design(exp.get("design"))
+        layout = clean_layout(body["layout"]) if "layout" in body else clean_layout(exp.get("layout"))
         backdrop = body["backdrop"] if body.get("backdrop") in BACKDROPS else exp.get("backdrop", "black")
         hook_on = body["hook"] if isinstance(body.get("hook"), bool) else bool(exp.get("hook"))
         brand_cfg = clean_brand(body["brand"]) if "brand" in body else clean_brand(exp.get("brand"))
@@ -1660,11 +1756,11 @@ class Handler(BaseHTTPRequestHandler):
                 with manager.preview_lock:
                     jpg = render_preview(src, Clip.from_dict(p["clips"][i]), words, t=t, size=size, mode=mode,
                                          caption_style=style, design=design, hook_on=hook_on, detector=detector,
-                                         brand=brand_cfg, logo=logo_path, backdrop=backdrop, title_text=title_text)
+                                         brand=brand_cfg, logo=logo_path, backdrop=backdrop, title_text=title_text, layout=layout)
             else:
                 jpg = render_preview(src, Clip.from_dict(p["clips"][i]), words, t=t, size=size, mode=mode,
                                      caption_style=style, design=design, hook_on=hook_on,
-                                     brand=brand_cfg, logo=logo_path, backdrop=backdrop, title_text=title_text)
+                                     brand=brand_cfg, logo=logo_path, backdrop=backdrop, title_text=title_text, layout=layout)
         except RuntimeError as e:
             raise ApiError(501, str(e))
         self._send(200, jpg, "image/jpeg")
@@ -1913,6 +2009,9 @@ ROUTES = [
     ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)/sfx"), Handler.h_clip_sfx),
     ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)/skip"), Handler.h_clip_skip),
     ("GET", re.compile(r"/api/clips/day"), Handler.h_clips_day),
+    ("GET", re.compile(r"/api/editor"), Handler.h_editor_state),
+    ("POST", re.compile(r"/api/editor/sample-preview"), Handler.h_editor_sample_preview),
+    ("POST", re.compile(r"/api/editor/apply"), Handler.h_editor_apply),
     ("GET", re.compile(r"/api/brand"), Handler.h_brand_get),
     ("POST", re.compile(r"/api/music"), Handler.h_music_post),
     ("DELETE", re.compile(r"/api/music"), Handler.h_music_delete),

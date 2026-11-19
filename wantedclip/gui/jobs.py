@@ -665,7 +665,8 @@ class Manager:
                     zoom=exp.get("zoom", "off"), backdrop=exp.get("backdrop", "black"),
                     grade=exp.get("grade", "off"), fade=exp.get("fade", "off"),
                     ending=exp.get("ending", "off"), end_text=exp.get("end_text", ""),
-                    title_text=screen_title(exp, p.get("title", "")), sound=exp.get("sound", "keep"), sfx=effects or None)[0]
+                    title_text=screen_title(exp, p.get("title", "")), sound=exp.get("sound", "keep"), sfx=effects or None,
+                    layout=exp.get("layout") or None)[0]
             except Cancelled:
                 raise
             except (Exception, SystemExit) as e:  # noqa: BLE001 - one bad clip shouldn't stop the rest

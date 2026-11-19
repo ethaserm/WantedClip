@@ -42,6 +42,7 @@ class RenderOptions:
     sound: str = "keep"            # keep | low | off: what happens to the video's own sound (off + music = only your music)
     title_text: str = ""           # shown for the whole clip in place of the hook line (e.g. the video's name)
     sfx: list | None = None        # sound effects to mix in: [(path of the sound file, seconds into the exported clip, gain 0..1)]
+    layout: dict | None = None     # where things sit in the frame (see layout.py): panel sizes and places, crop zoom and shift
 
 
 @dataclass
@@ -265,51 +266,75 @@ def _enlarge(img: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     return cv2.addWeighted(big, 1.0 + amount, cv2.GaussianBlur(big, (0, 0), 1.4), -amount, 0)
 
 
-def _compose_facecam(frame: np.ndarray, out_w: int, out_h: int, box: tuple, face_first: bool = False, backdrop: str = "black") -> np.ndarray:
-    """Two panels one above the other, filling the width: the game picture and, in its own box, the streamer's face (cut out of the
-    corner it sat in). The game picture has that corner cropped away (so the streamer is not shown twice), and what is left is
-    squeezed into a panel a little shorter than the whole picture would have filled, so it focuses on the middle of the screen. If the
-    facecam box is small there is room left over: the game picture is then zoomed in on its middle until it fills it (no black gaps).
-    Black above for the title. face_first puts the face panel on top."""
+def _compose_facecam(frame: np.ndarray, out_w: int, out_h: int, box: tuple, face_first: bool = False, backdrop: str = "black",
+                     layout: dict | None = None) -> np.ndarray:
+    """Two panels one above the other: the game picture and, in its own box, the streamer's face (cut out of the corner it sat in). The game
+    picture has that corner cropped away (so the streamer is not shown twice), and what is left is squeezed into a panel a little shorter than
+    the whole picture would have filled. If the facecam box is small there is room left over: the game picture is then zoomed in on its middle
+    until it fills it. Space above is kept for the title. face_first puts the face panel on top.
+
+    `layout` (see layout.py) moves everything: the space above and below, the gap, how tall the game panel is, how far the game picture is
+    zoomed and moved inside it, how wide the face panel is and where it sits."""
+    from . import layout as lay
+    L = layout or {}
     h, w = frame.shape[:2]
     x0, y0, x1, y1 = box
     gx0, gy0, gx1, gy1 = game_crop(box, w, h)
     cropped = (gx1 - gx0, gy1 - gy0) != (w, h)
-    game_h = max(2, int(round(out_w * h / w * (GAME_SQUISH if cropped else 1.0))))      # the cropped picture is squeezed into this
-    face_h = max(2, int(round(out_w * (y1 - y0) / max(1, x1 - x0))))
-    top_pad = int(out_h * 0.14)                                        # the title lives here
-    room = out_h - top_pad - int(out_h * 0.04)
-    spare = room - game_h - face_h
-    if spare > 0:                                                       # a small facecam box leaves room: zoom the game into its middle to use it (no black gaps)
-        grown = min(game_h + spare, int(game_h / 0.6))
-        rw = max(2, min(gx1 - gx0, int(round((gx1 - gx0) * game_h / grown))))
-        centre = (gx0 + gx1) / 2
-        gx0 = int(round(centre - rw / 2))
-        gx1, game_h = gx0 + rw, grown
+    natural = max(2, int(round(out_w * h / w * (GAME_SQUISH if cropped else 1.0))))      # the cropped picture is squeezed into this
+    game_h = natural
+    face_w = max(2, int(round(out_w * lay.get(L, "face_scale") / 100.0)))
+    face_h = max(2, int(round(face_w * (y1 - y0) / max(1, x1 - x0))))
+    top_pad = int(out_h * lay.get(L, "top") / 100.0)                   # the title lives here
+    bottom_pad = int(out_h * lay.get(L, "bottom") / 100.0)
+    gap = int(out_w * lay.get(L, "gap") / 100.0)
+    room = max(int(out_h * 0.2), out_h - top_pad - bottom_pad - gap)
+    share = lay.get(L, "game_share")
+    if share:
+        game_h = max(2, int(round(room * share / 100.0)))
+    else:
+        spare = room - game_h - face_h
+        if spare > 0:                                                   # a small facecam box leaves room: zoom the game into its middle to use it (no black gaps)
+            game_h = min(game_h + spare, int(game_h / 0.6))
+    gw, gh = gx1 - gx0, gy1 - gy0
+    scale = game_h / natural                                            # the panel is taller (zoom in sideways) or shorter (cut off top and bottom) than the natural one
+    rw, rh = (gw / scale, float(gh)) if scale >= 1 else (float(gw), gh * scale)
+    zoom = lay.get(L, "game_zoom") / 100.0
+    rw, rh = max(2, min(gw, int(round(rw / zoom)))), max(2, min(gh, int(round(rh / zoom))))
+    cx = (gx0 + gx1) / 2 + lay.get(L, "game_x") / 50.0 * (gw - rw) / 2
+    cy = (gy0 + gy1) / 2 + lay.get(L, "game_y") / 50.0 * (gh - rh) / 2
+    rx0 = max(gx0, min(gx1 - rw, int(round(cx - rw / 2))))
+    ry0 = max(gy0, min(gy1 - rh, int(round(cy - rh / 2))))
     k = min(1.0, room / (game_h + face_h))                              # too tall for the frame: shrink both a little
-    pw = max(2, int(round(out_w * k)))
+    pw, fw = max(2, int(round(out_w * k))), max(2, int(round(face_w * k)))
     game_h, face_h = max(2, int(round(game_h * k))), max(2, int(round(face_h * k)))
     canvas = _blurred_backdrop(frame, out_w, out_h) if backdrop == "blur" else np.zeros((out_h, out_w, 3), np.uint8)       # blurred: no black bars at all
-    game = cv2.resize(frame[gy0:gy1, gx0:gx1], (pw, game_h), interpolation=cv2.INTER_AREA if pw < (gx1 - gx0) else cv2.INTER_LINEAR)
-    face = _enlarge(frame[y0:y1, x0:x1], (pw, face_h))
+    game = cv2.resize(frame[ry0:ry0 + rh, rx0:rx0 + rw], (pw, game_h), interpolation=cv2.INTER_AREA if pw < rw else cv2.INTER_LINEAR)
+    face = _enlarge(frame[y0:y1, x0:x1], (fw, face_h))
     y = top_pad + max(0, (room - game_h - face_h) // 2)
-    x = (out_w - pw) // 2
-    for panel in ((face, game) if face_first else (game, face)):
-        canvas[y:y + panel.shape[0], x:x + pw] = panel
-        y += panel.shape[0]
+    gx = (out_w - pw) // 2
+    fx = (out_w - fw) // 2 + int(round(lay.get(L, "face_x") / 50.0 * (out_w - fw) / 2))
+    for panel, px, width in (((face, fx, fw), (game, gx, pw)) if face_first else ((game, gx, pw), (face, fx, fw))):
+        px = max(0, min(out_w - width, px))
+        canvas[y:y + panel.shape[0], px:px + width] = panel[: max(0, out_h - y)]
+        y += panel.shape[0] + gap
     return canvas
 
 
-def _compose_letterbox(frame: np.ndarray, out_w: int, out_h: int, backdrop: str = "black") -> np.ndarray:
+def _compose_letterbox(frame: np.ndarray, out_w: int, out_h: int, backdrop: str = "black", layout: dict | None = None) -> np.ndarray:
     """The whole picture, uncropped, in the middle of a plain black canvas (room for a title above it).
-    With backdrop="blur" the space around it is a dimmed, blurred copy of the picture instead."""
-    if backdrop == "blur":
+    With backdrop="blur" the space around it is a dimmed, blurred copy of the picture instead. `layout` can make the picture smaller and move it up or down."""
+    from . import layout as lay
+    L = layout or {}
+    size, shift = lay.get(L, "picture_scale"), lay.get(L, "picture_y")
+    if backdrop == "blur" and size == 100 and shift == 0:
         return _compose_fit(frame, out_w, out_h)
     h, w = frame.shape[:2]
-    k = min(out_w / w, out_h / h)
+    k = min(out_w / w, out_h / h) * size / 100.0
     nw, nh = max(2, int(round(w * k))), max(2, int(round(h * k)))
-    canvas = np.zeros((out_h, out_w, 3), np.uint8)
-    x, y = (out_w - nw) // 2, (out_h - nh) // 2
+    canvas = _blurred_backdrop(frame, out_w, out_h) if backdrop == "blur" else np.zeros((out_h, out_w, 3), np.uint8)
+    x = (out_w - nw) // 2
+    y = max(0, min(out_h - nh, (out_h - nh) // 2 + int(round(shift / 100.0 * out_h))))
     canvas[y:y + nh, x:x + nw] = cv2.resize(frame, (nw, nh), interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_LINEAR)
     return canvas
 
@@ -344,7 +369,9 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
     if tightened:
         log(f"    tightened: {full_dur:.1f}s -> {dur:.1f}s ({len(pieces)} pieces)")
 
-    plan = plan_reframe(src, info, clip.start, full_dur, fps, opts.size, opts.reframe, detector, log)
+    plan = plan_reframe(src, info, clip.start, full_dur, fps, opts.size, opts.reframe, detector, log, layout=opts.layout)
+    from . import layout as lay
+    crop_zoom, crop_dx, crop_dy = lay.get(opts.layout, "crop_zoom") / 100.0, lay.get(opts.layout, "crop_x") / 100.0, lay.get(opts.layout, "crop_y") / 100.0
 
     use_captions = opts.captions_available and opts.caption_style != "none"
     hook_text = opts.title_text.strip() or clip.hook
@@ -422,13 +449,13 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
                         i = first + j  # position on the original clip timeline, which the crop path follows
                         z = float(zooms[min(written, len(zooms) - 1)]) if len(zooms) else 1.0
                         if plan.mode == "letterbox":
-                            out = _compose_letterbox(frame, out_w, out_h, opts.backdrop)
+                            out = _compose_letterbox(frame, out_w, out_h, opts.backdrop, opts.layout)
                             if z > 1.001:
                                 zw, zh = int(out_w / z), int(out_h / z)
                                 zx, zy = (out_w - zw) // 2, (out_h - zh) // 2
                                 out = cv2.resize(out[zy:zy + zh, zx:zx + zw], (out_w, out_h), interpolation=cv2.INTER_LINEAR)
                         elif plan.mode in ("facecam", "facecam_up") and plan.box:
-                            out = _compose_facecam(frame, out_w, out_h, plan.box, plan.mode == "facecam_up", opts.backdrop)
+                            out = _compose_facecam(frame, out_w, out_h, plan.box, plan.mode == "facecam_up", opts.backdrop, opts.layout)
                             if z > 1.001:
                                 zw, zh = int(out_w / z), int(out_h / z)
                                 zx, zy = (out_w - zw) // 2, (out_h - zh) // 2
@@ -450,10 +477,14 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
                             x = max(0, min(info.width - plan.cw, x))
                             y = max(0, min(info.height - plan.ch, y))
                             cw_, ch_ = plan.cw, plan.ch
+                            z = z * crop_zoom
                             if z > 1.001:        # a smaller window around the same centre = closer camera
                                 cw_, ch_ = max(8, int(round(plan.cw / z))), max(8, int(round(plan.ch / z)))
                                 x = max(0, min(info.width - cw_, int(round(x + plan.cw / 2 - cw_ / 2))))
                                 y = max(0, min(info.height - ch_, int(round(y + plan.ch / 2 - ch_ / 2))))
+                            if crop_dx or crop_dy:                       # the window moved by hand (Editor tab)
+                                x = max(0, min(info.width - cw_, x + int(round(crop_dx * cw_))))
+                                y = max(0, min(info.height - ch_, y + int(round(crop_dy * ch_))))
                             crop = frame[y:y + ch_, x:x + cw_]
                             up = out_w > cw_
                             out = cv2.resize(crop, (out_w, out_h),

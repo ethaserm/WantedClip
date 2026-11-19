@@ -2226,6 +2226,189 @@ function clipsView() {
   };
 }
 
+/* ------------------------------------------------------------------ the editor: change everything, see it beside the controls, press Update */
+function editorView() {
+  const root = h('div', { class: 'page' });
+  let info = null, dead = false, seq = 0, timer = null, lastUrl = null;
+  const S = { reframe: 'facecam', format: 'vertical', backdrop: 'blur', caption_style: 'pop', title_mode: 'hook', layout: {}, design: {}, source: 'sample', t: 1.0 };
+  const img = h('img', { alt: 'Preview of the clip', class: 'dimg' });
+  const note = h('div', { class: 'dnote' });
+  const frame = h('div', { class: 'dframe edframe' }, img, h('div', { class: 'dspin' }, h('span', { class: 'spinner' })));
+  const panel = h('div', { class: 'edpanel' });
+  const previewBox = h('div', { class: 'edpreview' });
+  const TITLES = [['hook', 'A line from what they say, first 3 seconds'], ['video', 'The streamer\'s name, all clip'], ['none', 'No title']];
+  const BACKDROPS = [['blur', 'A blurred copy of the picture'], ['black', 'Black']];
+  const CAPTION_STYLES = [['pop', 'Pop (yellow highlight)'], ['green', 'Green highlight'], ['minimal', 'Minimal'], ['none', 'No captions']];
+  const sync = [];                                   // functions that redraw the controls from S (after a reset)
+
+  async function refresh() {
+    const mine = ++seq;
+    frame.classList.add('busy'); note.textContent = '';
+    const common = { reframe: S.reframe, format: S.format, backdrop: S.backdrop, caption_style: S.caption_style, layout: S.layout, design: S.design, hook: S.title_mode !== 'none' };
+    try {
+      let r;
+      if (S.source === 'sample') {
+        r = await fetch('/api/editor/sample-preview', { method: 'POST', headers: { 'X-Token': TOKEN, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...common, title_text: S.title_mode === 'video' ? 'Typical Gamer' : '' }) });
+      } else {
+        const [pid, idx] = S.source.split(':');
+        r = await fetch(`/api/projects/${pid}/preview`, { method: 'POST', headers: { 'X-Token': TOKEN, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...common, clip: Number(idx), t: S.t, title_mode: S.title_mode === 'video' ? 'video' : 'hook' }) });
+      }
+      if (mine !== seq) return;
+      if (!r.ok) { let d = {}; try { d = await r.json(); } catch (x) { /* not json */ } note.textContent = d.error || 'Could not draw the preview.'; return; }
+      const url = URL.createObjectURL(await r.blob());
+      if (mine !== seq) { URL.revokeObjectURL(url); return; }
+      img.src = url; if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = url;
+    } catch (x) { if (mine === seq) note.textContent = 'Could not reach the app.'; }
+    finally { if (mine === seq) frame.classList.remove('busy'); }
+  }
+  const schedule = () => { clearTimeout(timer); timer = setTimeout(refresh, 220); };
+  const changed = () => schedule();
+
+  /* a number you can change with a slider or by typing it; "reset" puts the app's own value back */
+  function numberRow(store, key, label, lo, hi, dflt, opts = {}) {
+    const get = () => (store[key] === undefined ? dflt : store[key]);
+    const range = h('input', { type: 'range', min: lo, max: hi, step: 1, 'aria-label': label });
+    const num = h('input', { type: 'number', min: lo, max: hi, step: 1, class: 'ednum', 'aria-label': label + ' (number)' });
+    const auto = opts.auto ? h('label', { class: 'edauto' }, h('input', { type: 'checkbox' }), 'Auto') : null;
+    const show = () => {
+      const v = get();
+      range.value = v; num.value = v;
+      if (auto) { const on = store[key] === undefined; auto.querySelector('input').checked = on; range.disabled = num.disabled = on; }
+    };
+    const set = (v) => {
+      v = Math.max(lo, Math.min(hi, Math.round(Number(v))));
+      if (!isFinite(v)) return;
+      if (v === dflt && !opts.keepDefault) delete store[key]; else store[key] = v;
+      show(); changed();
+    };
+    range.addEventListener('input', () => set(range.value));
+    num.addEventListener('change', () => set(num.value));
+    if (auto) auto.querySelector('input').addEventListener('change', (e) => { if (e.target.checked) delete store[key]; else store[key] = get() === undefined ? dflt : (opts.autoStart ?? dflt); show(); changed(); });
+    const reset = h('button', { class: 'btn icon ghost small', title: 'Back to the app\'s own value', onclick: () => { delete store[key]; show(); changed(); } }, '↺');
+    sync.push(show); show();
+    return h('div', { class: 'edrow' }, h('label', {}, label), h('div', { class: 'edctl' }, range, num, auto, reset), opts.hint ? h('div', { class: 'hint' }, opts.hint) : null);
+  }
+  const layoutRow = (key, label, hint, extra = {}) => { const L = info.limits[key]; return numberRow(S.layout, key, label, key === 'game_share' ? 0 : L.min, L.max, L.default, { hint, ...extra }); };
+  function colorRow(key, label) {
+    const input = h('input', { type: 'color', 'aria-label': label });
+    const show = () => { input.value = S.design[key] || '#ffffff'; input.classList.toggle('unset', !S.design[key]); };
+    input.addEventListener('input', () => { S.design[key] = input.value.toUpperCase(); show(); changed(); });
+    const reset = h('button', { class: 'btn icon ghost small', title: 'The style\'s own colour', onclick: () => { delete S.design[key]; show(); changed(); } }, '↺');
+    sync.push(show); show();
+    return h('div', { class: 'edrow edinline' }, h('label', {}, label), h('div', { class: 'edctl' }, input, reset));
+  }
+  function choiceRow(label, options, get, set, hint) {
+    const f = selectField(label, options, get(), (v) => { set(v); changed(); }, hint);
+    const sel = f.querySelector('select');
+    sync.push(() => { sel.value = get(); });
+    return f;
+  }
+  function toggleRow(label, key, dflt) {
+    const t = toggle(label, S.design[key] === undefined ? dflt : S.design[key], (v) => { S.design[key] = v; changed(); });
+    sync.push(() => { t.querySelector('input').checked = S.design[key] === undefined ? dflt : S.design[key]; });
+    return t;
+  }
+  function section(title, ...rows) { return h('details', { class: 'edsec', open: true }, h('summary', {}, title), h('div', { class: 'edbody' }, ...rows)); }
+
+  function faceBoxRow() {
+    const DEFAULT_BOX = [1.5, 65, 25, 97];
+    const on = h('input', { type: 'checkbox' });
+    const inputs = ['Left', 'Top', 'Right', 'Bottom'].map((t, i) => {
+      const n = h('input', { type: 'number', min: 0, max: 100, step: 0.5, class: 'ednum', 'aria-label': 'Facecam box ' + t });
+      n.addEventListener('change', () => { const b = (S.layout.face_box || DEFAULT_BOX).slice(); b[i] = Math.max(0, Math.min(100, Number(n.value))); S.layout.face_box = b; show(); changed(); });
+      return n;
+    });
+    const show = () => { const b = S.layout.face_box; on.checked = !!b; inputs.forEach((n, i) => { n.disabled = !b; n.value = b ? b[i] : DEFAULT_BOX[i]; }); };
+    on.addEventListener('change', () => { if (on.checked) S.layout.face_box = DEFAULT_BOX.slice(); else delete S.layout.face_box; show(); changed(); });
+    sync.push(show); show();
+    return h('div', { class: 'edrow' }, h('label', { class: 'edauto' }, on, 'Draw the facecam box by hand (otherwise the app looks for it)'),
+      h('div', { class: 'edbox' }, ...['Left', 'Top', 'Right', 'Bottom'].map((t, i) => h('label', {}, t + ' %', inputs[i]))),
+      h('div', { class: 'hint' }, 'Where the streamer\'s face is in the original picture, as a share of its width and height. The sample picture has it at the bottom left.'));
+  }
+
+  function build() {
+    const L = info.limits;
+    const source = selectField('Preview with', [['sample', 'A made-up sample picture'], ...info.samples.map((s) => [s.pid + ':' + s.idx, s.label])], S.source, (v) => { S.source = v; momentRow.style.display = v === 'sample' ? 'none' : ''; const s = info.samples.find((x) => x.pid + ':' + x.idx === v); moment.max = s ? Math.max(1, Math.floor(s.seconds)) : 30; schedule(); },
+      'Your own clips show the real picture, and the real facecam the app finds.');
+    const moment = h('input', { type: 'range', min: 0, max: 30, step: 0.5, value: 1, 'aria-label': 'Moment in the clip' });
+    moment.addEventListener('input', () => { S.t = Number(moment.value); schedule(); });
+    const momentRow = h('div', { class: 'edrow', style: { display: 'none' } }, h('label', {}, 'Moment in the clip'), h('div', { class: 'edctl' }, moment));
+    const target = selectField('Update', [['streams', 'New stream clips and the streams being watched now'], ['all-streams', 'Every stream project in my list too'],
+      ...info.projects.map((p) => [p.id, 'Only the project: ' + p.title])], 'streams', () => {}, 'Where the changes go when you press Update.');
+    const reexport = toggle('Export the clips that are already exported again', true, () => {});
+    const update = h('button', { class: 'btn primary', onclick: async (e) => {
+      e.target.disabled = true;
+      try {
+        const r = await api('POST', '/api/editor/apply', { target: target.querySelector('select').value, reframe: S.reframe, format: S.format, backdrop: S.backdrop,
+          caption_style: S.caption_style, title_mode: S.title_mode, layout: S.layout, design: S.design, reexport: reexport.querySelector('input').checked });
+        toast(r.queued ? `Updated. Exporting ${r.queued} clip${r.queued === 1 ? '' : 's'} again with the new look; new clips use it too.` : 'Updated. New clips use this look; clips already exported show "Re-export".');
+      } catch (err) { toast(err.message, true); }
+      e.target.disabled = false;
+    } }, icon('check', 16), 'Update');
+    const resetAll = h('button', { class: 'btn ghost', onclick: () => { S.layout = {}; S.design = {}; S.reframe = 'facecam'; S.format = 'vertical'; S.backdrop = 'blur'; S.caption_style = 'pop'; S.title_mode = 'hook'; sync.forEach((f) => f()); refresh(); } }, 'Start again from the app\'s look');
+
+    const designPos = (key, label, presetKey, presetOptions) => h('div', {}, numberRow(S.design, key, label, key === 'title_y' ? 3 : 5, key === 'title_y' ? 90 : 95, 0, { auto: true, keepDefault: true, autoStart: key === 'title_y' ? 10 : 78, hint: 'How far down the frame the middle of the words sits. Auto uses the preset below.' }),
+      choiceRow('Preset (used while Position is Auto)', presetOptions, () => S.design[presetKey] || presetOptions[0][0], (v) => { S.design[presetKey] = v; }));
+
+    panel.replaceChildren(
+      section('Look',
+        choiceRow('Framing', REFRAMES, () => S.reframe, (v) => { S.reframe = v; }),
+        choiceRow('Shape', FORMATS, () => S.format, (v) => { S.format = v; }),
+        choiceRow('Background behind the picture', BACKDROPS, () => S.backdrop, (v) => { S.backdrop = v; }),
+        choiceRow('Captions', CAPTION_STYLES, () => S.caption_style, (v) => { S.caption_style = v; }),
+        choiceRow('Title', TITLES, () => S.title_mode, (v) => { S.title_mode = v; })),
+      section('Game and face panels (the "game on top, face below" layouts)',
+        layoutRow('top', 'Space above, for the title', '% of the frame height'),
+        layoutRow('bottom', 'Space below'),
+        layoutRow('gap', 'Space between the two panels'),
+        layoutRow('game_share', 'Height of the game panel', 'Auto fills the room; set a number to choose how much of it the game gets.'),
+        layoutRow('game_zoom', 'Zoom into the game picture'),
+        layoutRow('game_x', 'Move the game picture left or right'),
+        layoutRow('game_y', 'Move the game picture up or down'),
+        layoutRow('face_scale', 'Width of the face panel'),
+        layoutRow('face_x', 'Move the face panel left or right'),
+        faceBoxRow()),
+      section('Cropped layouts (follow the player, follow the action, face, centre)',
+        layoutRow('crop_zoom', 'Zoom in'),
+        layoutRow('crop_x', 'Move the picture left or right'),
+        layoutRow('crop_y', 'Move the picture up or down')),
+      section('Whole-screen layout',
+        layoutRow('picture_scale', 'Size of the picture'),
+        layoutRow('picture_y', 'Move the picture up or down')),
+      section('Title',
+        numberRow(S.design, 'title_scale', 'Size', 50, 200, 100),
+        designPos('title_y', 'Position', 'hook_position', [['top', 'Top'], ['middle', 'Middle']]),
+        choiceRow('Style', HOOK_STYLE_LIST, () => S.design.hook_style || 'clean', (v) => { S.design.hook_style = v; }),
+        colorRow('hook_color', 'Words colour'), colorRow('hook_bg', 'Outline or box colour')),
+      section('Captions',
+        numberRow(S.design, 'caption_scale', 'Size', 50, 200, 100),
+        designPos('caption_y', 'Position', 'position', [['bottom', 'Bottom'], ['middle', 'Middle'], ['top', 'Top']]),
+        choiceRow('Font', info.fonts.map((f) => [f, f]), () => S.design.font || 'Arial', (v) => { S.design.font = v; }),
+        numberRow(S.design, 'words', 'Words on screen at once', 1, 5, 3),
+        colorRow('text', 'Words colour'), colorRow('highlight', 'Word being spoken'), colorRow('outline', 'Outline colour'),
+        toggleRow('Capital letters', 'upper', true), toggleRow('Colour the word being spoken', 'highlight_on', true)));
+    previewBox.replaceChildren(h('div', { class: 'dhead' }, 'Preview'), frame, note, source, momentRow, h('div', { class: 'edupdate' }, target, reexport, h('div', { class: 'wacts' }, update, resetAll)));
+  }
+
+  root.append(h('div', { class: 'section-title', style: { marginTop: '8px' } }, h('h2', {}, 'Editor')),
+    h('p', { class: 'hint', style: { margin: '0 0 12px' } }, 'Change anything on the left and the picture on the right follows. Nothing changes in your clips until you press Update.'),
+    h('div', { class: 'editorgrid' }, panel, previewBox));
+  return {
+    root,
+    async start() {
+      try { info = await api('GET', '/api/editor'); } catch (e) { fill(panel, h('div', { class: 'err' }, icon('alert', 22), h('div', {}, e.message))); return; }
+      const st = info.stream || {}, cfg = info.settings || {};
+      S.reframe = st.reframe || 'facecam'; S.format = st.format || cfg.format || 'vertical'; S.backdrop = st.backdrop || 'blur';
+      S.caption_style = st.caption_style || cfg.caption_style || 'pop'; S.title_mode = st.title_mode === 'none' ? 'none' : st.title_mode || 'hook';
+      S.layout = { ...(st.layout || {}) }; S.design = { ...(st.design || {}) };
+      build(); refresh();
+    },
+    destroy() { dead = true; clearTimeout(timer); if (lastUrl) URL.revokeObjectURL(lastUrl); },
+  };
+}
+
 /* ------------------------------------------------------------------ router */
 let view = null;
 async function route() {
@@ -2234,15 +2417,17 @@ async function route() {
   const m = location.hash.match(/^#\/p\/([0-9a-f]{10})/);
   await extensionsReady;
   const x = location.hash.match(/^#\/x\/([a-z0-9_-]+)/);
-  view = m ? projectView(m[1]) : x && addonTabs[x[1]] ? addonTabs[x[1]].view() : location.hash.startsWith('#/download') && !hideTools() ? downloadView() : location.hash.startsWith('#/streams') && !hideTools() ? streamsView() : location.hash.startsWith('#/clips') && !hideTools() ? clipsView() : homeView();
+  view = m ? projectView(m[1]) : x && addonTabs[x[1]] ? addonTabs[x[1]].view() : location.hash.startsWith('#/download') && !hideTools() ? downloadView() : location.hash.startsWith('#/streams') && !hideTools() ? streamsView() : location.hash.startsWith('#/clips') && !hideTools() ? clipsView() : location.hash.startsWith('#/editor') && !hideTools() ? editorView() : homeView();
   syncAddonNav();
   document.getElementById('nav-download').style.display = hideTools() ? 'none' : '';
   document.getElementById('nav-download').classList.toggle('on', location.hash.startsWith('#/download'));
   document.getElementById('nav-streams').style.display = hideTools() ? 'none' : '';
   document.getElementById('nav-streams').classList.toggle('on', location.hash.startsWith('#/streams'));
+  document.getElementById('nav-editor').style.display = hideTools() ? 'none' : '';
+  document.getElementById('nav-editor').classList.toggle('on', location.hash.startsWith('#/editor'));
   document.getElementById('nav-clips').style.display = hideTools() ? 'none' : '';
   document.getElementById('nav-clips').classList.toggle('on', location.hash.startsWith('#/clips'));
-  document.getElementById('nav-projects').classList.toggle('on', !location.hash.startsWith('#/download') && !location.hash.startsWith('#/streams') && !location.hash.startsWith('#/clips') && !location.hash.startsWith('#/x/'));
+  document.getElementById('nav-projects').classList.toggle('on', !location.hash.startsWith('#/download') && !location.hash.startsWith('#/streams') && !location.hash.startsWith('#/clips') && !location.hash.startsWith('#/editor') && !location.hash.startsWith('#/x/'));
   $app.replaceChildren(view.root);
   window.scrollTo(0, 0);
   view.start();

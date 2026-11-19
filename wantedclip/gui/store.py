@@ -104,6 +104,8 @@ def render_signature(clip: dict, export: dict, brand: dict | None = None, title_
         sig["mark"] = watermark.WATERMARK_TEXT
     if export.get("design"):
         sig["design"] = export["design"]
+    if export.get("layout"):                                   # a panel moved or resized in the Editor means a different video
+        sig["layout"] = export["layout"]
     if clip.get("sfx"):                                        # a sound effect added or moved means a different video
         sig["sfx"] = [[e.get("name"), e.get("at"), e.get("vol")] for e in clip["sfx"]]
     if clip.get("words_override") is not None:

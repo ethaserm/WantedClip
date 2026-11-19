@@ -151,19 +151,30 @@ class StreamWatches:
     def apply_format(self) -> int:
         """Give the projects of the streams being watched now the format chosen for stream clips (clips already exported show as out of
         date and can be exported again). New projects take it when they are made. Returns how many projects were changed."""
+        pids = self.running_projects()
+        for pid in pids:
+            self.apply_format_to(pid)
+        return len(pids)
+
+    def running_projects(self) -> list[str]:
+        with self._lock:
+            return list(dict.fromkeys(pid for w in self._watches.values() if w["status"] in ACTIVE for pid in self._projects_of(w)))
+
+    def apply_format_to(self, pid: str) -> None:
+        """Give one project the format chosen for stream clips (what is not chosen goes back to your Settings, and the Editor's layout and text
+        styling replace what was there)."""
         from .server import clean_options, clean_stream_format, export_from, stream_options
         settings = self.store.settings()
-        s = clean_options({"length": "short", **stream_options(clean_stream_format(settings.get("stream_format")))}, settings)
-        fmt = {k: v for k, v in export_from(s).items() if k in ("reframe", "caption_style", "format", "title_mode", "hook", "backdrop")}      # what is not chosen goes back to your Settings
-        with self._lock:
-            pids = list(dict.fromkeys(pid for w in self._watches.values() if w["status"] in ACTIVE for pid in self._projects_of(w)))
+        chosen = clean_stream_format(settings.get("stream_format"))
+        s = clean_options({"length": "short", **stream_options(chosen)}, settings)
+        fmt = {k: v for k, v in export_from(s).items() if k in ("reframe", "caption_style", "format", "title_mode", "hook", "backdrop")}
 
         def change(q):
             q.setdefault("export", {}).update(fmt)
+            if chosen.get("editor"):
+                q["export"]["layout"], q["export"]["design"] = chosen.get("layout", {}), chosen.get("design", {})
             q.setdefault("settings", {}).update({k: fmt[k] for k in ("reframe", "hook") if k in fmt})
-        for pid in pids:
-            self.store.update(pid, change)
-        return len(pids)
+        self.store.update(pid, change)
 
     def roll_seconds(self) -> float:
         """How long one recording file may grow before a new one is started (0 = never). A file with no clips in it is deleted when it is
@@ -317,8 +328,12 @@ class StreamWatches:
 
     def _make_project(self, w: dict, video: str, title: str = "") -> str:
         from .server import clean_options, clean_stream_format, export_from, stream_options
-        s = clean_options({"length": "short", **stream_options(clean_stream_format(self.store.settings().get("stream_format")))}, self.store.settings())
-        p = self.store.create(title=title or w["name"], source=video, url=None, settings=s, export=export_from(s))
+        fmt = clean_stream_format(self.store.settings().get("stream_format"))
+        s = clean_options({"length": "short", **stream_options(fmt)}, self.store.settings())
+        export = export_from(s)
+        if fmt.get("editor"):                                                                                       # the Editor's look for stream clips
+            export["layout"], export["design"] = fmt.get("layout", {}), fmt.get("design", {})
+        p = self.store.create(title=title or w["name"], source=video, url=None, settings=s, export=export)
         pid = p["id"]
         (self.store.dir(pid) / "transcript.json").write_text(
             json.dumps({"language": "", "duration": 0, "model": "", "words": []}), encoding="utf-8")

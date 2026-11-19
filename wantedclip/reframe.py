@@ -330,7 +330,7 @@ def refine_facecam_box(frame: np.ndarray, box: tuple) -> tuple:
 
 
 def plan_reframe(src: str, info: VideoInfo, start: float, dur: float, fps: int, out_size: tuple[int, int],
-                 mode: str, detector: FaceDetector | None, log=print) -> CropPlan:
+                 mode: str, detector: FaceDetector | None, log=print, layout: dict | None = None) -> CropPlan:
     out_w, out_h = out_size
     n = max(1, int(round(dur * fps)))
     cw, ch = crop_size(info.width, info.height, out_w, out_h)
@@ -343,6 +343,11 @@ def plan_reframe(src: str, info: VideoInfo, start: float, dur: float, fps: int, 
         if out_w > 0.7 * out_h:
             log("    facecam layout needs a tall frame -> whole-screen layout")
             return CropPlan("letterbox", cw, ch, static.x0, static.y0)
+        from .layout import face_box_px
+        drawn = face_box_px(layout, info.width, info.height)
+        if drawn:                                                 # the facecam box was drawn by hand in the Editor: no looking for it
+            log(f"    facecam box set by hand: {drawn}")
+            return CropPlan(mode, cw, ch, static.x0, static.y0, 1.0, drawn)
         found = facecam_box(sample_faces(src, info, start, dur, detector), info.width, info.height) if detector is not None else None
         if not found:
             log("    no facecam found (a small face that stays in one place) -> following the player instead")

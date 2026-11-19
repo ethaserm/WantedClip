@@ -1,0 +1,159 @@
+"""The Editor tab: every number that moves things in the frame, the live preview, and the Update button."""
+import numpy as np
+import pytest
+
+from wantedclip import layout as lay
+from wantedclip.captions import build_ass, clean_design
+from wantedclip.preview import SAMPLE_FACE_BOX, sample_frame, sample_words
+from wantedclip.render import _compose_facecam, _compose_letterbox
+from wantedclip.gui.store import render_signature
+from test_gui import api  # noqa: F401  (the app fixtures live in test_gui.py)
+
+BOX = SAMPLE_FACE_BOX
+
+
+def test_the_layout_numbers_are_kept_inside_their_limits_and_only_when_they_differ_from_the_default():
+    assert lay.clean_layout({}) == {} and lay.clean_layout(None) == {} and lay.clean_layout("x") == {}
+    got = lay.clean_layout({"top": 999, "bottom": -5, "gap": 3.6, "game_share": 3, "game_zoom": 100, "face_x": True, "crop_zoom": "150", "nonsense": 1})
+    assert got == {"top": 35, "bottom": 0, "gap": 4}                              # clamped to the limits; default / auto / bool / text / unknown are dropped
+    assert lay.clean_layout({"game_share": 60})["game_share"] == 60 and "game_share" not in lay.clean_layout({"game_share": 10})
+    assert lay.clean_layout({"face_box": [2, 60, 25, 98]})["face_box"] == [2.0, 60.0, 25.0, 98.0]
+    for bad in ([1, 2, 3], [10, 10, 11, 90], [50, 10, 20, 90], ["a", 1, 2, 3], [0, 0, 100, True]):
+        assert "face_box" not in lay.clean_layout({"face_box": bad})
+    assert lay.face_box_px({"face_box": [10, 50, 30, 90]}, 1280, 720) == (128, 360, 384, 648)
+    assert lay.face_box_px({}, 1280, 720) is None
+
+
+def _rows_lit(img, lo=0.0, hi=1.0):
+    h = img.shape[0]
+    return np.where(img[int(h * lo):int(h * hi)].max(axis=(1, 2)) > 25)[0] + int(h * lo)
+
+
+def test_every_number_really_moves_the_pictures():
+    frame = sample_frame()
+    base = _compose_facecam(frame, 540, 960, BOX, False, "black")
+    assert np.array_equal(base, _compose_facecam(frame, 540, 960, BOX, False, "black", {}))               # no layout = the app's own look
+    more_top = _compose_facecam(frame, 540, 960, BOX, False, "black", {"top": 30})
+    assert _rows_lit(more_top)[0] > _rows_lit(base)[0] + 100                                                # the pictures start lower
+    gap = _compose_facecam(frame, 540, 960, BOX, False, "black", {"gap": 8, "game_share": 40})
+    lit = _rows_lit(gap, 0.14, 0.97)
+    assert (np.diff(lit) > 1).any()                                                                         # a dark band between the two panels
+    small_face = _compose_facecam(frame, 540, 960, BOX, False, "black", {"face_scale": 50})
+    bottom = small_face[int(960 * 0.9)]
+    assert (bottom.max(axis=1) > 25).sum() < 540 * 0.6                                                      # the face panel is half as wide
+    shifted = _compose_facecam(frame, 540, 960, BOX, False, "black", {"face_scale": 50, "face_x": 50})
+    assert not np.array_equal(small_face, shifted)
+    zoomed = _compose_facecam(frame, 540, 960, BOX, False, "black", {"game_zoom": 200})
+    panned = _compose_facecam(frame, 540, 960, BOX, False, "black", {"game_zoom": 200, "game_x": 40, "game_y": -40})
+    assert not np.array_equal(zoomed, base) and not np.array_equal(zoomed, panned)
+    assert np.array_equal(_compose_facecam(frame, 540, 960, BOX, False, "black", {"top": 14}), base)       # a value equal to the default changes nothing
+    for first in (False, True):                                                                              # extreme values never break it
+        out = _compose_facecam(frame, 540, 960, BOX, first, "blur", {"top": 35, "bottom": 25, "gap": 10, "game_share": 85, "face_scale": 40, "face_x": -50, "game_zoom": 250})
+        assert out.shape == (960, 540, 3)
+    small = _compose_letterbox(frame, 540, 960, "black", {"picture_scale": 50, "picture_y": -30})
+    full = _compose_letterbox(frame, 540, 960, "black", {})
+    assert len(_rows_lit(small)) < 0.6 * len(_rows_lit(full)) and _rows_lit(small)[0] < _rows_lit(full)[0]
+
+
+def test_the_title_and_the_captions_can_be_placed_and_sized_exactly():
+    words = sample_words()
+    base = build_ass(words, 12.0, (1080, 1920), "pop", hook="A title", hook_seconds=3.0)
+    placed = build_ass(words, 12.0, (1080, 1920), "pop", hook="A title", hook_seconds=3.0,
+                       design={"title_y": 50, "title_scale": 150, "caption_y": 20, "caption_scale": 50})
+    assert base != placed and "Style: Hook" in placed
+    assert clean_design({"title_y": 500, "caption_y": -4, "title_scale": 10, "caption_scale": "x"}) == {"title_y": 90, "caption_y": 5, "title_scale": 50}
+
+    def style(text, name):
+        return next(line for line in text.splitlines() if line.startswith(f"Style: {name},")).split(",")
+    cap_a, cap_b = style(base, "Cap"), style(placed, "Cap")
+    assert int(cap_b[2]) < int(cap_a[2])                                                                    # smaller captions
+    assert int(style(placed, "Hook")[2]) > int(style(base, "Hook")[2])                                       # bigger title
+    assert cap_b[18] != cap_a[18] or cap_b[17] != cap_a[17]                                                  # moved (alignment or margin)
+    assert build_ass(words, 12.0, (1080, 1920), "pop", hook="A title", design={}) == build_ass(words, 12.0, (1080, 1920), "pop", hook="A title")
+
+
+def test_a_moved_panel_makes_an_exported_clip_out_of_date():
+    clip = {"start": 1.0, "end": 20.0, "hook": "x"}
+    export = {"caption_style": "pop", "reframe": "facecam", "res": "1080", "hook": True}
+    plain = render_signature(clip, export)
+    moved = render_signature(clip, {**export, "layout": {"top": 20}})
+    assert plain != moved and render_signature(clip, {**export, "layout": {}}) == plain                      # empty layout = same as before the Editor existed
+    assert render_signature(clip, {**export, "design": {"title_y": 40}}) != plain
+
+
+def test_the_editor_shows_its_limits_and_a_made_up_picture_with_the_changes(api):
+    code, state, _ = api.call("GET", "/api/editor")
+    assert code == 200 and state["limits"]["top"] == {"min": 0, "max": 35, "default": 14, "label": state["limits"]["top"]["label"]}
+    assert state["stream"]["reframe"] == "facecam" and "Arial" in state["fonts"] and "clean" in state["hook_styles"]
+    plain = api.call("POST", "/api/editor/sample-preview", {}, raw=True)
+    assert plain[0] == 200
+    changed = api.call("POST", "/api/editor/sample-preview", {"layout": {"top": 30, "game_zoom": 180}, "design": {"title_y": 45, "caption_y": 80}, "backdrop": "black", "format": "square"}, raw=True)
+    assert changed[0] == 200 and changed[1] != plain[1]
+    bad = api.call("POST", "/api/editor/sample-preview", {"layout": {"top": "x", "face_box": "no"}, "reframe": "nonsense", "format": "nonsense"}, raw=True)
+    assert bad[0] == 200                                                                                      # bad values fall back instead of failing
+    for mode in ("player", "letterbox", "squash", "fit", "center", "action"):
+        assert api.call("POST", "/api/editor/sample-preview", {"reframe": mode, "layout": {"crop_zoom": 150, "crop_x": 20, "picture_scale": 70}}, raw=True)[0] == 200
+
+
+def test_update_sends_the_look_to_stream_clips_and_to_one_project(api):
+    store, sw = api.app.store, api.app.streams
+    live = sw._make_project({"name": "w"}, "/nowhere.ts", "Live one")
+    sw._watches["live"] = {"id": "live", "status": "recording", "parts": [{"project": live, "name": "w"}], "back": {}}
+    mine = store.create(title="my video", source=None, url=None, settings={}, export={"reframe": "face", "caption_style": "pop"})["id"]
+    done = [{"start": 1.0, "end": 9.0, "score": 1.0, "title": "t", "hook": "", "render": "done", "file": "x.mp4", "uid": 1}]
+    store.update(live, lambda q: q.update(clips=[dict(c) for c in done]))
+    body = {"target": "streams", "reframe": "facecam", "layout": {"top": 22, "face_scale": 70, "bogus": 1}, "design": {"title_y": 40, "caption_scale": 130}, "backdrop": "black"}
+    code, r, _ = api.call("POST", "/api/editor/apply", body)
+    assert code == 200 and r == {"projects": 1, "queued": 0}
+    e = store.get(live)["export"]
+    assert e["layout"] == {"top": 22, "face_scale": 70} and e["design"] == {"title_y": 40, "caption_scale": 130} and e["backdrop"] == "black"
+    fmt = api.call("GET", "/api/status")[1]["stream_format"]
+    assert fmt["layout"] == {"top": 22, "face_scale": 70} and fmt["editor"] is True and fmt["backdrop"] == "black"
+    new = store.get(sw._make_project({"name": "x"}, "/nowhere.ts", "x"))
+    assert new["export"]["layout"] == {"top": 22, "face_scale": 70} and new["export"]["design"]["title_y"] == 40            # the next stream project gets it
+    assert api.call("POST", "/api/editor/apply", {**body, "reexport": True, "target": "streams"})[1]["queued"] == 1        # exported clips are exported again
+    assert store.get(mine)["export"].get("layout") in (None, {})                                                          # a video of your own is not touched
+    code, r, _ = api.call("POST", "/api/editor/apply", {"target": mine, "reframe": "squash", "layout": {"picture_scale": 80}, "design": {}})
+    assert code == 200 and store.get(mine)["export"]["reframe"] == "squash" and store.get(mine)["export"]["layout"] == {"picture_scale": 80}
+    assert api.call("POST", "/api/editor/apply", {"target": "0123456789"})[0] == 404
+    api.call("POST", "/api/editor/apply", {"target": "streams", "reframe": "facecam"})                                       # the Editor "start again": no layout, no design
+    assert "layout" not in api.call("GET", "/api/status")[1]["stream_format"] and store.get(live)["export"]["layout"] == {}
+
+
+def test_the_card_save_does_not_wipe_what_the_editor_set_unless_the_editor_was_used(api):
+    store, sw = api.app.store, api.app.streams
+    p = sw._make_project({"name": "w"}, "/nowhere.ts", "w")
+    sw._watches["live"] = {"id": "live", "status": "recording", "parts": [{"project": p, "name": "w"}], "back": {}}
+    store.update(p, lambda q: q["export"].update(design={"title_y": 33}, layout={"top": 20}))                              # set by hand in the project
+    api.call("POST", "/api/settings", {"stream_format": {"reframe": "facecam", "title_mode": "hook"}})                       # the Streams card, Editor never used
+    assert store.get(p)["export"]["design"] == {"title_y": 33} and store.get(p)["export"]["layout"] == {"top": 20}
+
+
+from test_streamclip import needs_ffmpeg  # noqa: E402
+
+
+@needs_ffmpeg
+def test_a_clip_is_exported_with_the_editors_layout_and_a_hand_drawn_facecam_box(tmp_path):
+    import cv2
+    import subprocess
+    from wantedclip import pipeline
+    from wantedclip.highlights import Clip
+    from wantedclip.media import probe
+    png = tmp_path / "sample.png"
+    cv2.imwrite(str(png), sample_frame())
+    video = tmp_path / "game.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-framerate", "15", "-i", str(png), "-f", "lavfi", "-i", "sine=frequency=300:duration=4",
+                    "-t", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(video)], check=True)
+    info = probe(str(video))
+    clip = Clip(start=0.0, end=3.5, score=50.0, title="t", hook="Hello there", reason="", scores={}, scorer="chat")
+    logs = []
+    out = tmp_path / "out"
+    res = pipeline.render_clips(str(video), info, sample_words(), [clip], str(out), reframe="facecam", caption_style="pop", hook=True, backdrop="blur",
+                                design={"title_y": 12, "caption_y": 60}, layout={"top": 20, "game_zoom": 130, "face_box": [1.5, 65, 25, 97]}, log=logs.append)
+    assert res[0]["layout"] == "facecam" and any("facecam box set by hand" in x for x in logs)
+    made = probe(str(out / res[0]["file"]))
+    assert (made.width, made.height) == (1080, 1920)
+    other = pipeline.render_clips(str(video), info, sample_words(), [clip], str(tmp_path / "out2"), reframe="player", caption_style="none", hook=False,
+                                  layout={"crop_zoom": 160, "crop_x": 30, "crop_y": -20}, log=lambda *_: None)
+    second = probe(str(tmp_path / "out2" / other[0]["file"]))
+    assert (second.width, second.height) == (1080, 1920)
