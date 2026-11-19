@@ -2169,6 +2169,23 @@ function clipsView() {
     try { await api('POST', `/api/projects/${r.pid}/export`, { indexes: [r.idx] }); toast('Exporting. It appears here when it is ready.'); } catch (e) { toast(e.message, true); }
     load();
   }
+  function editIt(r) {
+    const title = h('input', { type: 'text', value: r.title, maxlength: 120, 'aria-label': 'Title' });
+    const hook = h('input', { type: 'text', value: r.hook, maxlength: 120, 'aria-label': 'Title line on the video' });
+    const m = openModal(h('div', {},
+      h('div', { class: 'mhead' }, h('h2', {}, 'Edit the title'), h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))),
+      h('div', { class: 'field' }, h('label', {}, 'Title (used when you post it)'), title),
+      h('div', { class: 'field' }, h('label', {}, 'Line shown on the video for the first 3 seconds'), hook),
+      h('div', { class: 'hint' }, r.ready ? 'The clip is exported again with the new line.' : 'It is used when the clip is exported.'),
+      h('div', { class: 'wacts', style: { marginTop: '10px' } }, h('button', { class: 'btn primary', onclick: async (e) => {
+        e.target.disabled = true;
+        try {
+          await api('POST', `/api/projects/${r.pid}/clips/${r.idx}`, { title: title.value.trim(), hook: hook.value.trim() });
+          if (r.ready && hook.value.trim() !== r.hook) await api('POST', `/api/projects/${r.pid}/export`, { indexes: [r.idx] });
+          toast(r.ready && hook.value.trim() !== r.hook ? 'Saved. Exporting it again with the new line.' : 'Saved.'); m.close(); load();
+        } catch (err) { toast(err.message, true); e.target.disabled = false; }
+      } }, 'Save'), h('button', { class: 'btn ghost', onclick: () => m.close() }, 'Cancel'))));
+  }
   async function skip(r, on) { try { await api('POST', `/api/projects/${r.pid}/clips/${r.idx}/skip`, { skip: on }); } catch (e) { toast(e.message, true); } load(); }
   const ago = (t) => { const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60)); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : new Date(t * 1000).toLocaleDateString(); };
   const ytWhenAny = (y) => (y.restricted ? 'kept private by YouTube' : y.publish_at ? 'goes public ' + new Date(y.publish_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : y.privacy || 'uploaded');
@@ -2190,6 +2207,7 @@ function clipsView() {
         h('div', { class: 'wacts' },
           exportBtn,
           r.ready && !r.youtube && !r.skipped ? h('button', { class: 'btn small primary', title: 'Uploads it to your YouTube channel as Private, so you can check it before it goes public', onclick: (e) => post(r, e.target) }, icon('upload', 14), 'Post (private)') : null,
+          !r.youtube ? h('button', { class: 'btn small ghost', title: 'Change the title or the line shown on the video', onclick: () => editIt(r) }, 'Edit') : null,
           !r.youtube ? (r.skipped ? h('button', { class: 'btn small', onclick: () => skip(r, false) }, 'Bring back') : h('button', { class: 'btn small ghost', onclick: () => skip(r, true) }, 'Skip')) : null,
           h('a', { class: 'btn small ghost', href: '#/p/' + r.pid, title: 'Open its project to change the cut, captions or look' }, 'Open'))));
   }

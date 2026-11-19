@@ -22,6 +22,7 @@ ACTIVE = ("waiting", "recording", "stopping", "retrying")        # a watch in on
 MIN_FREE_BYTES = 2 * 1024 ** 3     # a recording is stopped when the disk has less than this left
 HLS_MINUTES = 15            # a normal rewind of a live stream reaches back about this far; more needs the download from the start
 DEFAULT_KEEP_MINUTES = 120    # a recording file with no clips in it is closed (and deleted) after this long
+DEFAULT_RATE = {720: 450_000.0, 1080: 900_000.0, 2160: 2_500_000.0}   # bytes a second a recording grows by, until its real speed has been measured
 DEFAULT_QUALITY = 1080     # recordings are made in this height (a facecam is only a small part of the picture, so 720p makes it blurry)
 WHOLE_STREAM = 1000        # the look back value (minutes) that means "from the very start of the stream"
 MAX_MISSED_MOMENTS = 40    # how many moments a whole-stream look back keeps (the strongest)
@@ -173,7 +174,8 @@ class StreamWatches:
     def disk_info(self) -> dict:
         """Free space, how fast the recordings are growing (all together, measured) and how many hours until the disk is full at that speed."""
         with self._lock:
-            rate = sum(float(w.get("rate") or 0.0) for w in self._watches.values() if w["status"] == "recording")
+            rate = sum(float(w.get("rate") or DEFAULT_RATE.get(int(w.get("quality") or DEFAULT_QUALITY), 900_000.0))
+                       for w in self._watches.values() if w["status"] == "recording")
         try:
             free = shutil.disk_usage(self.store.root).free
         except OSError:
@@ -434,6 +436,9 @@ class StreamWatches:
                     break
                 reconnect = False
                 began = time.time()
+                if part > 0:                                                         # a new recording file: use the quality chosen on the Streams card now
+                    from .server import clean_stream_format
+                    w["quality"] = clean_stream_format(self.store.settings().get("stream_format")).get("quality", DEFAULT_QUALITY)
                 how = self._record_part(w, part + 1)
                 if how == "error" and w.get("fatal"):                              # age-restricted / members-only: trying again can never work
                     self._log(w, "Not trying again: this stream needs a signed-in account (see Settings → YouTube login).")
@@ -485,8 +490,8 @@ class StreamWatches:
             self._log(w, "It is live: recording ..." if part == 1 else f"Reconnecting to the live stream (part {part}) ...")
             try:
                 lookback = w["lookback"] * 60.0 if part == 1 and 0 < w["lookback"] <= HLS_MINUTES else 0.0                 # only the first part looks back; a reconnect carries on live
-                if w.pop("rewind_next", False):
-                    lookback = HLS_MINUTES * 60.0                                                                        # the whole-stream download failed: the quick rewind instead
+                if w.pop("rewind_next", False):                                                                          # the whole-stream download failed: rewind as far as you asked, as far as YouTube still keeps
+                    lookback = float(max(HLS_MINUTES, min(w["lookback"], WHOLE_STREAM))) * 60.0
                 if lookback:
                     rec = self.start_recorder(w["url"], work, w["quality"], lambda t: self._log(w, t), lookback=lookback)
                 else:
@@ -588,7 +593,7 @@ class StreamWatches:
                 self._log(w, f"Started a new recording file (every {int(self.roll_seconds() // 60)} min) to keep disk use down: a file with no clips in it is deleted.")
                 how = "rolled"
             elif restart:
-                self._log(w, "Starting the recording again, so it can look back as far as YouTube allows (the download from the start was not possible).")
+                self._log(w, "Starting the recording again, so it can look back as far as YouTube still allows (the download from the very start was not possible).")
                 how = "dropped"
             elif exited and not chat_ended and self._still_live(w):
                 tail = ""
@@ -702,7 +707,7 @@ class StreamWatches:
                 f"{what}: found {len(plans)} moment{'' if len(plans) == 1 else 's'}{more}" + (f" and clipped {len(done)}." if done else ".")
                 if plans else f"{what}: nothing stood out.")}
         except Exception as e:  # noqa: BLE001 - looking back is a bonus: it must never end the live watch
-            w["back"] = {"state": "failed", "pct": 0, "text": f"Could not look back from the very start: {str(e)[:300]} Trying the quick rewind (what YouTube still keeps) instead."}
+            w["back"] = {"state": "failed", "pct": 0, "text": f"Could not look back from the very start: {str(e)[:300]} Trying a rewind instead: as far back as YouTube still keeps."}
             self._log(w, "Whole-stream look back failed: " + str(e)[:300])
             if past is not None:
                 past.discard()

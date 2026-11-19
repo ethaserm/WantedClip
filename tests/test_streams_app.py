@@ -637,9 +637,9 @@ def test_a_failed_whole_stream_download_says_why_and_leaves_the_live_watch_runni
     sw_procs = asked["procs"]
     api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc", "lookback": 1000})
     w = wait_for(lambda: next((x for x in watches(api) if x["back"]["state"] == "failed"), None))
-    assert "not a bot" in w["back"]["text"] and "quick rewind" in w["back"]["text"] and made[0].discarded and made[0].files() == []
+    assert "not a bot" in w["back"]["text"] and "rewind" in w["back"]["text"] and made[0].discarded and made[0].files() == []
     w = wait_for(lambda: next((x for x in watches(api) if x["status"] == "recording" and len(sw_procs) == 2), None))      # the recording starts again, now with the quick rewind
-    assert asked["lookback"] == 15 * 60.0 and w["back"]["state"] == "failed"
+    assert asked["lookback"] == 1000 * 60.0 and w["back"]["state"] == "failed"                                   # it asks for as far back as you chose; the playlist gives what YouTube still keeps
     api.call("POST", f"/api/streams/{w['id']}/stop", {})
 
 
@@ -1122,7 +1122,11 @@ def test_the_disk_is_watched_for_how_long_it_will_last_and_the_radar_will_not_st
     assert info["rate_per_hour"] == 14_400_000_000 and info["free"] > 0
     assert info["hours_left"] == round(info["free"] / 14_400_000_000, 1)
     for w in sw._watches.values():
-        w["rate"] = 0.0
+        w["rate"] = 0.0                                                                  # not measured yet: a typical speed for the quality is used
+    sw._watches["a"]["quality"], sw._watches["b"]["quality"] = 720, 2160
+    assert sw.disk_info()["rate_per_hour"] == int((450_000 + 2_500_000) * 3600)
+    for w in sw._watches.values():
+        w["status"] = "stopped"
     assert sw.disk_info()["hours_left"] is None                                          # nothing recording: no estimate
     sw._watches.clear()
     assert set(api.call("GET", "/api/streams")[1]["disk"]) == {"free", "rate_per_hour", "hours_left"}                # the page gets it with the list of watches
@@ -1130,3 +1134,35 @@ def test_the_disk_is_watched_for_how_long_it_will_last_and_the_radar_will_not_st
     assert clean_stream_format({"keep_minutes": 240})["keep_minutes"] == 240 and clean_stream_format({"keep_minutes": 0})["keep_minutes"] == 0
     assert "keep_minutes" not in clean_stream_format({"keep_minutes": 7}) and "keep_minutes" not in clean_stream_format({"keep_minutes": True})
     assert "keep_minutes" not in stream_options({"reframe": "facecam", "keep_minutes": 60, "quality": 720})
+
+
+def test_a_new_recording_file_takes_the_quality_chosen_now(api, recording, monkeypatch):
+    sw, procs = fast_watch(api, recording)
+    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: stop.wait(30) or 0)
+    asked = []
+    original = sw.start_recorder
+
+    def start(url, work, quality, log, lookback=0.0):
+        asked.append(quality)
+        return original(url, work, quality, log)
+    sw.start_recorder = start
+    sw.roll_seconds = lambda: 0.4
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})
+    wait_for(lambda: asked and watches(api)[0]["status"] == "recording")
+    assert asked[0] == 1080                                                              # the default for a new watch
+    api.call("POST", "/api/settings", {"stream_format": {"reframe": "facecam", "quality": 720}})
+    wait_for(lambda: len(asked) >= 3)
+    assert 720 in asked[1:] and asked[-1] == 720                                         # the next files use the new choice, without pressing Watch it again
+    api.call("POST", f"/api/streams/{watches(api)[0]['id']}/stop", {})
+
+
+def test_a_clip_title_can_be_changed_before_it_is_posted(api):
+    store = api.app.store
+    p = store.create(title="TGG", source=None, url=None, settings={}, export={})
+    store.update(p["id"], lambda q: q.update(stream=True, duration=100.0, clips=[{"start": 10.0, "end": 40.0, "score": 60.0, "title": "TGG: chat moment at 0:00:10", "hook": "", "render": "none", "uid": 1}]))
+    code, body, _ = api.call("POST", f"/api/projects/{p['id']}/clips/0", {"title": "TGG finds the secret in GTA 6", "hook": "He did not expect that"})
+    assert code == 200
+    c = store.get(p["id"])["clips"][0]
+    assert c["title"] == "TGG finds the secret in GTA 6" and c["hook"] == "He did not expect that" and c["start"] == 10.0 and c["end"] == 40.0
+    row = api.call("GET", "/api/clips/day")[1]["clips"][0]
+    assert row["title"] == c["title"] and row["hook"] == c["hook"]
