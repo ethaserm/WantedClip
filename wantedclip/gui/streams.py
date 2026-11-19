@@ -551,6 +551,9 @@ class StreamWatches:
                 lookback = w["lookback"] * 60.0 if part == 1 and 0 < w["lookback"] <= HLS_MINUTES else 0.0                 # only the first part looks back; a reconnect carries on live
                 if w.pop("rewind_next", False):                                                                          # the whole-stream download failed: rewind as far as you asked, as far as YouTube still keeps
                     lookback = float(max(HLS_MINUTES, min(w["lookback"], WHOLE_STREAM))) * 60.0
+                catch_up = float(w.pop("catch_up", 0.0))
+                if catch_up:                                                                                             # the computer was asleep: take back the minutes that were missed
+                    lookback = max(lookback, catch_up + 60.0)
                 if lookback:
                     rec = self.start_recorder(w["url"], work, w["quality"], lambda t: self._log(w, t), lookback=lookback)
                 else:
@@ -592,6 +595,7 @@ class StreamWatches:
             title = w["name"] if part == 1 else f"{w['name']} (part {part})"
             w["cur"] = {"video": video, "title": title, "project": None}            # no project yet: the first clip makes it (see _ensure_project)
             part_began = time.time()
+            alive = {"tick": part_began, "size": 0, "grew": part_began}                  # for noticing a sleep or a recording that has stopped growing
             w.setdefault("began", None)
             w["began"] = w["began"] or self.clock()
             w["moments"] = []
@@ -628,7 +632,8 @@ class StreamWatches:
                 def note(_self, state, text=""):
                     w["chat"] = {"state": state, "text": text}
             threading.Thread(target=self.chat_source, args=(w["url"], Feed(), part_stop, lambda t: self._log(w, t)), daemon=True).start()
-            while not w["stop"].is_set() and not part_stop.is_set() and rec.poll() is None and not w.get("restart_part") and not w.get("roll_part"):
+            while (not w["stop"].is_set() and not part_stop.is_set() and rec.poll() is None and not w.get("restart_part") and not w.get("roll_part")
+                   and not w.get("stall_part")):
                 self.sleep(self.step_every)
                 with w["lock"]:
                     watcher.step(self.clock())
@@ -639,15 +644,21 @@ class StreamWatches:
                 roll = self.roll_seconds()
                 if roll and time.time() - part_began > roll and not w["stop"].is_set():
                     w["roll_part"] = True                                                   # time for a fresh file: see _run
+                problem = self.check_alive(w, alive, time.time())
+                if problem:
+                    w["stall_part"] = problem
             chat_ended, exited = part_stop.is_set(), rec.poll() is not None
             restart = bool(w.pop("restart_part", False))
             rolled = bool(w.pop("roll_part", False))
+            stalled = w.pop("stall_part", None)
             part_stop.set()
             with w["lock"]:
                 watcher.step(self.clock(), final=True)
                 self._sync_moments(w)
             if w["stop"].is_set():
                 how = "stopped"
+            elif stalled:
+                how = "dropped"                                                            # reconnect (check_alive already said why in the log)
             elif rolled:
                 self._log(w, f"Started a new recording file (every {int(self.roll_seconds() // 60)} min) to keep disk use down: a file with no clips in it is deleted.")
                 how = "rolled"
@@ -772,6 +783,27 @@ class StreamWatches:
                 past.discard()
             if not part_stop.is_set() and not w["stop"].is_set():
                 w["rewind_next"], w["restart_part"] = True, True                 # restart the recording with the quick rewind, so the earlier minutes are not lost
+
+    stall_seconds = 150.0                # a recording that has not grown for this long is not recording: it is closed and opened again
+    sleep_gap = 90.0                     # a pause in the watching this long means the computer was asleep (or frozen)
+
+    def check_alive(self, w: dict, state: dict, now: float) -> str:
+        """Called every few seconds while recording. Returns "asleep" when the computer was away (the recording is stale: reconnect, and take back
+        the minutes that were missed), "stalled" when the recording file has stopped growing (a dead connection that never closed: reconnect),
+        else "". `state` holds the last tick, the last size and when it last grew."""
+        gap = now - state["tick"]
+        state["tick"] = now
+        if gap > max(self.sleep_gap, self.step_every * 20):
+            w["catch_up"] = min(gap, HLS_MINUTES * 60.0)
+            self._log(w, f"The computer was asleep (or frozen) for {int(gap // 60)} min {int(gap % 60)} s: opening the stream again and looking back at what was missed.")
+            return "asleep"
+        size = int(w.get("size") or 0)
+        if size > state["size"]:
+            state["size"], state["grew"] = size, now
+        elif now - state["grew"] > self.stall_seconds:
+            self._log(w, f"The recording had not grown for {int(now - state['grew'])} s (the connection died without saying so): opening the stream again.")
+            return "stalled"
+        return ""
 
     recheck_ended = 45.0                 # seconds between the two looks that must both say "not live" before a stream counts as over
 

@@ -31,7 +31,7 @@ def wire(app, recording, chat, t0=1000.0, live_after=0, latency=15.0):
     sim = {"t": t0, "checks": 0}
     sw.clock = lambda: sim["t"]
     sw.sleep = lambda s: time.sleep(0.003)
-    sw.step_every, sw.poll_live_every, sw.recheck_ended = 0.02, 0.01, 0
+    sw.step_every, sw.poll_live_every, sw.recheck_ended, sw.stall_seconds = 0.02, 0.01, 0, 1e9
 
     def is_live(url):
         sim["checks"] += 1
@@ -238,7 +238,7 @@ def fast_watch(api, recording, live=lambda url: True):
     sw = api.app.streams
     sw.is_live = live
     sw.sleep = lambda s: time.sleep(0.003)
-    sw.step_every, sw.poll_live_every, sw.retry_wait, sw.chat_retry, sw.recheck_ended = 0.02, 0.01, 0.02, (0.01, 0.02), 0
+    sw.step_every, sw.poll_live_every, sw.retry_wait, sw.chat_retry, sw.recheck_ended, sw.stall_seconds = 0.02, 0.01, 0.02, (0.01, 0.02), 0, 1e9
     sw.rec_duration = lambda video: 100.0
     procs = []
 
@@ -1212,3 +1212,52 @@ def test_a_streams_projects_are_marked_so_the_pages_can_group_them(api):
     rows = {r["id"]: r for r in api.call("GET", "/api/projects")[1]}
     assert rows[p["id"]]["stream"] is True and rows[p["id"]]["streamer"] == "TGG"
     assert rows[q2["id"]]["stream"] is False and rows[q2["id"]]["streamer"] == ""
+
+
+def test_a_sleeping_computer_and_a_recording_that_stopped_growing_are_noticed(api):
+    sw = api.app.streams
+    w = {"size": 0, "log": [], "stop": None}
+    state = {"tick": 1000.0, "size": 0, "grew": 1000.0}
+    assert sw.check_alive(w, state, 1001.0) == ""                                           # a normal tick, nothing grows yet
+    w["size"] = 5_000_000
+    assert sw.check_alive(w, state, 1004.0) == "" and state["size"] == 5_000_000            # it grew
+    state.update(tick=2000.0, grew=2000.0)
+    assert sw.check_alive(w, state, 2000.0 + sw.stall_seconds - 10) == ""                   # no growth, but not for long enough yet
+    state.update(tick=2000.0 + sw.stall_seconds - 10)
+    assert sw.check_alive(w, state, 2000.0 + sw.stall_seconds + 20) == "stalled" and "had not grown" in w["log"][-1]
+    state.update(tick=3000.0, grew=3000.0)
+    assert sw.check_alive(w, state, 3000.0 + 700) == "asleep"                               # 11 minutes away: the computer slept
+    assert w["catch_up"] == 700.0 and "asleep" in w["log"][-1]                              # it looks back at exactly the minutes it missed
+    state.update(tick=4000.0, grew=4000.0)
+    assert sw.check_alive(w, state, 4000.0 + 3 * 3600) == "asleep" and w["catch_up"] == 15 * 60.0   # a night asleep: look back as far as a rewind reaches
+
+
+@needs_ffmpeg
+def test_a_recording_that_stops_growing_is_opened_again_and_a_sleep_looks_back_at_what_was_missed(api, recording, monkeypatch):
+    sw, procs = fast_watch(api, recording)
+    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: stop.wait(30) or 0)
+    asked = []
+    original = sw.start_recorder
+
+    def start(url, work, quality, log, lookback=0.0):
+        asked.append(lookback)
+        return original(url, work, quality, log)
+    sw.start_recorder = start
+    sw.stall_seconds = 0.5                                                                   # the (static) fake recording "stops growing" at once
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})
+    wait_for(lambda: len(asked) >= 3 and watches(api)[0]["status"] == "recording")           # again and again: it never just sits there
+    assert not any("dropped" in x["message"] and x["status"] == "stopped" for x in watches(api))
+    sw.stall_seconds = 1e9
+    first = len(asked)
+    slept = {"done": False}
+    real = sw.check_alive
+
+    def sleepy(w, state, now):
+        if not slept["done"]:
+            slept["done"] = True
+            w["catch_up"] = 300.0
+            return "asleep"
+        return real(w, state, now)
+    sw.check_alive = sleepy
+    wait_for(lambda: len(asked) > first and asked[-1] >= 360.0)                              # the next recording takes back the 5 minutes (and a minute more)
+    api.call("POST", f"/api/streams/{watches(api)[0]['id']}/stop", {})
