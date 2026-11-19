@@ -1166,3 +1166,49 @@ def test_a_clip_title_can_be_changed_before_it_is_posted(api):
     assert c["title"] == "TGG finds the secret in GTA 6" and c["hook"] == "He did not expect that" and c["start"] == 10.0 and c["end"] == 40.0
     row = api.call("GET", "/api/clips/day")[1]["clips"][0]
     assert row["title"] == c["title"] and row["hook"] == c["hook"]
+
+
+def test_every_stream_clip_that_is_still_waiting_for_an_export_gets_queued(api, tmp_path):
+    store, sw = api.app.store, api.app.streams
+    queued = []
+    def submit(pid, idx):                                                                          # like the real one: the clips are marked as queued
+        queued.append((pid, list(idx)))
+        store.update(pid, lambda q: [q["clips"][i].update(render="queued") for i in idx])
+    sw.manager = types.SimpleNamespace(busy=lambda pid: pid in busy, submit_render=submit)
+    video = tmp_path / "rec.mp4"
+    video.write_bytes(b"x" * 10)
+    busy = set()
+
+    def project(title, clips, stream=True, source=str(video)):
+        p = store.create(title=title, source=source, url=None, settings={}, export={})
+        store.update(p["id"], lambda q: q.update(stream=stream, clips=clips))
+        return p["id"]
+    c = lambda render, **k: {"start": 1.0, "end": 9.0, "score": 1.0, "title": "t", "hook": "", "render": render, "uid": 1, **k}      # noqa: E731
+    a = project("TGG (part 1)", [c("none"), c("done"), c("queued"), c("none", skipped=True), c("rendering"), c("none")])
+    b = project("TGG (part 2)", [c("error", uid=7)])
+    mine = project("my own video", [c("none")], stream=False)                                    # never touched
+    gone = project("lost recording", [c("none")], source=str(tmp_path / "missing.mp4"))          # its recording is gone: nothing to export from
+    held = project("busy right now", [c("none")])
+    busy.add(held)
+    assert sw.sweep_exports() == 3
+    assert (a, [0, 5]) in queued and (b, [0]) in queued and not any(pid in (mine, gone, held) for pid, _ in queued)
+    queued.clear()
+    assert sw.sweep_exports() == 0 and queued == []                                               # nothing is queued twice
+    store.update(b, lambda q: q["clips"][0].update(render="error"))                              # it failed
+    assert sw.sweep_exports() == 1 and queued == [(b, [0])]                                       # tried again ...
+    queued.clear()
+    store.update(b, lambda q: q["clips"][0].update(render="error"))
+    assert sw.sweep_exports() == 0 and queued == []                                               # ... but only twice
+    sw._watches["w"] = {"id": "w", "status": "recording", "auto_export": False, "parts": [{"project": a, "name": "x"}], "back": {}}
+    store.update(a, lambda q: q["clips"][0].update(render="none"))
+    assert sw.sweep_exports() == 0                                                                # a watch told not to export by itself is respected
+
+
+def test_a_streams_projects_are_marked_so_the_pages_can_group_them(api):
+    store = api.app.store
+    p = store.create(title="TGG (part 3)", source=None, url=None, settings={}, export={})
+    store.update(p["id"], lambda q: q.update(stream=True))
+    q2 = store.create(title="my own video", source=None, url=None, settings={}, export={})
+    rows = {r["id"]: r for r in api.call("GET", "/api/projects")[1]}
+    assert rows[p["id"]]["stream"] is True and rows[p["id"]]["streamer"] == "TGG"
+    assert rows[q2["id"]]["stream"] is False and rows[q2["id"]]["streamer"] == ""

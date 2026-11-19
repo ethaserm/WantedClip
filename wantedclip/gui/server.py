@@ -235,7 +235,9 @@ class App:
 
     def summary(self, p: dict) -> dict:
         clips = p.get("clips", [])
+        from ..titles import video_label
         return {
+            "stream": bool(p.get("stream")), "streamer": (video_label(p["title"]) or p["title"]) if p.get("stream") else "",
             "id": p["id"], "title": p["title"], "status": p["status"], "stage": p.get("stage"),
             "progress": p.get("progress", 0), "message": p.get("message", ""), "error": p.get("error", ""),
             "duration": p.get("duration", 0), "created": p.get("created", 0), "clips": len(clips),
@@ -2244,6 +2246,7 @@ def main(argv: list[str] | None = None) -> None:
     if local:
         app.keepawake.start()                       # the computer is kept awake while streams are watched
     if app.streams is not None:
+        app.streams.start_export_sweeper()          # every stream clip gets exported, even ones a restart or a failure left behind
         picked = app.streams.resume()               # the streams that were being watched when the app was closed are watched again
         if picked:
             print(f"\n  Picked up {picked} stream watch{'es' if picked != 1 else ''} from last time.")

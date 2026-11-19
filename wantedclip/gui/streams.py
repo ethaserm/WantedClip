@@ -68,6 +68,7 @@ class StreamWatches:
         self.chat_source = self._chat_loop
         self.chat_retry = (5.0, 60.0)                 # first and longest wait before the chat reconnects
         self.min_free = MIN_FREE_BYTES
+        self._export_retries: dict = {}
         self.default_auto_export = True                 # new watches export their clips by themselves unless told not to
         self.retry_wait = 10.0                        # wait before a dropped recording is reconnected (longer each time, up to retry_cap)
         self.error_wait, self.retry_cap = 20.0, 300.0     # a stream that cannot be opened is tried again after error_wait x the number of failures
@@ -193,6 +194,49 @@ class StreamWatches:
             free = 0
         per_hour = int(rate * 3600)
         return {"free": int(free), "rate_per_hour": per_hour, "hours_left": round(free / (rate * 3600), 1) if rate > 100_000 else None}
+
+    def sweep_exports(self) -> int:
+        """Queue the export of every stream clip that is still waiting for one. A clip is normally exported the moment it is made, but a job
+        does not survive the app being closed, an export can fail, and a long queue can fall behind, so this goes through every stream
+        project now and then and picks up what was missed. Clips you skipped, projects whose watch has "export by itself" switched off, and
+        projects whose recording has gone are left alone. Clips that failed are tried again up to twice. Returns how many were queued."""
+        with self._lock:
+            manual = {pid for w in self._watches.values() if w["status"] in ACTIVE and not w["auto_export"] for pid in self._projects_of(w)}
+        queued = 0
+        for p in self.store.all():
+            pid = p["id"]
+            if not p.get("stream") or pid in manual or self.manager.busy(pid):
+                continue
+            if not (p.get("source") and Path(p["source"]).is_file()):
+                continue
+            todo = []
+            for i, c in enumerate(p.get("clips", [])):
+                if c.get("skipped"):
+                    continue
+                state = c.get("render", "none")
+                if state == "none":
+                    todo.append(i)
+                elif state == "error":
+                    key = (pid, c.get("uid"))
+                    if self._export_retries.get(key, 0) < 2:
+                        self._export_retries[key] = self._export_retries.get(key, 0) + 1
+                        todo.append(i)
+            if todo:
+                self.manager.submit_render(pid, todo)
+                queued += len(todo)
+        return queued
+
+    def start_export_sweeper(self, every: float = 20.0) -> None:
+        """Run sweep_exports in the background for as long as the app runs."""
+        def loop():
+            time.sleep(5)                                                       # the first look comes soon after the app starts (a restart drops queued exports)
+            while True:
+                try:
+                    self.sweep_exports()
+                except Exception:  # noqa: BLE001 - a sweep must never take the app down
+                    pass
+                time.sleep(every)
+        threading.Thread(target=loop, daemon=True, name="export-sweeper").start()
 
     def clean_empty(self) -> int:
         """Delete the stream projects that have no clips (older versions made one for every watch, clips or not), with their recordings.

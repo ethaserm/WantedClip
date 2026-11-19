@@ -579,7 +579,23 @@ function homeView() {
     let list;
     try { list = await api('GET', '/api/projects'); } catch (e) { return; }
     if (dead) return;
-    const cards = list.map((p) => {
+    const streams = new Map();                                                         // the recordings and parts of one stream are one card, not many
+    for (const p of list) if (p.stream) { const k = p.streamer.toLowerCase(); if (!streams.has(k)) streams.set(k, []); streams.get(k).push(p); }
+    const streamCards = [...streams.values()].map((g) => {
+      const newest = g.slice().sort((a, b) => b.created - a.created)[0];
+      const clips = g.reduce((n, p) => n + p.clips, 0), done = g.reduce((n, p) => n + p.exported, 0), busy = g.some((p) => ['queued', 'analyzing', 'rendering'].includes(p.status));
+      const thumb = newest.thumb_start != null ? h('img', { src: mediaUrl(`/media/${newest.id}/thumb`, { s: newest.thumb_start }), alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null;
+      return h('a', { class: 'pcard', href: '#/clips?s=' + encodeURIComponent(newest.streamer) },
+        h('div', { class: 'pthumb' }, icon('film', 34), thumb, h('span', { class: 'badge-best' }, 'Stream')),
+        h('div', { class: 'pbody' }, h('div', { class: 'ptitle-s' }, newest.streamer),
+          h('div', { class: 'pmeta' }, busy ? h('span', { class: 'spinner', style: { width: '13px', height: '13px', borderWidth: '2px' } }) : h('span', { class: 'dot good' }), `${clips} clip${clips === 1 ? '' : 's'} · ${done} exported` + (g.length > 1 ? ` · ${g.length} recordings` : ''))),
+        h('button', { class: 'btn icon small pdel', title: 'Delete this stream and all its clips', onclick: async (e) => {
+          e.preventDefault(); e.stopPropagation();
+          if (!confirm(`Delete "${newest.streamer}" with ${clips} clip${clips === 1 ? '' : 's'}${g.length > 1 ? ' from ' + g.length + ' recordings' : ''}?`)) return;
+          try { for (const p of g) await api('DELETE', '/api/projects/' + p.id); refreshProjects(); } catch (err) { toast(err.message, true); }
+        } }, icon('trash', 16)));
+    });
+    const cards = list.filter((p) => !p.stream).map((p) => {
       const thumb = p.thumb_start != null ? h('img', { src: mediaUrl(`/media/${p.id}/thumb`, { s: p.thumb_start }), alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null;
       const active = ['queued', 'analyzing', 'rendering'].includes(p.status);
       return h('a', { class: 'pcard', href: '#/p/' + p.id },
@@ -596,7 +612,7 @@ function homeView() {
     });
     projSlot.replaceChildren(
       h('div', { class: 'section-title' }, h('h2', {}, 'Your projects')),
-      cards.length ? h('div', { class: 'projects' }, cards) : h('div', { class: 'empty' }, 'Nothing here yet. Add your first video above.'));
+      streamCards.length + cards.length ? h('div', { class: 'projects' }, [...streamCards, ...cards]) : h('div', { class: 'empty' }, 'Nothing here yet. Add your first video above.'));
   }
 
   const onVisible = () => { if (!document.hidden) refreshProjects(); };
@@ -2145,10 +2161,11 @@ const extensionsReady = (async () => {
 /* ------------------------------------------------------------------ the day's clips: one list for all streams */
 function clipsView() {
   const root = h('div', { class: 'page' });
-  let rows = [], filter = 'todo', timer = null, dead = false;
+  let rows = [], filter = 'todo', timer = null, dead = false, sortBy = 'new';
+  const only = new URLSearchParams((location.hash.split('?')[1] || '')).get('s') || '';          // coming from a stream's card on the Projects page: just that stream
   const FILTERS = [['todo', 'To post'], ['posted', 'Posted'], ['skipped', 'Skipped'], ['all', 'All']];
-  const grid = h('div', { class: 'clipgrid' });
-  const tabs = h('div', { class: 'wacts', style: { marginBottom: '12px' } });
+  const grid = h('div', { class: 'clipgroups' });
+  const tabs = h('div', { class: 'wacts', style: { marginBottom: '12px', alignItems: 'center' } });
   const inList = (r, f) => (f === 'all' ? true : f === 'posted' ? !!r.youtube : f === 'skipped' ? r.skipped : !r.youtube && !r.skipped);
   async function load() {
     try { rows = (await api('GET', '/api/clips/day')).clips; paint(); }
@@ -2212,9 +2229,22 @@ function clipsView() {
           h('a', { class: 'btn small ghost', href: '#/p/' + r.pid, title: 'Open its project to change the cut, captions or look' }, 'Open'))));
   }
   function paint() {
-    tabs.replaceChildren(...FILTERS.map(([k, t]) => h('button', { class: 'btn small' + (filter === k ? ' primary' : ''), onclick: () => { filter = k; paint(); } }, `${t} (${rows.filter((r) => inList(r, k)).length})`)));
-    const list = rows.filter((r) => inList(r, filter));
-    fill(grid, list.length ? list.map(card) : h('div', { class: 'empty', style: { gridColumn: '1 / -1' } }, rows.length ? 'Nothing in this list.' : 'No clips from streams yet. They appear here as soon as a stream makes one.'));
+    tabs.replaceChildren(...[...FILTERS.map(([k, t]) => h('button', { class: 'btn small' + (filter === k ? ' primary' : ''), onclick: () => { filter = k; paint(); } }, `${t} (${rows.filter((r) => inList(r, k)).length})`)),
+      h('span', { style: { flex: 1 } }),
+      only ? h('a', { class: 'btn small ghost', href: '#/clips' }, 'Show every stream') : null,
+      h('button', { class: 'btn small ghost', title: 'Put the best rated clips of each stream first, or the newest', onclick: () => { sortBy = sortBy === 'new' ? 'best' : 'new'; paint(); } }, sortBy === 'new' ? 'Newest first' : 'Best rated first')].filter(Boolean));
+    const list = rows.filter((r) => inList(r, filter) && (!only || r.streamer.toLowerCase() === only.toLowerCase()));
+    const groups = new Map();                                                               // every clip of one stream together, whichever recording or project it came from
+    for (const r of list) { const k = r.streamer.toLowerCase(); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+    const order = (a, b) => (sortBy === 'best' ? b.rating - a.rating || b.made - a.made : b.made - a.made);
+    const sections = [...groups.values()].map((g) => g.sort(order)).sort((a, b) => (sortBy === 'best' ? Math.max(...b.map((r) => r.rating)) - Math.max(...a.map((r) => r.rating)) : Math.max(...b.map((r) => r.made)) - Math.max(...a.map((r) => r.made))));
+    const waiting = (g) => g.filter((r) => !r.ready && r.render !== 'error').length;
+    fill(grid, sections.length ? sections.map((g) => {
+      const all = rows.filter((r) => r.streamer.toLowerCase() === g[0].streamer.toLowerCase());
+      return h('details', { class: 'clipgroup', open: true },
+        h('summary', {}, h('b', {}, g[0].streamer), h('span', { class: 'hint' }, ` ${g.length} clip${g.length === 1 ? '' : 's'}` + ` · ${all.filter((r) => r.ready).length} exported` + (waiting(all) ? ` · ${waiting(all)} exporting or waiting` : '') + ` · best rating ${Math.max(...g.map((r) => r.rating))}`)),
+        h('div', { class: 'clipgrid' }, g.map(card)));
+    }) : h('div', { class: 'empty' }, rows.length ? 'Nothing in this list.' : 'No clips from streams yet. They appear here as soon as a stream makes one.'));
   }
   root.append(h('div', { class: 'section-title', style: { marginTop: '8px' } }, h('h2', {}, 'Clips from streams')),
     h('p', { class: 'hint', style: { margin: '0 0 12px' } }, 'Every clip the streams have made, newest first, from all of them in one list. Post sends a clip to your channel as Private so you can check it first; Skip puts it aside.'),
