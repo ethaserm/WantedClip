@@ -282,12 +282,14 @@ def clean_stream_format(d) -> dict:
             out[key] = d[key]
     if not isinstance(d.get("quality"), bool) and d.get("quality") in (720, 1080, 2160):       # how sharp the recording is (not part of how a clip looks)
         out["quality"] = int(d["quality"])
+    if not isinstance(d.get("keep_minutes"), bool) and d.get("keep_minutes") in (0, 60, 120, 240, 480):     # how long a recording file grows before a new one starts
+        out["keep_minutes"] = int(d["keep_minutes"])
     return out
 
 
 def stream_options(fmt: dict) -> dict:
     """The stream format as export settings: "no title" is the title line switched off."""
-    o = {k: v for k, v in fmt.items() if k != "quality"}
+    o = {k: v for k, v in fmt.items() if k not in ("quality", "keep_minutes")}
     if o.get("title_mode") == "none":
         o["title_mode"], o["hook"] = "hook", False
     elif "title_mode" in o:
@@ -952,7 +954,40 @@ class Handler(BaseHTTPRequestHandler):
         self._json(self._radar().events_since(since))
 
     def h_streams_list(self, qs):
-        self._json({"watches": self._streams().list()})
+        st = self._streams()
+        self._json({"watches": st.list(), "disk": st.disk_info()})
+
+    def h_clips_day(self, qs):
+        """Every clip the streams have made, newest first, from all projects: one list to look through, post or skip."""
+        from ..titles import video_label
+        rows = []
+        for p in self.app.store.all():
+            if not p.get("stream"):
+                continue
+            streamer = video_label(p.get("title", "")) or p.get("title", "")
+            for i, c in enumerate(p.get("clips", [])):
+                ready = c.get("render") == "done" and bool(c.get("file"))
+                rows.append({"pid": p["id"], "idx": i, "uid": c.get("uid"), "title": c.get("title", ""), "hook": c.get("hook", ""),
+                             "rating": int(round(float(c.get("score") or 0))), "reason": c.get("reason", ""), "streamer": streamer,
+                             "made": float(c.get("made") or p.get("created") or 0), "render": c.get("render", "none"), "ready": ready,
+                             "error": c.get("error", ""), "youtube": c.get("youtube"), "skipped": bool(c.get("skipped")),
+                             "seconds": round(float(c["end"]) - float(c["start"]), 1), "start": c["start"], "file": c.get("file")})
+        rows.sort(key=lambda r: -r["made"])
+        rows = rows[:200]
+        for r in rows:                                             # two streamers' clips made within two minutes of each other are probably the same moment
+            for o in rows:
+                if o["pid"] != r["pid"] and abs(o["made"] - r["made"]) <= 120 and o["streamer"].lower() != r["streamer"].lower():
+                    r["similar"] = {"streamer": o["streamer"], "title": o["title"], "seconds": int(abs(o["made"] - r["made"]))}
+                    break
+        self._json({"clips": rows})
+
+    def h_clip_skip(self, qs, pid, idx):
+        """Mark a clip as skipped (not going to be posted) or bring it back."""
+        p = self._project(pid)
+        i = self._clip_index(p, idx)
+        skip = bool(self._body().get("skip", True))
+        self.app.store.update(pid, lambda q: q["clips"][i].update(skipped=True) if skip else q["clips"][i].pop("skipped", None))
+        self._json({"skipped": skip})
 
     def h_streams_install_helper(self, qs):
         """One click for the live chat helper (pip install chat-downloader), so nobody has to type a command."""
@@ -1876,6 +1911,8 @@ ROUTES = [
     ("GET", re.compile(r"/media/sfx/([a-z]{1,20})"), Handler.h_media_sfx),
     ("GET", re.compile(r"/media/sfxc/([A-Za-z0-9._-]{1,60})"), Handler.h_media_sfx_custom),
     ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)/sfx"), Handler.h_clip_sfx),
+    ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)/skip"), Handler.h_clip_skip),
+    ("GET", re.compile(r"/api/clips/day"), Handler.h_clips_day),
     ("GET", re.compile(r"/api/brand"), Handler.h_brand_get),
     ("POST", re.compile(r"/api/music"), Handler.h_music_post),
     ("DELETE", re.compile(r"/api/music"), Handler.h_music_delete),

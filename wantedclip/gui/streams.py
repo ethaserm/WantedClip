@@ -21,6 +21,7 @@ MAX_WATCHES = 12            # streams watched at once (each recording copies the
 ACTIVE = ("waiting", "recording", "stopping", "retrying")        # a watch in one of these states is still running
 MIN_FREE_BYTES = 2 * 1024 ** 3     # a recording is stopped when the disk has less than this left
 HLS_MINUTES = 15            # a normal rewind of a live stream reaches back about this far; more needs the download from the start
+DEFAULT_KEEP_MINUTES = 120    # a recording file with no clips in it is closed (and deleted) after this long
 DEFAULT_QUALITY = 1080     # recordings are made in this height (a facecam is only a small part of the picture, so 720p makes it blurry)
 WHOLE_STREAM = 1000        # the look back value (minutes) that means "from the very start of the stream"
 MAX_MISSED_MOMENTS = 40    # how many moments a whole-stream look back keeps (the strongest)
@@ -162,6 +163,23 @@ class StreamWatches:
         for pid in pids:
             self.store.update(pid, change)
         return len(pids)
+
+    def roll_seconds(self) -> float:
+        """How long one recording file may grow before a new one is started (0 = never). A file with no clips in it is deleted when it is
+        closed, so footage nobody clipped never stays for more than this long."""
+        from .server import clean_stream_format
+        return 60.0 * clean_stream_format(self.store.settings().get("stream_format")).get("keep_minutes", DEFAULT_KEEP_MINUTES)
+
+    def disk_info(self) -> dict:
+        """Free space, how fast the recordings are growing (all together, measured) and how many hours until the disk is full at that speed."""
+        with self._lock:
+            rate = sum(float(w.get("rate") or 0.0) for w in self._watches.values() if w["status"] == "recording")
+        try:
+            free = shutil.disk_usage(self.store.root).free
+        except OSError:
+            free = 0
+        per_hour = int(rate * 3600)
+        return {"free": int(free), "rate_per_hour": per_hour, "hours_left": round(free / (rate * 3600), 1) if rate > 100_000 else None}
 
     def clean_empty(self) -> int:
         """Delete the stream projects that have no clips (older versions made one for every watch, clips or not), with their recordings.
@@ -341,7 +359,7 @@ class StreamWatches:
 
         def add(q):
             uid = max((c.get("uid") or 0 for c in q["clips"]), default=0) + 1
-            q["clips"].append({**clip.to_dict(), "render": "none", "pct": 0, "file": None, "layout": None, "error": "", "uid": uid})
+            q["clips"].append({**clip.to_dict(), "render": "none", "pct": 0, "file": None, "layout": None, "error": "", "uid": uid, "made": time.time()})
             index["i"] = len(q["clips"]) - 1
         self.store.update(pid, add)
         plan["clip_index"] = index["i"]
@@ -430,6 +448,9 @@ class StreamWatches:
                 part += 1
                 if how in ("stopped", "ended"):
                     break
+                if how == "rolled":                                                # a planned new file: no waiting, nothing went wrong
+                    reconnect, failures = True, 0
+                    continue
                 failures = failures + 1 if time.time() - began < 120 else 1       # "dropped": the recording stopped but the stream is still live
                 wait = min(self.retry_cap, self.retry_wait * min(failures, 30))
                 w["status"], w["message"] = "retrying" if failures > MAX_RETRIES else "waiting", (
@@ -506,6 +527,7 @@ class StreamWatches:
                 return "error"
             title = w["name"] if part == 1 else f"{w['name']} (part {part})"
             w["cur"] = {"video": video, "title": title, "project": None}            # no project yet: the first clip makes it (see _ensure_project)
+            part_began = time.time()
             w.setdefault("began", None)
             w["began"] = w["began"] or self.clock()
             w["moments"] = []
@@ -542,7 +564,7 @@ class StreamWatches:
                 def note(_self, state, text=""):
                     w["chat"] = {"state": state, "text": text}
             threading.Thread(target=self.chat_source, args=(w["url"], Feed(), part_stop, lambda t: self._log(w, t)), daemon=True).start()
-            while not w["stop"].is_set() and not part_stop.is_set() and rec.poll() is None and not w.get("restart_part"):
+            while not w["stop"].is_set() and not part_stop.is_set() and rec.poll() is None and not w.get("restart_part") and not w.get("roll_part"):
                 self.sleep(self.step_every)
                 with w["lock"]:
                     watcher.step(self.clock())
@@ -550,14 +572,21 @@ class StreamWatches:
                 self._touch_duration(w, video)
                 self._watch_disk(w, video, work)
                 self._persist()
+                roll = self.roll_seconds()
+                if roll and time.time() - part_began > roll and not w["stop"].is_set():
+                    w["roll_part"] = True                                                   # time for a fresh file: see _run
             chat_ended, exited = part_stop.is_set(), rec.poll() is not None
             restart = bool(w.pop("restart_part", False))
+            rolled = bool(w.pop("roll_part", False))
             part_stop.set()
             with w["lock"]:
                 watcher.step(self.clock(), final=True)
                 self._sync_moments(w)
             if w["stop"].is_set():
                 how = "stopped"
+            elif rolled:
+                self._log(w, f"Started a new recording file (every {int(self.roll_seconds() // 60)} min) to keep disk use down: a file with no clips in it is deleted.")
+                how = "rolled"
             elif restart:
                 self._log(w, "Starting the recording again, so it can look back as far as YouTube allows (the download from the start was not possible).")
                 how = "dropped"
@@ -581,7 +610,7 @@ class StreamWatches:
             cur = w.get("cur")
             if cur and cur["project"]:
                 self._finish_recording({"project": cur["project"]})
-            elif cur and w["watcher"] and not self._clippable_later(w):
+            elif cur and w["watcher"] and (how in ("dropped", "rolled") or not self._clippable_later(w)):
                 self._discard_recording(w, rec)                              # nothing was clipped: no project, and no recording left lying about
 
     def _look_back(self, w: dict, watcher, video: str, rec, preroll: float, part_stop) -> None:
@@ -711,6 +740,11 @@ class StreamWatches:
             w["free"] = shutil.disk_usage(work).free
         except OSError:
             return
+        now, before = time.time(), w.get("_rate_point")
+        if before and now > before[0] and w["size"] >= before[1]:                  # how fast the file is growing (smoothed)
+            inst = (w["size"] - before[1]) / (now - before[0])
+            w["rate"] = inst if not w.get("rate") else 0.7 * w["rate"] + 0.3 * inst
+        w["_rate_point"] = (now, w["size"])
         if w["free"] < self.min_free and not w["stop"].is_set():
             note = (f"Stopped to protect your computer: only {w['free'] / 1e9:.1f} GB of space is left. "
                     "The clips found so far are kept.")

@@ -1776,6 +1776,20 @@ function chatLine(w) {
   return h('div', { class: 'hint' }, w.status === 'recording' && c.state === 'connecting' ? 'Connecting to the chat ...' : `Chat: ${n.toLocaleString()} message${n === 1 ? '' : 's'} read`);
 }
 const LOOKBACKS = [[0, 'Off: only watch from now on'], [15, 'The last 15 minutes (quick)'], [60, 'The last hour (downloads the stream from its start first)'], [180, 'The last 3 hours (downloads the stream from its start first)'], [1000, 'The whole stream, from its very start (a big download)']];
+function chime(kind) {
+  /* a short sound so you do not have to watch the page: two rising notes for a clip, two low ones for a recording that dropped */
+  try {
+    if (localStorage.getItem('wc-sound') === '0') return;
+    const ctx = chime.ctx || (chime.ctx = new (window.AudioContext || window.webkitAudioContext)());
+    if (ctx.state === 'suspended') ctx.resume();
+    (kind === 'drop' ? [[330, 0], [247, 0.25]] : [[660, 0], [880, 0.15]]).forEach(([f, at]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0.0001, ctx.currentTime + at);
+      g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + at + 0.28);
+      o.connect(g); g.connect(ctx.destination); o.start(ctx.currentTime + at); o.stop(ctx.currentTime + at + 0.3);
+    });
+  } catch (e) { /* no sound is fine */ }
+}
 const STREAM_STATUS = { retrying: ['Could not record: trying again', 'bad'], waiting: ['Waiting for it to go live...', ''], recording: ['Recording and watching chat', 'good'], stopping: ['Finishing up...', ''], stopped: ['Stopped', ''], error: ['Problem', 'bad'] };
 /* ------------------------------------------------------------------ stream radar */
 // Looks for big live streams of a game (GTA 6 ...), tells you, and can start watching them by itself.
@@ -1901,7 +1915,7 @@ function formatCard() {
   const fields = {};
   const save = async () => {
     const body = {};
-    Object.entries(fields).forEach(([k, sel]) => { if (sel.value) body[k] = k === 'quality' ? Number(sel.value) : sel.value; });
+    Object.entries(fields).forEach(([k, sel]) => { if (sel.value) body[k] = (k === 'quality' || k === 'keep_minutes') ? Number(sel.value) : sel.value; });
     try {
       const r = await api('POST', '/api/settings', { stream_format: body });
       if (lastStatus) lastStatus.stream_format = r.stream_format || body;
@@ -1909,7 +1923,7 @@ function formatCard() {
     } catch (e) { toast(e.message, true); }
   };
   const make = (label, key, options, withSame, dflt) => {
-    const f = selectField(label, withSame ? same.concat(options) : options, cur()[key] || (withSame ? '' : dflt !== undefined ? dflt : options[0][0]), save);
+    const f = selectField(label, withSame ? same.concat(options) : options, (key in cur() ? cur()[key] : (withSame ? '' : dflt !== undefined ? dflt : options[0][0])), save);
     fields[key] = f.querySelector('select');
     return f;
   };
@@ -1923,7 +1937,8 @@ function formatCard() {
         make('Title', 'title_mode', [['video', 'The streamer\'s name, all clip'], ['hook', 'A line from what they say, first 3 seconds'], ['none', 'No title']], true),
         make('Shape', 'format', FORMATS, true),
         make('Background', 'backdrop', [['blur', 'A blurred copy of the picture'], ['black', 'Black']], true),
-        make('Recording quality', 'quality', [[720, '720p (smaller files)'], [1080, '1080p (sharper face, about 1.7x the disk space)'], [2160, 'Best available (biggest files)']], false, 1080))),
+        make('Recording quality', 'quality', [[720, '720p (smaller files)'], [1080, '1080p (sharper face, about 1.7x the disk space)'], [2160, 'Best available (biggest files)']], false, 1080),
+        make('Footage with no clips is deleted after', 'keep_minutes', [[60, '1 hour'], [120, '2 hours'], [240, '4 hours'], [480, '8 hours'], [0, 'Never (keep everything)']], false, 120))),
   };
 }
 function powerCard() {
@@ -1987,7 +2002,7 @@ function streamsView() {
   } }, 'Notify me');
   let lost = 0;
   async function load() {
-    try { watches = (await api('GET', '/api/streams')).watches; if (lost) { lost = 0; summary.style.color = ''; } paint(); }
+    try { const r = await api('GET', '/api/streams'); watches = r.watches; disk = r.disk || null; if (lost) { lost = 0; summary.style.color = ''; } paint(); }
     catch (e) {
       if (/fetch|network|load failed/i.test(e.message)) {                // the app itself cannot be reached: keep what was shown, and keep trying
         lost += 1; summary.style.color = 'var(--bad)';
@@ -2043,16 +2058,28 @@ function streamsView() {
         !active ? h('button', { class: 'btn small ghost danger', onclick: () => api('DELETE', `/api/streams/${w.id}`).then(load).catch((e) => toast(e.message, true)) }, icon('trash', 14), 'Remove') : null),
       more);
   }
+  let disk = null, firstPaint = true;
+  const lastState = new Map();
   function paint() {
+    for (const w of watches) {
+      if (!firstPaint && lastState.get(w.id) === 'recording' && ['retrying', 'error'].includes(w.status)) chime('drop');
+      lastState.set(w.id, w.status);
+    }
     for (const w of watches) for (const m of w.moments) {
       const key = w.id + ':' + m.n;
       if (!known.has(key)) {
         known.add(key);
+        if (m.state === 'clipped' && !firstPaint) chime('clip');
         if (m.state === 'clipped' && known.size > 0 && 'Notification' in window && Notification.permission === 'granted' && !document.hasFocus()) new Notification(w.name + ': new clip', { body: `Moment at ${m.time}, rating ${m.rating}` });
       }
     }
     const live = watches.filter((w) => w.status === 'recording').length, waiting = watches.filter((w) => ['waiting', 'retrying'].includes(w.status)).length;
-    fill(summary, watches.length ? `${watches.length} stream${watches.length === 1 ? '' : 's'}: ${live} recording, ${waiting} waiting or retrying · ${watches.reduce((n, w) => n + w.clips, 0)} clips so far` : '');
+    const gb = (b) => (b / 1e9 >= 10 ? Math.round(b / 1e9) : (b / 1e9).toFixed(1)) + ' GB';
+    const low = disk && disk.hours_left != null && disk.hours_left < 8;
+    const diskText = disk && watches.length ? ` · Disk: ${gb(disk.free)} free` + (disk.rate_per_hour > 1e8 ? `, recording ${gb(disk.rate_per_hour)} an hour` : '') + (low ? `: it will be full in about ${disk.hours_left} hours. Stop a stream, or choose 720p under Recording quality.` : '') : '';
+    fill(summary, watches.length ? `${watches.length} stream${watches.length === 1 ? '' : 's'}: ${live} recording, ${waiting} waiting or retrying · ${watches.reduce((n, w) => n + w.clips, 0)} clips so far` + diskText : '');
+    if (!lost) summary.style.color = low ? 'var(--bad)' : '';
+    firstPaint = false;
     const rank = { recording: 0, retrying: 1, waiting: 2, stopping: 3 };
     const ordered = watches.slice().sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9));   // the ones recording first
     fill(list, watches.length ? ordered.map(card) : h('div', { class: 'empty', style: { gridColumn: '1 / -1' } }, 'No streams are being watched yet. The radar below finds big live streams, or add a channel or link yourself.'));
@@ -2062,6 +2089,7 @@ function streamsView() {
   root.append(...[
     h('div', { class: 'section-title', style: { marginTop: '8px' } }, h('h2', {}, 'Watching')),
     summary, list,
+    h('div', { style: { margin: '0 0 14px' } }, toggle('Play a sound when a clip is made or a recording drops', localStorage.getItem('wc-sound') !== '0', (v) => { try { localStorage.setItem('wc-sound', v ? '1' : '0'); } catch (e) { /* kept for this visit only */ } if (v) chime('clip'); })),
     format.el,
     radar.el,
     power.el,
@@ -2113,6 +2141,73 @@ const extensionsReady = (async () => {
   } catch (e) { /* add-ons are optional: the app works without them */ }
 })();
 
+
+/* ------------------------------------------------------------------ the day's clips: one list for all streams */
+function clipsView() {
+  const root = h('div', { class: 'page' });
+  let rows = [], filter = 'todo', timer = null, dead = false;
+  const FILTERS = [['todo', 'To post'], ['posted', 'Posted'], ['skipped', 'Skipped'], ['all', 'All']];
+  const grid = h('div', { class: 'clipgrid' });
+  const tabs = h('div', { class: 'wacts', style: { marginBottom: '12px' } });
+  const inList = (r, f) => (f === 'all' ? true : f === 'posted' ? !!r.youtube : f === 'skipped' ? r.skipped : !r.youtube && !r.skipped);
+  async function load() {
+    try { rows = (await api('GET', '/api/clips/day')).clips; paint(); }
+    catch (e) { if (!/fetch|network|load failed/i.test(e.message)) fill(grid, h('div', { class: 'err' }, icon('alert', 22), h('div', {}, e.message))); }
+  }
+  async function post(r, btn) {
+    btn.disabled = true;
+    try {
+      const st = await api('GET', '/api/youtube');
+      if (!st.connected) { toast('Connect your YouTube channel first: Settings, then YouTube channel.', true); btn.disabled = false; return; }
+      const res = await api('POST', `/api/projects/${r.pid}/youtube`, { items: [{ idx: r.idx }], privacy: 'private' });
+      toast(res.queued ? 'Uploading as Private. It shows under Posted when it is on YouTube.' : ((res.skipped || []).map((s) => s.reason).join(' ') || 'Nothing was uploaded.'), !res.queued);
+    } catch (e) { toast(e.message, true); }
+    btn.disabled = false; load();
+  }
+  async function exportIt(r, btn) {
+    btn.disabled = true;
+    try { await api('POST', `/api/projects/${r.pid}/export`, { indexes: [r.idx] }); toast('Exporting. It appears here when it is ready.'); } catch (e) { toast(e.message, true); }
+    load();
+  }
+  async function skip(r, on) { try { await api('POST', `/api/projects/${r.pid}/clips/${r.idx}/skip`, { skip: on }); } catch (e) { toast(e.message, true); } load(); }
+  const ago = (t) => { const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60)); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : new Date(t * 1000).toLocaleDateString(); };
+  const ytWhenAny = (y) => (y.restricted ? 'kept private by YouTube' : y.publish_at ? 'goes public ' + new Date(y.publish_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : y.privacy || 'uploaded');
+  function card(r) {
+    const thumb = mediaUrl(`/media/${r.pid}/thumb`, { s: r.start });
+    const media = r.ready ? h('video', { controls: true, playsinline: true, preload: 'metadata', poster: thumb, src: mediaUrl(`/media/${r.pid}/clip/${r.idx}`, { v: r.file }) })
+      : h('div', { class: 'clipmedia-empty' }, h('img', { src: thumb, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }),
+        h('span', {}, r.render === 'queued' || r.render === 'rendering' ? 'Exporting...' : r.render === 'error' ? 'Export failed' : 'Not exported yet'));
+    const exportBtn = !r.ready && !['queued', 'rendering'].includes(r.render) ? h('button', { class: 'btn small', onclick: (e) => exportIt(r, e.target) }, 'Export') : null;
+    return h('div', { class: 'clipcard' + (r.skipped ? ' skipped' : '') },
+      h('div', { class: 'clipmedia' }, media),
+      h('div', { class: 'clipinfo' },
+        h('div', { class: 'wt' }, h('span', { class: 'n' }, r.title || '(no title yet)')),
+        r.hook ? h('div', { class: 'cliphook' }, '“' + r.hook + '”') : null,
+        h('div', { class: 'wstats' }, h('span', {}, r.streamer), h('span', {}, 'Rating ' + r.rating), h('span', {}, Math.round(r.seconds) + ' s'), h('span', {}, ago(r.made))),
+        r.reason ? h('div', { class: 'hint', style: { margin: 0 } }, r.reason) : null,
+        r.similar ? h('div', { class: 'tag warn', title: r.similar.title }, `Maybe the same moment as ${r.similar.streamer}'s clip (made ${r.similar.seconds} s apart)`) : null,
+        r.youtube ? h('a', { class: 'tag good', href: r.youtube.url, target: '_blank', rel: 'noopener' }, icon('check', 13), 'Posted · ' + ytWhenAny(r.youtube)) : null,
+        h('div', { class: 'wacts' },
+          exportBtn,
+          r.ready && !r.youtube && !r.skipped ? h('button', { class: 'btn small primary', title: 'Uploads it to your YouTube channel as Private, so you can check it before it goes public', onclick: (e) => post(r, e.target) }, icon('upload', 14), 'Post (private)') : null,
+          !r.youtube ? (r.skipped ? h('button', { class: 'btn small', onclick: () => skip(r, false) }, 'Bring back') : h('button', { class: 'btn small ghost', onclick: () => skip(r, true) }, 'Skip')) : null,
+          h('a', { class: 'btn small ghost', href: '#/p/' + r.pid, title: 'Open its project to change the cut, captions or look' }, 'Open'))));
+  }
+  function paint() {
+    tabs.replaceChildren(...FILTERS.map(([k, t]) => h('button', { class: 'btn small' + (filter === k ? ' primary' : ''), onclick: () => { filter = k; paint(); } }, `${t} (${rows.filter((r) => inList(r, k)).length})`)));
+    const list = rows.filter((r) => inList(r, filter));
+    fill(grid, list.length ? list.map(card) : h('div', { class: 'empty', style: { gridColumn: '1 / -1' } }, rows.length ? 'Nothing in this list.' : 'No clips from streams yet. They appear here as soon as a stream makes one.'));
+  }
+  root.append(h('div', { class: 'section-title', style: { marginTop: '8px' } }, h('h2', {}, 'Clips from streams')),
+    h('p', { class: 'hint', style: { margin: '0 0 12px' } }, 'Every clip the streams have made, newest first, from all of them in one list. Post sends a clip to your channel as Private so you can check it first; Skip puts it aside.'),
+    tabs, grid);
+  return {
+    root,
+    async start() { await load(); timer = setInterval(() => { if (!dead && document.hidden === false) load(); }, 5000); },
+    destroy() { dead = true; clearInterval(timer); },
+  };
+}
+
 /* ------------------------------------------------------------------ router */
 let view = null;
 async function route() {
@@ -2121,13 +2216,15 @@ async function route() {
   const m = location.hash.match(/^#\/p\/([0-9a-f]{10})/);
   await extensionsReady;
   const x = location.hash.match(/^#\/x\/([a-z0-9_-]+)/);
-  view = m ? projectView(m[1]) : x && addonTabs[x[1]] ? addonTabs[x[1]].view() : location.hash.startsWith('#/download') && !hideTools() ? downloadView() : location.hash.startsWith('#/streams') && !hideTools() ? streamsView() : homeView();
+  view = m ? projectView(m[1]) : x && addonTabs[x[1]] ? addonTabs[x[1]].view() : location.hash.startsWith('#/download') && !hideTools() ? downloadView() : location.hash.startsWith('#/streams') && !hideTools() ? streamsView() : location.hash.startsWith('#/clips') && !hideTools() ? clipsView() : homeView();
   syncAddonNav();
   document.getElementById('nav-download').style.display = hideTools() ? 'none' : '';
   document.getElementById('nav-download').classList.toggle('on', location.hash.startsWith('#/download'));
   document.getElementById('nav-streams').style.display = hideTools() ? 'none' : '';
   document.getElementById('nav-streams').classList.toggle('on', location.hash.startsWith('#/streams'));
-  document.getElementById('nav-projects').classList.toggle('on', !location.hash.startsWith('#/download') && !location.hash.startsWith('#/streams') && !location.hash.startsWith('#/x/'));
+  document.getElementById('nav-clips').style.display = hideTools() ? 'none' : '';
+  document.getElementById('nav-clips').classList.toggle('on', location.hash.startsWith('#/clips'));
+  document.getElementById('nav-projects').classList.toggle('on', !location.hash.startsWith('#/download') && !location.hash.startsWith('#/streams') && !location.hash.startsWith('#/clips') && !location.hash.startsWith('#/x/'));
   $app.replaceChildren(view.root);
   window.scrollTo(0, 0);
   view.start();

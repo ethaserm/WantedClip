@@ -1072,3 +1072,61 @@ def test_a_clip_made_by_hand_is_rated_by_the_chat_in_its_seconds():
     calm = w.window_stats(0.0, 45.0)
     assert calm["ratio"] < 1.5 and calm["rating"] < 25
     assert w.window_stats(1000.0, 1010.0)["rating"] == 0                                                      # no chat there: nothing to rate
+
+
+def test_one_list_of_the_clips_from_all_streams_with_skip_and_a_hint_about_the_same_moment(api):
+    store = api.app.store
+    now = time.time()
+
+    def stream_project(title, clips):
+        p = store.create(title=title, source=None, url=None, settings={}, export={})
+        store.update(p["id"], lambda q: q.update(stream=True, clips=clips))
+        return p["id"]
+
+    def clip(title, made, render="none", score=60.0):
+        return {"start": 10.0, "end": 40.0, "score": score, "title": title, "hook": "A hook", "reason": "Chat went 3x faster", "render": render, "file": "c.mp4" if render == "done" else None,
+                "uid": 1, "made": made}
+    a = stream_project("TGG (part 2)", [clip("TGG: first", now - 30, "done"), clip("TGG: old", now - 7200)])
+    b = stream_project("Typical Gamer", [clip("Typical Gamer: same thing", now - 60)])
+    mine = store.create(title="my own video", source=None, url=None, settings={}, export={})
+    store.update(mine["id"], lambda q: q.update(clips=[clip("not a stream clip", now)]))
+    code, body, _ = api.call("GET", "/api/clips/day")
+    rows = body["clips"]
+    assert code == 200 and [r["title"] for r in rows] == ["TGG: first", "Typical Gamer: same thing", "TGG: old"]        # newest first; your own videos are not in it
+    assert rows[0]["streamer"] == "TGG" and rows[0]["ready"] is True and rows[1]["ready"] is False and rows[0]["rating"] == 60
+    assert rows[0]["similar"]["streamer"] == "Typical Gamer" and rows[1]["similar"]["streamer"] == "TGG" and "similar" not in rows[2]      # two streamers, 30 s apart
+    assert api.call("POST", f"/api/projects/{a}/clips/1/skip", {"skip": True})[1] == {"skipped": True}
+    assert [r["skipped"] for r in api.call("GET", "/api/clips/day")[1]["clips"]] == [False, False, True]
+    assert api.call("POST", f"/api/projects/{a}/clips/1/skip", {"skip": False})[1] == {"skipped": False}
+    assert api.call("POST", f"/api/projects/{a}/clips/9/skip", {})[0] == 404
+
+
+@needs_ffmpeg
+def test_a_recording_file_is_closed_and_a_new_one_started_after_the_keep_time(api, recording, monkeypatch):
+    sw, procs = fast_watch(api, recording)
+    monkeypatch.setattr(sc, "read_chat", lambda url, add, stop, log=None, on_open=None, **kw: stop.wait(30) or 0)
+    sw.roll_seconds = lambda: 0.4                                                       # a new file every 0.4 s instead of every 2 hours
+    api.call("POST", "/api/streams", {"url": "https://www.youtube.com/watch?v=abc"})
+    w = wait_for(lambda: next((x for x in watches(api) if len(procs) >= 3 and x["status"] == "recording"), None))
+    assert w["project"] is None and api.app.store.all() == []                           # nothing was clipped: nothing is kept, and no empty project either
+    assert not any("dropped" in x["message"].lower() for x in watches(api))             # a planned new file is not reported as a problem
+    api.call("POST", f"/api/streams/{w['id']}/stop", {})
+
+
+def test_the_disk_is_watched_for_how_long_it_will_last_and_the_radar_will_not_start_into_a_full_disk(api):
+    sw = api.app.streams
+    sw._watches["a"] = {"id": "a", "status": "recording", "rate": 2_000_000.0}           # 2 MB/s each = 7.2 GB an hour
+    sw._watches["b"] = {"id": "b", "status": "recording", "rate": 2_000_000.0}
+    sw._watches["c"] = {"id": "c", "status": "stopped", "rate": 9_000_000.0}             # a stopped watch does not count
+    info = sw.disk_info()
+    assert info["rate_per_hour"] == 14_400_000_000 and info["free"] > 0
+    assert info["hours_left"] == round(info["free"] / 14_400_000_000, 1)
+    for w in sw._watches.values():
+        w["rate"] = 0.0
+    assert sw.disk_info()["hours_left"] is None                                          # nothing recording: no estimate
+    sw._watches.clear()
+    assert set(api.call("GET", "/api/streams")[1]["disk"]) == {"free", "rate_per_hour", "hours_left"}                # the page gets it with the list of watches
+    from wantedclip.gui.server import clean_stream_format, stream_options
+    assert clean_stream_format({"keep_minutes": 240})["keep_minutes"] == 240 and clean_stream_format({"keep_minutes": 0})["keep_minutes"] == 0
+    assert "keep_minutes" not in clean_stream_format({"keep_minutes": 7}) and "keep_minutes" not in clean_stream_format({"keep_minutes": True})
+    assert "keep_minutes" not in stream_options({"reframe": "facecam", "keep_minutes": 60, "quality": 720})

@@ -457,6 +457,12 @@ class Radar:
             if self.free_bytes() < MIN_FREE_BYTES:
                 self._event("error", f"Not watching {item['channel']}: less than {MIN_FREE_BYTES // 1024 ** 3} GB is free on the disk.")
                 return
+            info = getattr(self.streams, "disk_info", None)
+            left = info().get("hours_left") if callable(info) else None
+            if left is not None and left < 3:
+                self._event("error", f"Not watching {item['channel']}: at the speed the recordings are growing now, the disk would be full in about {left:g} hours. "
+                                     "Stop a stream, or choose 720p under Recording quality.")
+                return
             w = self.streams.start(item["url"], name=item["channel"] or "", sensitivity=s["sensitivity"], autoclip=s["autoclip"], buildup=15,
                                    auto_export=True, lookback=s["lookback"], source="radar")
         except ValueError as e:

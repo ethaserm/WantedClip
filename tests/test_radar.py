@@ -486,3 +486,15 @@ def test_the_radar_asks_for_the_words_big_streams_use_and_lists_the_biggest_firs
     radar.search_youtube = lambda q: (_ for _ in ()).throw(RadarError("YouTube said no"))
     radar.check()
     assert "YouTube said no" in radar.status["youtube"]                                # every search failing is reported
+
+
+def test_the_radar_does_not_start_a_recording_when_the_disk_would_be_full_within_hours(radar):
+    radar.streams.disk_info = lambda: {"free": 100 * 1024 ** 3, "rate_per_hour": 40 * 1024 ** 3, "hours_left": 2.5}
+    radar.save({"auto_watch": True})
+    radar.check()
+    assert radar.streams.calls == [] and any("full in about 2.5 hours" in e["text"] for e in radar.events if e["kind"] == "error")
+    radar.streams.disk_info = lambda: {"free": 100 * 1024 ** 3, "rate_per_hour": 5 * 1024 ** 3, "hours_left": 20.0}
+    radar.found.clear()
+    radar.alerted.clear()
+    radar.check()
+    assert len(radar.streams.calls) == 1                                                  # plenty of room: it records as before
