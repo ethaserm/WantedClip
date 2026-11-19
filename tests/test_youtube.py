@@ -717,3 +717,24 @@ def test_cancelling_from_the_app(app_api, google):
     assert st["state"] == "error" and st["error_code"] == "quota"
     assert "youtube" not in c.call("GET", f"/api/projects/{pid}")[1]["clips"][0]
     assert c.call("POST", "/api/youtube/cancel", {"pid": pid, "uid": 1})[0] == 200
+
+
+def test_a_title_never_carries_hashtags_and_a_post_never_has_more_than_three(tmp_path):
+    from wantedclip import ytupload as yt
+    meta = yt.video_metadata({"title": "TGG: First Looks at GTA #tgg #gamingchat #gta #shorts #viral #new", "description": "A clip.",
+                              "hashtags": ["#tgg", "#gamingchat", "#gta", "#viral", "#new", "#shorts"], "tags": ["gta 6"]}, seconds=45)
+    assert meta["snippet"]["title"] == "TGG: First Looks at GTA"
+    assert meta["snippet"]["description"].count("#") == 3 and "#shorts" in meta["snippet"]["description"]            # #shorts first: it is what marks a Short
+    assert yt.video_metadata({"title": "#viral #new", "description": ""}, seconds=45)["snippet"]["title"] == "Clip"
+    long = yt.video_metadata({"title": "A long one", "description": "d", "hashtags": ["#alpha", "#bravo", "#charlie", "#delta"]}, seconds=600)
+    assert long["snippet"]["description"].count("#") == 3 and "#shorts" not in long["snippet"]["description"]
+
+
+def test_a_stream_clip_credits_the_streamer_once():
+    from wantedclip import ytupload as yt
+    clip = {"title": "TGG: He did it", "hook": "He did it", "start": 0.0, "end": 30.0, "post": {"title": "He did it", "description": "A great moment.", "hashtags": ["#gta6"], "tags": []}}
+    one = yt.clip_fields(clip, "TGG (part 2)", [], "", streamer="TGG")
+    assert one["description"].endswith("Clip from TGG's live stream. Go and watch them live.")
+    again = yt.clip_fields({**clip, "post": {**clip["post"], "description": one["description"]}}, "TGG", [], "", streamer="TGG")
+    assert again["description"].count("live stream") == 1                                                          # not added a second time
+    assert "live stream" not in yt.clip_fields(clip, "my video", [], "")["description"]                           # a video of your own is not credited to anyone

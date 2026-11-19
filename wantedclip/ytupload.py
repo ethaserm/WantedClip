@@ -430,7 +430,7 @@ def parse_publish_at(text, now: datetime | None = None) -> str:
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def clip_fields(clip: dict, project_title: str = "", words: list[dict] | None = None, base_tags="") -> dict:
+def clip_fields(clip: dict, project_title: str = "", words: list[dict] | None = None, base_tags="", streamer: str = "") -> dict:
     """The title, description, hashtags and tags that will go with a clip: its Post text, with a basic version made on the
     spot for anything missing. 'basic' says some of it came from that basic version (no AI wrote it)."""
     from .posttext import rule_based_post
@@ -449,10 +449,17 @@ def clip_fields(clip: dict, project_title: str = "", words: list[dict] | None = 
     own = post.get("title") if post.get("title") and (post.get("title_locked") or post.get("for_title") in (None, clip.get("title"))) else ""
     title = own or (clip.get("title") if post.get("title") else "") or fallback().get("title") or clip.get("title") or clip.get("hook") or "Clip"
     description = post.get("description") or fallback().get("description", "")
+    if streamer and streamer.lower() not in description.lower().replace("'s live stream", ""):
+        description = (description + "\n\n" if description else "") + f"Clip from {streamer}'s live stream. Go and watch them live."      # credit where the clip came from
+    elif streamer and "live stream" not in description.lower():
+        description += f"\n\nClip from {streamer}'s live stream. Go and watch them live."
     hashtags = post.get("hashtags") or fallback().get("hashtags", [])
     tags = post.get("tags") or fallback().get("tags", [])
     return {"title": title, "description": description, "hashtags": list(hashtags), "tags": list(tags),
             "basic": basic is not None and not (post.get("ai") or post.get("edited"))}
+
+
+MAX_HASHTAGS = 3          # a title or description stuffed with hashtags (#viral #new ...) is read as spam and gets little reach
 
 
 def _no_brackets(text: str) -> str:
@@ -462,10 +469,10 @@ def _no_brackets(text: str) -> str:
 def video_metadata(fields: dict, *, category: str = "20", privacy: str = "private", publish_at: str | None = None,
                    seconds: float = 0) -> dict:
     """The JSON YouTube wants for videos.insert: {"snippet": ..., "status": ...}."""
-    title = _no_brackets(clean_title(fields.get("title"))) or "Clip"
-    tags = clean_hashtags(fields.get("hashtags"), 12)
+    title = _no_brackets(re.sub(r"\s*#\w+", "", clean_title(fields.get("title")))).strip(" -|:,") or "Clip"      # hashtags belong in the description, not the title
+    tags = clean_hashtags(fields.get("hashtags"), MAX_HASHTAGS)
     if seconds and seconds <= SHORTS_MAX_SECONDS and "#shorts" not in tags:
-        tags = ["#shorts", *tags][:12]
+        tags = ["#shorts", *tags][:MAX_HASHTAGS]
     desc = _no_brackets(clean_description(fields.get("description"), 3500))
     description = "\n\n".join(p for p in (desc, " ".join(tags)) if p)
     snippet = {"title": title, "description": description, "categoryId": category if category in CATEGORIES else "20"}

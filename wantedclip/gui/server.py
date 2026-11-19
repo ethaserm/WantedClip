@@ -308,6 +308,14 @@ def stream_options(fmt: dict) -> dict:
     return o
 
 
+def _streamer_of(p: dict) -> str:
+    """The streamer a stream project's clips come from (for crediting them), or "" for any other project."""
+    if not p.get("stream"):
+        return ""
+    from ..titles import video_label
+    return video_label(p.get("title", ""))
+
+
 def export_from(s: dict) -> dict:
     return {"caption_style": s["caption_style"], "reframe": s["reframe"], "hook": bool(s["hook"]),
             "res": s["res"], "format": s.get("format", "vertical"), "tighten": s.get("tighten", "off"),
@@ -1861,7 +1869,7 @@ class Handler(BaseHTTPRequestHandler):
         shown = self.app.serialize(p)["clips"]
         clips = []
         for i, c in enumerate(p["clips"]):
-            f = ytupload.clip_fields(c, p.get("title", ""), words, tags)
+            f = ytupload.clip_fields(c, p.get("title", ""), words, tags, streamer=_streamer_of(p))
             meta = ytupload.video_metadata(f, category=prefs["category"], seconds=float(c["end"]) - float(c["start"]))
             clips.append({"idx": i, "uid": c.get("uid"), "ready": self._yt_ready(pid, c) is not None, "stale": bool(shown[i].get("stale")),
                           "title": meta["snippet"]["title"], "description": meta["snippet"]["description"], "tags": meta["snippet"].get("tags", []),
@@ -1908,7 +1916,7 @@ class Handler(BaseHTTPRequestHandler):
                     when = ytupload.parse_publish_at(it["publish_at"])
                 except ytupload.YouTubeError as e:
                     raise ApiError(400, f"{name}: {e}")
-            fields = ytupload.clip_fields(c, p.get("title", ""), words, base_tags)
+            fields = ytupload.clip_fields(c, p.get("title", ""), words, base_tags, streamer=_streamer_of(p))
             meta = ytupload.video_metadata(fields, category=category, privacy=privacy, publish_at=when, seconds=float(c["end"]) - float(c["start"]))
             self.app.uploads.submit(pid, c["uid"], f, meta, title=meta["snippet"]["title"])
             queued += 1
