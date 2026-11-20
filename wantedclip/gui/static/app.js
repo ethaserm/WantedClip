@@ -2221,6 +2221,7 @@ function clipsView() {
         r.reason ? h('div', { class: 'hint', style: { margin: 0 } }, r.reason) : null,
         r.similar ? h('div', { class: 'tag warn', title: r.similar.title }, `Maybe the same moment as ${r.similar.streamer}'s clip (made ${r.similar.seconds} s apart)`) : null,
         r.youtube ? h('a', { class: 'tag good', href: r.youtube.url, target: '_blank', rel: 'noopener' }, icon('check', 13), 'Posted · ' + ytWhenAny(r.youtube)) : null,
+        r.other_channel ? h('span', { class: 'tag', title: 'It was posted to a different channel than the one connected now, so it can be posted again' }, 'Posted on ' + r.other_channel + ' (old channel)') : null,
         h('div', { class: 'wacts' },
           exportBtn,
           r.ready && !r.youtube && !r.skipped ? h('button', { class: 'btn small primary', title: 'Uploads it to your YouTube channel as Private, so you can check it before it goes public', onclick: (e) => post(r, e.target) }, icon('upload', 14), 'Post (private)') : null,

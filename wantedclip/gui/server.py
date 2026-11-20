@@ -1074,7 +1074,8 @@ class Handler(BaseHTTPRequestHandler):
                 rows.append({"pid": p["id"], "idx": i, "uid": c.get("uid"), "title": c.get("title", ""), "hook": c.get("hook", ""),
                              "rating": int(round(float(c.get("score") or 0))), "reason": c.get("reason", ""), "streamer": streamer,
                              "made": float(c.get("made") or p.get("created") or 0), "render": c.get("render", "none"), "ready": ready,
-                             "error": c.get("error", ""), "youtube": c.get("youtube"), "skipped": bool(c.get("skipped")),
+                             "error": c.get("error", ""), "youtube": c.get("youtube") if self._on_this_channel(c) else None, "skipped": bool(c.get("skipped")),
+                             "other_channel": (c.get("youtube") or {}).get("channel", "") if c.get("youtube") and not self._on_this_channel(c) else "",
                              "seconds": round(float(c["end"]) - float(c["start"]), 1), "start": c["start"], "file": c.get("file")})
         rows.sort(key=lambda r: -r["made"])
         rows = rows[:200]
@@ -1873,9 +1874,19 @@ class Handler(BaseHTTPRequestHandler):
             meta = ytupload.video_metadata(f, category=prefs["category"], seconds=float(c["end"]) - float(c["start"]))
             clips.append({"idx": i, "uid": c.get("uid"), "ready": self._yt_ready(pid, c) is not None, "stale": bool(shown[i].get("stale")),
                           "title": meta["snippet"]["title"], "description": meta["snippet"]["description"], "tags": meta["snippet"].get("tags", []),
-                          "basic": f["basic"], "seconds": round(float(c["end"]) - float(c["start"]), 1), "youtube": c.get("youtube"),
+                          "basic": f["basic"], "seconds": round(float(c["end"]) - float(c["start"]), 1),
+                          "youtube": c.get("youtube") if self._on_this_channel(c) else None,
+                          "other_channel": (c.get("youtube") or {}).get("channel", "") if c.get("youtube") and not self._on_this_channel(c) else "",
                           "state": states.get(c.get("uid"))})
         self._json({**self._yt_status(), "clips": clips})
+
+    def _on_this_channel(self, c: dict) -> bool:
+        """Is this clip already on the channel that is connected now? A clip posted to an OLD channel (before you switched) can be posted again."""
+        y = c.get("youtube")
+        if not y:
+            return False
+        mine = (self.app.youtube.status().get("channel") or {}).get("title", "")
+        return not y.get("channel") or not mine or y["channel"] == mine
 
     def h_yt_upload(self, qs, pid):
         """Queue clips for upload. items: [{idx, publish_at?}]. Each clip's own post text, hashtags and tags go with it."""
@@ -1907,7 +1918,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.app.uploads.busy(pid, c["uid"]):
                 skipped.append({"idx": idx, "reason": f"{name} is already being uploaded."})
                 continue
-            if c.get("youtube") and not body.get("again"):
+            if self._on_this_channel(c) and not body.get("again"):
                 skipped.append({"idx": idx, "reason": f"{name} is already on YouTube."})
                 continue
             when = None

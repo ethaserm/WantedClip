@@ -738,3 +738,20 @@ def test_a_stream_clip_credits_the_streamer_once():
     again = yt.clip_fields({**clip, "post": {**clip["post"], "description": one["description"]}}, "TGG", [], "", streamer="TGG")
     assert again["description"].count("live stream") == 1                                                          # not added a second time
     assert "live stream" not in yt.clip_fields(clip, "my video", [], "")["description"]                           # a video of your own is not credited to anyone
+
+
+def test_switching_to_a_new_channel_lets_clips_be_posted_again_and_the_old_ones_say_where_they_went(app_api, google):
+    c = app_api
+    pid = make_project(c, n_ready=2, extra=0)
+    connect_in_app(c, google)
+    assert c.call("POST", f"/api/projects/{pid}/youtube", {"items": [{"idx": 0}], "privacy": "private"})[1]["queued"] == 1
+    assert c.app.uploads.wait(30)
+    assert c.call("POST", f"/api/projects/{pid}/youtube", {"items": [{"idx": 0}]})[1]["queued"] == 0                          # same channel: not twice by accident
+    token = c.app.youtube._read("token.json")
+    token["channel"] = {**(token.get("channel") or {}), "title": "A Brand New Channel"}                                          # you connected another channel
+    c.app.youtube._write("token.json", token)
+    plan = c.call("GET", f"/api/projects/{pid}/youtube")[1]["clips"][0]
+    assert plan["youtube"] is None and plan["other_channel"] == "WantedNews"                                                      # shown as not posted here
+    r = c.call("POST", f"/api/projects/{pid}/youtube", {"items": [{"idx": 0}], "privacy": "private"})[1]
+    assert r["queued"] == 1 and r["skipped"] == []                                                                                # and it can go to the new channel
+    assert c.app.uploads.wait(30)
