@@ -299,6 +299,16 @@ async function openYouTube(onClose) {
       st.connecting ? h('div', { class: 'ytnote', style: { margin: '12px 0' } }, h('span', { class: 'spinner', style: { width: '13px', height: '13px', borderWidth: '2px', marginRight: '8px' } }),
         'Finish signing in in the browser tab that just opened: pick your channel and tick every permission box. ',
         lastUrl ? h('span', {}, 'No tab? ', ytLink(lastUrl, 'Open Google\'s page')) : null) : null,
+      st.connecting && lastUrl ? (() => {
+        const box = h('input', { type: 'text', placeholder: 'http://127.0.0.1:.../?state=...&code=...', 'aria-label': 'The address Google sent you to' });
+        return h('div', { class: 'field', style: { margin: '10px 0' } },
+          h('label', {}, 'Signing in on your phone, or on another device than the one running the app?'),
+          h('div', { class: 'hint' }, 'After you allow it, Google sends the browser to a page that says it can\'t be reached. That is expected. Copy the WHOLE address from the address bar (it starts with http://127.0.0.1) and paste it here.'),
+          h('div', { class: 'linkrow' }, box, h('button', { class: 'btn small primary', onclick: async () => {
+            try { st = await api('POST', '/api/youtube/finish', { url: box.value }); stop(); draw(); if (st.connected) toast('Connected to ' + ((st.channel && st.channel.title) || 'your channel') + '.'); }
+            catch (e) { toast(e.message, true); }
+          } }, 'Finish')));
+      })() : null,
       st.error ? h('div', { class: 'err', style: { margin: '12px 0' } }, icon('alert', 20), h('div', {}, h('p', {}, st.error))) : null,
       h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '12px' } },
         h('button', { class: 'btn primary', disabled: st.connecting, onclick: async () => {

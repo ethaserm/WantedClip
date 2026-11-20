@@ -1,0 +1,18 @@
+# WantedClip on a server. Start it with:   docker compose up -d --build
+# The password comes from the .env file next to this one (install.sh writes it for you).
+services:
+  wantedclip:
+    build:
+      context: ../..
+      dockerfile: deploy/server/Dockerfile
+    image: wantedclip
+    container_name: wantedclip
+    restart: unless-stopped          # it starts again by itself after a crash or after the server restarts
+    environment:
+      WANTEDCLIP_PASSWORD: ${WANTEDCLIP_PASSWORD:?run install.sh first, or put WANTEDCLIP_PASSWORD=... in the .env file}
+    volumes:
+      - ./data:/data                 # projects, recordings, settings, your YouTube login, cookies.txt
+    ports:
+      # Only this address can open the app. 127.0.0.1 means "nobody from outside" (the safe default).
+      # install.sh puts your Tailscale address here, so only your own devices can reach it.
+      - "${BIND_IP:-127.0.0.1}:8795:8795"

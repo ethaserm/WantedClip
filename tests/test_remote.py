@@ -87,3 +87,31 @@ def test_the_addresses_to_type_on_a_phone_and_the_drive_suggestion(tmp_path, mon
     monkeypatch.setattr(srv.Path, "home", classmethod(lambda cls: tmp_path))
     suggestion = srv.drive_folder_suggestion()
     assert suggestion.endswith("WantedClip clips") and "My Drive" in suggestion
+
+
+def test_the_server_edition_turns_remote_mode_on_from_a_password_in_the_environment():
+    plan = srv.remote_plan
+    assert plan(False, {}, {}, True, None) == (False, None, False, "")                                              # nothing asked for: this computer only
+    assert plan(False, {}, {"WANTEDCLIP_PASSWORD": "server password"}, True, None) == (True, "server password", False, "")
+    on, pw, hashed, warn = plan(False, {"remote_access": True, "remote_pw": "salt$hash"}, {}, True, None)
+    assert (on, pw, hashed, warn) == (True, "salt$hash", True, "")                                                  # the Settings row: a saved hash
+    on, pw, hashed, warn = plan(True, {}, {}, True, None)
+    assert on is False and "no password" in warn                                                                    # asked for, but nothing to protect it with
+    assert plan(True, {"remote_pw": "x$y"}, {"WANTEDCLIP_PASSWORD": "p"}, False, None)[0] is False                    # never together with a public address
+    assert plan(True, {"remote_pw": "x$y"}, {}, True, "website password")[0] is False                                # the website version has its own rules
+
+
+def test_the_server_package_is_complete_and_safe_by_default():
+    import subprocess
+    from pathlib import Path
+    folder = Path(__file__).resolve().parent.parent / "deploy" / "server"
+    docker, compose = (folder / "Dockerfile").read_text(), (folder / "docker-compose.yml").read_text()
+    assert "ffmpeg" in docker and "deno" in docker and "WANTEDCLIP_HOME=/data" in docker and "VOLUME /data" in docker and "start.sh" in docker
+    assert "restart: unless-stopped" in compose and "./data:/data" in compose and "WANTEDCLIP_PASSWORD" in compose
+    assert '"${BIND_IP:-127.0.0.1}:8795:8795"' in compose                                                           # closed to the outside unless Tailscale's address is set
+    script = (folder / "install.sh").read_text()
+    assert "tailscale" in script and "docker compose up -d --build" in script and "chmod 600 .env" in script and "set -euo pipefail" in script
+    for name in ("install.sh", "start.sh"):
+        assert subprocess.run(["bash", "-n", str(folder / name)], capture_output=True).returncode == 0                # no typing mistakes
+    assert "yt-dlp" in (folder / "start.sh").read_text() or "ytupdate" in (folder / "start.sh").read_text()
+    assert "Tailscale" in (folder / "README.md").read_text() and "cookies.txt" in (folder / "README.md").read_text()

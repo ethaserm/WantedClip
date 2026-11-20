@@ -332,6 +332,31 @@ class Account:
         finally:
             srv.server_close()
 
+    def finish_from_url(self, url: str) -> None:
+        """Finish a sign-in from the address Google sent the browser back to. For when the browser is not on the same machine as the app (a phone
+        signing in to the app on a server): the page it lands on cannot open, but its address holds the code, so you copy it and paste it here."""
+        a = self.attempt
+        if a is None or a.done or a.cancelled:
+            raise YouTubeError("Press \"Connect channel\" first, sign in with Google, then paste the address here.", "setup")
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(str(url).strip()).query)
+        if (q.get("state") or [""])[0] != a.state:
+            raise YouTubeError("That address belongs to a different sign-in. Press \"Connect channel\" and try again, then paste the new address.", "reconnect")
+        if q.get("error"):
+            what = q["error"][0]
+            a.error = (explain(400, json.dumps({"error": what}).encode()).args[0] if what == "access_denied"
+                       else f"Google stopped the sign-in ({what}). Press \"Connect channel\" to try again.")
+            a.done = True
+            raise YouTubeError(a.error, "reconnect")
+        code = (q.get("code") or [""])[0]
+        if not code:
+            raise YouTubeError("There is no code in that address. Copy the WHOLE address from the page's address bar (it starts with http://127.0.0.1).", "setup")
+        try:
+            self._finish_connect(code, a)
+        except YouTubeError as e:
+            a.error, a.done = str(e), True
+            raise
+        a.done = True
+
     def cancel_connect(self) -> None:
         if self.attempt and not self.attempt.done:
             self.attempt.cancelled = True

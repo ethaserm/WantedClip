@@ -1854,6 +1854,14 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, str(e))
         self._json({**self._yt_status(), "url": url})
 
+    def h_yt_finish(self, qs):
+        """Finish the sign-in with the address Google sent the browser to (when the browser is on another device, like your phone)."""
+        try:
+            self._yt().finish_from_url(str(self._body().get("url") or ""))
+        except ytupload.YouTubeError as e:
+            raise ApiError(400, str(e))
+        self._json(self._yt_status())
+
     def h_yt_disconnect(self, qs):
         self.app.uploads.cancel()
         self._yt().disconnect()
@@ -2043,6 +2051,7 @@ ROUTES = [
     ("DELETE", re.compile(r"/api/youtube/client"), Handler.h_yt_forget),
     ("POST", re.compile(r"/api/youtube/connect"), Handler.h_yt_connect),
     ("POST", re.compile(r"/api/youtube/disconnect"), Handler.h_yt_disconnect),
+    ("POST", re.compile(r"/api/youtube/finish"), Handler.h_yt_finish),
     ("POST", re.compile(r"/api/youtube/prefs"), Handler.h_yt_prefs),
     ("POST", re.compile(r"/api/youtube/cancel"), Handler.h_yt_cancel),
     ("GET", re.compile(rf"/api/projects/{PID}/youtube"), Handler.h_yt_plan),
@@ -2306,6 +2315,20 @@ def _start_crash_log(root):
     return fh
 
 
+def remote_plan(want: bool, saved: dict, env: dict, local: bool, public_password: str | None) -> tuple[bool, str | None, bool, str]:
+    """Should the app also listen to other devices? Returns (remote, password to check, that password is a hash, a warning to print).
+    Switched on by --remote or the Settings row (a saved hash), or on a server by WANTEDCLIP_PASSWORD in the environment (a plain password)."""
+    from_env = env.get("WANTEDCLIP_PASSWORD") or None
+    if not ((want or saved.get("remote_access") or from_env) and local and not public_password):
+        return False, None, False, ""
+    if from_env:
+        return True, from_env, False, ""
+    if not saved.get("remote_pw"):
+        return False, None, False, ("Opening from other devices is switched on, but no password is set yet. Set one in Settings first. "
+                                    "The app stays on this computer only.")
+    return True, saved["remote_pw"], True, ""
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="wantedclip.gui", description="Open the WantedClip app.")
     ap.add_argument("--port", type=int, default=8795)
@@ -2320,10 +2343,9 @@ def main(argv: list[str] | None = None) -> None:
     password = os.environ.get("APP_PASSWORD") or None
     store = Store()
     saved = store.settings()
-    remote = bool((args.remote or saved.get("remote_access")) and local and not password)
-    if remote and not saved.get("remote_pw"):
-        print("\n  Opening from other devices is switched on, but no password is set yet. Set one in Settings first. The app stays on this computer only.")
-        remote = False
+    remote, remote_password, hashed, warning = remote_plan(args.remote, saved, os.environ, local, password)
+    if warning:
+        print("\n  " + warning)
     if not local and not password:
         sys.exit("Refusing to start on a public address without a password.\n"
                  "Set the APP_PASSWORD environment variable (on Hugging Face: Settings > Secrets), then try again.")
@@ -2338,8 +2360,8 @@ def main(argv: list[str] | None = None) -> None:
         max_mb = int(os.environ["WANTEDCLIP_MAX_UPLOAD_MB"]) if os.environ.get("WANTEDCLIP_MAX_UPLOAD_MB") else None
     except ValueError:
         max_mb = None
-    app = App(store=store, password=saved.get("remote_pw") if remote else password, public=not local, max_upload_mb=max_mb, remote=remote)
-    app.password_hashed = remote
+    app = App(store=store, password=remote_password if remote else password, public=not local, max_upload_mb=max_mb, remote=remote)
+    app.password_hashed = hashed
     crash_log = _start_crash_log(app.store.root)
     from .. import winjob
     winjob.kill_children_on_exit()                  # when the app ends, the recorders and helpers it started end with it (no files left locked)
@@ -2367,7 +2389,7 @@ def main(argv: list[str] | None = None) -> None:
         app.radar.resume()                          # the stream radar carries on if you left it switched on
     print(f"\n  WantedClip is running at {url}" + ("" if local else "  (password protected)"))
     if remote:
-        print("  Open it on your phone or another device (sign in with the password from Settings):")
+        print("  Open it on your phone or another device (sign in with your password):")
         for address in my_addresses(port) or ["(no network address found)"]:
             print(f"      {address}")
         print("  If Windows asks, allow WantedClip through the firewall on private networks.")

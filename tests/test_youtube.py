@@ -755,3 +755,20 @@ def test_switching_to_a_new_channel_lets_clips_be_posted_again_and_the_old_ones_
     r = c.call("POST", f"/api/projects/{pid}/youtube", {"items": [{"idx": 0}], "privacy": "private"})[1]
     assert r["queued"] == 1 and r["skipped"] == []                                                                                # and it can go to the new channel
     assert c.app.uploads.wait(30)
+
+
+def test_a_sign_in_can_be_finished_from_the_pasted_address_when_the_browser_is_on_another_device(app_api, google):
+    c = app_api
+    assert c.call("POST", "/api/youtube/client", {"json": json.dumps(CLIENT)})[0] == 200
+    assert c.call("POST", "/api/youtube/finish", {"url": "http://127.0.0.1:1/?code=x&state=y"})[0] == 400          # nothing to finish yet
+    st = c.call("POST", "/api/youtube/connect", {})[1]
+    q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(st["url"]).query).items()}
+    google.challenge = q["code_challenge"]
+    mine = f"{q['redirect_uri']}?state={q['state']}&code=good-code&scope=x"                                           # what the phone's address bar shows
+    code, err = c.call("POST", "/api/youtube/finish", {"url": f"{q['redirect_uri']}?state=somebody-else&code=good-code"})
+    assert code == 400 and "different sign-in" in err["error"]
+    code, err = c.call("POST", "/api/youtube/finish", {"url": f"{q['redirect_uri']}?state={q['state']}"})
+    assert code == 400 and "no code" in err["error"].lower()
+    code, st = c.call("POST", "/api/youtube/finish", {"url": f"  {mine}  "})
+    assert code == 200 and st["connected"] is True and st["channel"]["title"] == "WantedNews" and not st["connecting"]
+    assert c.call("POST", "/api/youtube/finish", {"url": mine})[0] == 400                                           # it can only be used once
