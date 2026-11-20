@@ -271,6 +271,13 @@ input.h1-edit{background:transparent;border:1px solid transparent;padding:2px 8p
   .phead input.h1-edit,.phead h1{flex:1 1 100%;min-width:100%;margin-left:0}
   .toolbar{padding:14px}.toolbar .grp{width:100%}.toolbar select{width:100%}
   .brand-name,.btn-label{display:none}.chip{display:none}.topnav{margin-left:0;flex:1;overflow-x:auto}.topnav a{padding:0 9px;font-size:13.5px}
+  /* a phone: the tabs get a row of their own, so none of them (Clips, Editor) is cut off */
+  .top{flex-wrap:wrap;height:auto;row-gap:0;padding-top:6px}
+  .topnav{order:3;flex:1 0 100%;margin:0 -16px;padding:0 10px;border-top:1px solid var(--border);height:44px;scrollbar-width:none}
+  .topnav::-webkit-scrollbar{display:none}
+  .topnav a{flex:none;padding:0 12px}
+  .topnav a.on::after{left:12px;right:12px}
+  .brand{margin-right:auto}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 

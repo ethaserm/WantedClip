@@ -21,7 +21,7 @@ from pathlib import Path
 from .. import streamclip as sc
 from .streams import ACTIVE
 
-DEFAULTS = {"on": False, "keywords": "gta 6, gta vi, grand theft auto vi", "min_viewers": 500, "auto_watch": False, "auto_choice": False, "max_auto": 4,
+DEFAULTS = {"on": False, "keywords": "gta 6, gta vi, grand theft auto vi", "min_viewers": 500, "auto_watch": False, "auto_choice": False, "alert_clips": True, "alert_problems": True, "max_auto": 4,
             "every": 5, "max_hours": 0, "youtube": True, "twitch_id": "", "twitch_secret": "", "ntfy": "", "sensitivity": 75, "autoclip": 60,
             "lookback": 1000}                     # when you are late: 0 off, 15 / 60 / 180 minutes, 1000 the whole stream
 EXTRA_WORDS = ("live", "early access", "gameplay", "launch")      # added to the first search word: what big streams put in their titles
@@ -74,7 +74,7 @@ def clean_settings(body: dict, old: dict) -> dict:
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             s[key] = int(max(lo, min(hi, v)))
 
-    for key in ("on", "auto_watch", "youtube"):
+    for key in ("on", "auto_watch", "youtube", "alert_clips", "alert_problems"):
         if isinstance(body.get(key), bool):
             s[key] = body[key]
     if isinstance(body.get("auto_watch"), bool):
@@ -506,6 +506,19 @@ class Radar:
             self.events.append({"id": self._next_id, "kind": kind, "text": text, "url": url, "time": self.clock()})
             self._next_id += 1
             self.events = self.events[-MAX_EVENTS:]
+
+    alert_async = True                  # tests switch this off to see the message at once
+
+    def alert(self, kind: str, title: str, text: str, url: str = "") -> None:
+        """A message to your phone about something the watches did: kind "clip" (a clip was made) or "problem" (a recording needs you).
+        Nothing is sent without a phone name (ntfy), or when that kind of alert is switched off. Never blocks the watch that asked."""
+        s = self.settings()
+        if not s["ntfy"] or (kind == "clip" and not s["alert_clips"]) or (kind == "problem" and not s["alert_problems"]):
+            return
+        if self.alert_async:
+            threading.Thread(target=self._phone, args=(s, title, text, url), daemon=True, name="phone-alert").start()
+        else:
+            self._phone(s, title, text, url)
 
     def _phone(self, s: dict, title: str, text: str, url: str) -> None:
         if not s["ntfy"]:

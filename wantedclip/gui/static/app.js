@@ -182,8 +182,8 @@ async function openSettings() {
         catch (e) { toast(e.message, true); }
       } }, 'Save');
       return h('div', { style: { marginTop: '14px' } }, h('div', { class: 'label' }, 'Also save finished clips in this folder'),
-        h('div', { class: 'linkrow' }, input, save),
-        h('div', { class: 'hint' }, 'In File Explorer, open the folder, click the address bar, copy the path and paste it here. Leave it empty to turn this off.'),
+        h('div', { class: 'linkrow' }, input, s.drive_suggestion ? h('button', { class: 'btn small', title: s.drive_suggestion, onclick: () => { input.value = s.drive_suggestion; } }, 'Use my Google Drive') : null, save),
+        h('div', { class: 'hint' }, 'In File Explorer, open the folder, click the address bar, copy the path and paste it here. Leave it empty to turn this off. Pointing it at your Google Drive folder puts every finished clip on all your devices.'),
         h('div', { class: 'label', style: { marginTop: '10px' } }, 'A folder for each day inside it?'),
         h('div', { class: 'linkrow' }, sub, start, saveDay),
         h('div', { class: 'hint' }, 'The folder is made for you the day you export. With "Day 01, Day 02" the start date is Day 01.'));
@@ -199,6 +199,22 @@ async function openSettings() {
       return h('div', { style: { marginTop: '14px' } }, h('div', { class: 'label' }, 'Auto Clip: take the videos from this folder'),
         h('div', { class: 'linkrow' }, input, keep, save),
         h('div', { class: 'hint' }, 'Put your videos in a folder (for example one in your Google Drive, which shows up as the G: drive) and paste its full path here. Double-click "Auto Clip.bat" (or schedule it with "Schedule Auto Clip.bat") and it clips every video in it, then moves each finished video into a "done" folder inside it. Videos that were added in the last 2 minutes wait for the next run, in case they are still syncing. The finished clips go to the export folder above.'));
+    })(),
+    s.public ? null : (() => {
+      const pw = h('input', { type: 'password', placeholder: s.remote_password_set ? 'Password saved (type a new one to change it)' : 'Choose a password (8 or more characters)', autocomplete: 'new-password', 'aria-label': 'Password for other devices' });
+      const on = toggle('Let my phone and other devices open this app (they need the password)', !!s.remote_access, () => {});
+      const save = h('button', { class: 'btn small primary', onclick: async () => {
+        try {
+          const r = await api('POST', '/api/settings', { remote_access: on.querySelector('input').checked, remote_password: pw.value });
+          pw.value = ''; s.remote_access = r.remote_access; s.remote_password_set = r.remote_password_set;
+          toast(r.remote_access ? 'Saved. Close the app and start it again, then open the address shown on your phone.' : 'Saved. Close the app and start it again: other devices can no longer open it.');
+          m.close(); openSettings();
+        } catch (e) { toast(e.message, true); }
+      } }, 'Save');
+      return h('div', { style: { marginTop: '14px' } }, h('div', { class: 'label' }, 'Use it from my phone and other devices'),
+        on, h('div', { class: 'linkrow', style: { marginTop: '8px' } }, pw, save),
+        s.remote_access ? h('div', { class: 'hint' }, (s.remote_running ? 'On now. ' : 'Switched on: it starts the next time you start the app. ') + (s.remote_addresses.length ? 'Open one of these on your phone (the phone must be on the same Wi-Fi, or on Tailscale): ' + s.remote_addresses.join('   ') : 'No network address was found.')) : null,
+        h('div', { class: 'hint' }, 'The app keeps running on this computer; your phone is a window onto it, so your projects, streams and clips are the same everywhere. For use away from home install the free Tailscale app on this computer and your phone and use the address it gives this computer (it starts with 100.). Without it, only devices on your own Wi-Fi can open the app. On a public Wi-Fi leave this off. The first time, Windows may ask to let WantedClip through its firewall: allow it on private networks.'));
     })(),
     s.public ? null : row('Network certificate problem?', 'If YouTube fails with "CERTIFICATE_VERIFY_FAILED" (some school, work and antivirus networks do this), turn this on: the app then allows YouTube even if this network\'s security certificate can\'t be checked. Only on a network you trust. Restart the app after changing it.',
       toggle('', !!s.ignore_certs, async (v) => { try { await api('POST', '/api/settings', { ignore_certs: v }); toast(v ? 'On. Close the app and start it again.' : 'Off. Close the app and start it again.'); } catch (e) { toast(e.message, true); } })),
@@ -1869,6 +1885,8 @@ function radarCard() {
   const late = pick('If I am late to a stream, go back and clip what I missed', 'lookback', LOOKBACKS, 'Used by the Watch it button and by the streams it watches by itself. YouTube only allows a quick rewind of about 15 minutes; the longer choices download the stream from its very start (several GB for a long stream) and find the loudest moments in it, which can take a while. The live part is clipped meanwhile.');
   const autoOn = toggle('Record big streams by itself when they go live (off: it only tells you, and records when you press Watch it)', false, (v) => save({ auto_watch: v }));
   const ntfy = text('Alerts on your phone (free, optional)', 'ntfy', 'Install the free "ntfy" app on your phone and subscribe to the same made-up name here, for example gtaradar-9f3k2x. Only the stream\'s title and link are sent.');
+  const alertClips = toggle('Message my phone when a clip is made', true, (v) => save({ alert_clips: v }));
+  const alertProblems = toggle('Message my phone when a recording needs me (keeps dropping, computer asleep, disk low)', true, (v) => save({ alert_problems: v }));
   const twId = text('Twitch Client ID', 'twitch_id', '');
   const twSecret = text('Twitch Client Secret', 'twitch_secret', 'Free: make an app at dev.twitch.tv/console (any name, redirect address http://localhost, category "Application Integration"), then copy both keys here.', 'password');
   const lookBtn = h('button', { class: 'btn small primary', onclick: async () => {
@@ -1897,6 +1915,8 @@ function radarCard() {
     const c = st.settings;
     onBox.querySelector('input').checked = !!c.on;
     autoOn.querySelector('input').checked = !!c.auto_watch;
+    alertClips.querySelector('input').checked = c.alert_clips !== false;
+    alertProblems.querySelector('input').checked = c.alert_problems !== false;
     const put = (el, v) => { if (document.activeElement !== el) el.value = v; };
     put(kw.i, c.keywords); put(minV.i, c.min_viewers); put(every.i, c.every); put(maxAuto.i, c.max_auto); put(hours.i, c.max_hours); put(late.i, c.lookback); put(ntfy.i, c.ntfy); put(twId.i, c.twitch_id);
     twSecret.i.placeholder = c.twitch_secret_set ? 'Saved (type to replace)' : '';
@@ -1919,7 +1939,7 @@ function radarCard() {
     h('div', { class: 'opts' }, late.el),                       // not folded away: it decides what Watch it does when you are late
     h('details', { class: 'more' }, h('summary', {}, 'Radar settings'),
       h('div', { class: 'opts', style: { marginTop: '10px' } }, kw.el, minV.el, every.el, maxAuto.el, hours.el), autoOn,
-      h('details', { class: 'more' }, h('summary', {}, 'Phone alerts and Twitch'), h('div', { class: 'opts', style: { marginTop: '10px' } }, ntfy.el, twId.el, twSecret.el))),
+      h('details', { class: 'more' }, h('summary', {}, 'Phone alerts and Twitch'), h('div', { class: 'opts', style: { marginTop: '10px' } }, ntfy.el, twId.el, twSecret.el), h('div', { style: { display: 'grid', gap: '8px', marginTop: '10px' } }, alertClips, alertProblems))),
     eventList);
   return { el, async refresh() { try { st = await api('GET', '/api/radar'); sync(); } catch (e) { status.textContent = e.message; } } };
 }

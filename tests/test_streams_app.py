@@ -1261,3 +1261,52 @@ def test_a_recording_that_stops_growing_is_opened_again_and_a_sleep_looks_back_a
     sw.check_alive = sleepy
     wait_for(lambda: len(asked) > first and asked[-1] >= 360.0)                              # the next recording takes back the 5 minutes (and a minute more)
     api.call("POST", f"/api/streams/{watches(api)[0]['id']}/stop", {})
+
+
+def test_your_phone_hears_about_new_clips_without_being_flooded_and_about_problems_without_nagging(api):
+    sw, store = api.app.streams, api.app.store
+    sent = []
+    sw.alert = lambda kind, title, text, url="": sent.append((kind, title, text))
+    sw.manager = types.SimpleNamespace(busy=lambda pid: False, submit_render=lambda pid, idx: None)
+    w = {"id": "w1", "name": "TGG", "url": "https://www.youtube.com/watch?v=abc", "auto_export": True, "project": None, "cur": {"video": "/nowhere.ts", "title": "TGG", "project": None},
+         "parts": [], "lock": threading.RLock(), "moments": [], "status": "recording"}
+    plan = lambda n: {"rec_start": 5.0, "rec_end": 40.0, "rating": 70, "ratio": 3.0, "top": [("LOL", 9)], "time": 30.0 + n, "n": n, "manual": False}      # noqa: E731
+    sw._add_clip(w, plan(1))
+    assert sent == [("clip", "New clip from TGG", sent[0][2])] and sent[0][2].startswith("Rating 70: TGG: chat moment")
+    for n in (2, 3, 4):                                                                      # a burst of clips: one message, then the rest are counted
+        sw._add_clip(w, plan(n))
+    assert len(sent) == 1
+    sw._alerts["clip_at"] -= 100                                                             # 90 seconds later
+    sw._add_clip(w, plan(5))
+    assert len(sent) == 2 and "+3 more since" in sent[1][2]
+    sent.clear()
+    sw._problem(w, "The recording keeps dropping.")
+    sw._problem(w, "The recording keeps dropping.")                                          # not twice in a row
+    assert [k for k, *_ in sent] == ["problem"] and sent[0][1] == "TGG: needs you"
+    w["_problem_at"] -= 1300
+    sw._problem(w, "again")
+    assert len(sent) == 2
+    sw.alert = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no phone"))
+    sw._problem(w, "x", every=0.0)                                                           # a phone that cannot be reached never disturbs the watch
+
+
+def test_phone_messages_need_a_phone_name_and_each_kind_can_be_switched_off(tmp_path):
+    from wantedclip.gui.radar import Radar
+    from wantedclip.gui.store import Store
+    r = Radar(Store(tmp_path / "home"), types.SimpleNamespace(list=lambda: []))
+    r.alert_async = False
+    got = []
+    r.send_phone = lambda topic, title, text, url: got.append((topic, title, text))
+    r.alert("clip", "New clip", "text")
+    assert got == []                                                                         # no phone name: nothing is sent
+    r.save({"ntfy": "my-secret-topic-123"})
+    r.alert("clip", "New clip", "text")
+    r.alert("problem", "Needs you", "text")
+    assert [g[1] for g in got] == ["New clip", "Needs you"] and got[0][0] == "my-secret-topic-123"
+    r.save({"alert_clips": False})
+    r.alert("clip", "New clip", "again")
+    r.alert("problem", "Needs you", "again")
+    assert [g[1] for g in got] == ["New clip", "Needs you", "Needs you"]                     # clips off, problems still on
+    r.save({"alert_problems": False})
+    r.alert("problem", "Needs you", "third")
+    assert len(got) == 3

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import hashlib
 import hmac
 import importlib.util
 import json
@@ -96,13 +97,15 @@ LOGIN_TRIES, LOGIN_WINDOW = 10, 300  # at most 10 wrong passwords per 5 minutes 
 
 class App:
     def __init__(self, store: Store | None = None, password: str | None = None, public: bool = False,
-                 max_upload_mb: int | None = None, tools: bool = False):
+                 max_upload_mb: int | None = None, tools: bool = False, remote: bool = False):
         self.store = store or Store()
         self.manager = jobs.Manager(self.store)
         self.clip_preview_lock = threading.Lock()
         self.fetcher = Fetcher(self.store)
         self.streams = None if public and not tools else streams_mod.StreamWatches(self.store, self.manager)   # stream watches: your own computer only
         self.radar = radar_mod.Radar(self.store, self.streams) if self.streams is not None else None     # looks for big live streams (your own computer only)
+        if self.streams is not None and self.radar is not None:
+            self.streams.alert = self.radar.alert          # clips and problems reach your phone through the radar's phone name (ntfy)
         self.keepawake = KeepAwake(self._needs_awake)           # started by main(): keeps the computer awake while streams are watched
         self.youtube = ytupload.Account(self.store.root / "youtube")          # your channel's login: your own computer only, never in a zip
         self.uploads = ytupload.UploadQueue(self.youtube, on_done=self._youtube_saved)
@@ -110,7 +113,10 @@ class App:
         self.addon_routes: list = []              # routes added by this app's own add-ons (never shared between apps)
         self.token = secrets.token_urlsafe(16)
         self.password = password or None
+        self.password_hashed = False                  # True when `password` is the salted hash saved by the Settings row (remote access), not the password itself
         self.public = bool(public)
+        self.remote = bool(remote)                    # your own computer, also reachable from your phone and other devices, with a login: every feature stays
+        self.port = 0
         # tools: a password-protected app on your OWN machine that you reach through a link (Colab): keep the website's
         # safety rules, but allow the Downloader and your private add-on tabs, which only you can reach
         self.tools = bool(tools)
@@ -136,6 +142,8 @@ class App:
             return False
 
     def check_password(self, given: str) -> bool:
+        if self.password and self.password_hashed:
+            return check_hashed(given, self.password)
         return bool(self.password) and hmac.compare_digest(given.encode(), self.password.encode())
 
     def too_many_tries(self, who: str, record: bool = False) -> bool:
@@ -170,6 +178,7 @@ class App:
             "autoclip_folder": self.store.settings().get("autoclip_folder", ""), "autoclip_keep": self.store.settings().get("autoclip_keep", 8),
             "ignore_certs": bool(self.store.settings().get("ignore_certs")),
             "stream_format": clean_stream_format(self.store.settings().get("stream_format")),
+            "remote": self.remote,
             "home": "" if self.public else str(self.store.root), "public": self.public, "tools": self.tools, "streams": self.streams is not None,
             "chat_helper": importlib.util.find_spec("chat_downloader") is not None,
         }
@@ -249,7 +258,7 @@ class App:
 
 def clean_options(o: dict, base: dict) -> dict:
     """Validate what the browser sent; anything odd falls back to the saved default."""
-    s = {k: v for k, v in base.items() if k != "groq_key"}
+    s = {k: v for k, v in base.items() if k not in ("groq_key", "remote_pw")}
     for key, allowed in (("whisper", WHISPER), ("llm", LLMS), ("caption_style", CAPTION_STYLES),
                          ("reframe", REFRAMES), ("length", LENGTHS), ("res", RESOLUTIONS), ("format", FORMATS),
                          ("tighten", TIGHTEN), ("zoom", ZOOMS), ("pick", PICKS), ("backdrop", BACKDROPS), ("grade", GRADES), ("fade", FADES), ("ending", ENDINGS), ("title_mode", TITLE_MODES), ("sound", SOUNDS), ("auto_music", AUTO_MUSICS)):
@@ -398,7 +407,7 @@ class Handler(BaseHTTPRequestHandler):
         return data if isinstance(data, dict) else {}
 
     def _host_ok(self) -> bool:
-        if self.app.public:  # reached through a public address; the login is what protects it
+        if self.app.public or self.app.remote:  # reached through an address of its own (a website, or your phone); the login is what protects it
             return True
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
         return host in ("127.0.0.1", "localhost")
@@ -563,6 +572,10 @@ class Handler(BaseHTTPRequestHandler):
     def h_settings_get(self, qs):
         s = dict(self.app.store.settings())
         s["groq_key_set"] = bool(s.pop("groq_key", ""))
+        s["remote_password_set"] = bool(s.pop("remote_pw", ""))          # the saved hash is never sent anywhere
+        s["remote_running"] = self.app.remote
+        s["remote_addresses"] = my_addresses(self.app.port or 8795) if s.get("remote_access") and not self.app.public else []
+        s["drive_suggestion"] = "" if self.app.public else drive_folder_suggestion()
         self._json(s)
 
     def h_settings_post(self, qs):
@@ -600,7 +613,7 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(body.get("options"), dict):           # the start screen's choices: remembered the moment they change
             kept = {**self.app.store.settings(), **patch}
             s = clean_options(body["options"], kept)
-            own = ("groq_key", "export_folder", "export_subfolder", "export_day_start", "cookies_browser", "autoclip_folder", "autoclip_keep", "ignore_certs")      # the Settings window's own boxes
+            own = ("groq_key", "export_folder", "export_subfolder", "export_day_start", "cookies_browser", "autoclip_folder", "autoclip_keep", "ignore_certs", "remote_access", "remote_pw")      # the Settings window's own boxes
             patch.update({k: v for k, v in s.items() if k in DEFAULTS and k not in own})
         now = self.app.store.settings()
         if patch.get("export_subfolder", now.get("export_subfolder")) == "day" and not patch.get("export_day_start", now.get("export_day_start")):
@@ -619,6 +632,18 @@ class Handler(BaseHTTPRequestHandler):
             patch["autoclip_folder"] = videos
         if isinstance(body.get("ignore_certs"), bool):
             patch["ignore_certs"] = body["ignore_certs"]
+        if "remote_access" in body or "remote_password" in body:       # open the app from your phone and other devices (needs a restart)
+            if self.app.public:
+                raise ApiError(501, "This is only for the app on your own computer.")
+            pw = body.get("remote_password")
+            if isinstance(pw, str) and pw.strip():
+                if len(pw.strip()) < 8:
+                    raise ApiError(400, "Use a password of at least 8 characters: anyone who knows it can use your app.")
+                patch["remote_pw"] = hash_password(pw.strip())
+            if isinstance(body.get("remote_access"), bool):
+                patch["remote_access"] = body["remote_access"]
+            if patch.get("remote_access") and not (patch.get("remote_pw") or self.app.store.settings().get("remote_pw")):
+                raise ApiError(400, "Choose a password first (at least 8 characters).")
         if isinstance(body.get("stream_format"), dict):          # how the clips of streams look (Streams tab)
             patch["stream_format"] = clean_stream_format(body["stream_format"])
         keep = body.get("autoclip_keep")
@@ -2121,6 +2146,66 @@ def _already_running(port: int) -> bool:
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
+def hash_password(password: str, salt: str | None = None) -> str:
+    """A salted hash of a password ("salt$hash"): what is saved, so the password itself is never written to a file."""
+    salt = salt or secrets.token_hex(8)
+    return f"{salt}${hashlib.pbkdf2_hmac('sha256', password.encode(), salt.encode(), 150_000).hex()}"
+
+
+def check_hashed(password: str, stored: str) -> bool:
+    try:
+        salt = stored.split("$", 1)[0]
+    except (AttributeError, ValueError):
+        return False
+    return "$" in stored and hmac.compare_digest(hash_password(password, salt), stored)
+
+
+def my_addresses(port: int) -> list[str]:
+    """The addresses a phone on the same Wi-Fi (or on Tailscale) can use to open the app on this computer."""
+    import socket
+    found: list[str] = []
+
+    def add(ip: str) -> None:
+        if ip and not ip.startswith(("127.", "169.254.")) and ip not in found:
+            found.append(ip)
+    try:                                                           # the address used to reach the internet: the one on your home network
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("10.255.255.255", 1))                    # nothing is sent: it only makes the system pick the right network
+            add(sock.getsockname()[0])
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            add(info[4][0])
+    except OSError:
+        pass
+    tailscale = shutil.which("tailscale") or next((p for p in (r"C:\Program Files\Tailscale\tailscale.exe",) if Path(p).is_file()), None)
+    if tailscale:
+        try:
+            out = subprocess.run([tailscale, "ip", "-4"], capture_output=True, text=True, timeout=4).stdout.split()
+            for ip in out:
+                add(ip)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return [f"http://{ip}:{port}/" for ip in found]
+
+
+def drive_folder_suggestion() -> str:
+    """Where Google Drive for desktop shows your Drive on this computer (G:\\My Drive, or a My Drive folder in your user folder), plus a folder name for clips. "" if not found."""
+    candidates: list[Path] = []
+    if os.name == "nt":
+        candidates += [Path(f"{letter}:/My Drive") for letter in "GHIJKLMNOPQRSTUVWXYZ"]
+    home = Path.home()
+    candidates += [home / "My Drive", home / "Google Drive" / "My Drive", home / "Google Drive"]
+    for c in candidates:
+        try:
+            if c.is_dir():
+                return str(c / "WantedClip clips")
+        except OSError:
+            continue
+    return ""
+
+
 def _crash_note(fh, text: str) -> None:
     if fh is not None:
         try:
@@ -2228,10 +2313,17 @@ def main(argv: list[str] | None = None) -> None:
                     help="address to listen on. Anything other than this computer makes it a public website "
                          "and requires the APP_PASSWORD environment variable")
     ap.add_argument("--no-browser", action="store_true", help="don't open the browser automatically")
+    ap.add_argument("--remote", action="store_true", help="also let your phone and other devices open the app (the password set in Settings is needed)")
     args = ap.parse_args(argv)
 
     local = args.host in LOOPBACK
     password = os.environ.get("APP_PASSWORD") or None
+    store = Store()
+    saved = store.settings()
+    remote = bool((args.remote or saved.get("remote_access")) and local and not password)
+    if remote and not saved.get("remote_pw"):
+        print("\n  Opening from other devices is switched on, but no password is set yet. Set one in Settings first. The app stays on this computer only.")
+        remote = False
     if not local and not password:
         sys.exit("Refusing to start on a public address without a password.\n"
                  "Set the APP_PASSWORD environment variable (on Hugging Face: Settings > Secrets), then try again.")
@@ -2246,14 +2338,16 @@ def main(argv: list[str] | None = None) -> None:
         max_mb = int(os.environ["WANTEDCLIP_MAX_UPLOAD_MB"]) if os.environ.get("WANTEDCLIP_MAX_UPLOAD_MB") else None
     except ValueError:
         max_mb = None
-    app = App(password=password, public=not local, max_upload_mb=max_mb)
+    app = App(store=store, password=saved.get("remote_pw") if remote else password, public=not local, max_upload_mb=max_mb, remote=remote)
+    app.password_hashed = remote
     crash_log = _start_crash_log(app.store.root)
     from .. import winjob
     winjob.kill_children_on_exit()                  # when the app ends, the recorders and helpers it started end with it (no files left locked)
     server = None
     for port in (range(args.port, args.port + 20) if local else [args.port]):  # a website must use its port
         try:
-            server = make_server(app, host=args.host, port=port)
+            server = make_server(app, host="0.0.0.0" if remote else args.host, port=port)
+            app.port = port
             break
         except OSError:
             continue
@@ -2272,6 +2366,11 @@ def main(argv: list[str] | None = None) -> None:
     if app.radar is not None:
         app.radar.resume()                          # the stream radar carries on if you left it switched on
     print(f"\n  WantedClip is running at {url}" + ("" if local else "  (password protected)"))
+    if remote:
+        print("  Open it on your phone or another device (sign in with the password from Settings):")
+        for address in my_addresses(port) or ["(no network address found)"]:
+            print(f"      {address}")
+        print("  If Windows asks, allow WantedClip through the firewall on private networks.")
     print(f"  Your projects are saved in: {app.store.root}")
     if media.LOCAL_FFMPEG:
         print(f"  Using the ffmpeg found in: {media.LOCAL_FFMPEG}")

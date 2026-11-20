@@ -69,6 +69,8 @@ class StreamWatches:
         self.chat_retry = (5.0, 60.0)                 # first and longest wait before the chat reconnects
         self.min_free = MIN_FREE_BYTES
         self._export_retries: dict = {}
+        self.alert = None                              # alert(kind, title, text): a message to your phone (set by the app)
+        self._alerts = {"clip_at": 0.0, "pending": 0, "disk_at": 0.0}
         self.default_auto_export = True                 # new watches export their clips by themselves unless told not to
         self.retry_wait = 10.0                        # wait before a dropped recording is reconnected (longer each time, up to retry_cap)
         self.error_wait, self.retry_cap = 20.0, 300.0     # a stream that cannot be opened is tried again after error_wait x the number of failures
@@ -385,6 +387,20 @@ class StreamWatches:
                                                   error="", stream=True))      # stream=True: its clips get their captions made when they are exported
         return pid
 
+    def _notify(self, kind: str, title: str, text: str, url: str = "") -> None:
+        if self.alert is not None:
+            try:
+                self.alert(kind, title, text[:240], url)
+            except Exception:  # noqa: BLE001 - a phone that cannot be reached must never disturb a watch
+                pass
+
+    def _problem(self, w: dict, text: str, every: float = 1200.0) -> None:
+        """Tell your phone a recording needs you (at most once every 20 minutes for each watch, so it does not nag)."""
+        now = time.time()
+        if now - float(w.get("_problem_at", 0.0)) >= every:
+            w["_problem_at"] = now
+            self._notify("problem", f"{w.get('name', 'A stream')}: needs you", text, w.get("url", ""))
+
     def _ensure_project(self, w: dict) -> str:
         """The project of the recording being made now. A watch has none until it makes its first clip, so watching a stream that
         never produces a clip leaves no empty project behind."""
@@ -426,6 +442,13 @@ class StreamWatches:
         plan["clip_index"] = index["i"]
         if w["auto_export"]:
             self.manager.submit_render(pid, [index["i"]])
+        a, now = self._alerts, time.time()                                       # a phone message for the first clip, then one at most every 90 seconds ("+3 more")
+        if now - a["clip_at"] >= 90.0:
+            more = f" (+{a['pending']} more since)" if a["pending"] else ""
+            self._notify("clip", f"New clip from {w['name']}", f"Rating {plan['rating']}: {title}{more}", w["url"])
+            a["clip_at"], a["pending"] = now, 0
+        else:
+            a["pending"] += 1
 
     # ------------------------------------------------------------------ the watch itself
     def _chat_loop(self, url: str, feed, stop, log) -> None:
@@ -501,12 +524,15 @@ class StreamWatches:
                 how = self._record_part(w, part + 1)
                 if how == "error" and w.get("fatal"):                              # age-restricted / members-only: trying again can never work
                     self._log(w, "Not trying again: this stream needs a signed-in account (see Settings → YouTube login).")
+                    self._problem(w, "It cannot be recorded: it needs a signed-in account (Settings, YouTube login).", every=0.0)
                     break
                 if how == "error":                                                  # could not be opened at all: no new part was made
                     failures += 1
                     wait = min(self.retry_cap, self.error_wait * failures)
                     reason = w["message"]
                     w["status"], w["message"] = "retrying", f"{reason} Trying again in {int(wait)} s ({failures})."
+                    if failures >= 2:
+                        self._problem(w, f"{reason[:150]} Still trying.")
                     self._sleep_until(w, wait)
                     continue
                 part += 1
@@ -519,6 +545,8 @@ class StreamWatches:
                 wait = min(self.retry_cap, self.retry_wait * min(failures, 30))
                 w["status"], w["message"] = "retrying" if failures > MAX_RETRIES else "waiting", (
                     f"The recording dropped. Reconnecting in {int(wait)} s (try {failures}) ...")
+                if failures > MAX_RETRIES:
+                    self._problem(w, "The recording keeps dropping. The app keeps trying.")
                 self._sleep_until(w, wait)
                 if not w["stop"].is_set() and not self._still_live(w):                # it ended while we were reconnecting
                     how = "ended"
@@ -796,6 +824,7 @@ class StreamWatches:
         if gap > max(self.sleep_gap, self.step_every * 20):
             w["catch_up"] = min(gap, HLS_MINUTES * 60.0)
             self._log(w, f"The computer was asleep (or frozen) for {int(gap // 60)} min {int(gap % 60)} s: opening the stream again and looking back at what was missed.")
+            self._problem(w, f"The computer was asleep for {int(gap // 60)} min, so nothing was recorded then. It is watching again.", every=3600.0)
             return "asleep"
         size = int(w.get("size") or 0)
         if size > state["size"]:
@@ -841,6 +870,9 @@ class StreamWatches:
             inst = (w["size"] - before[1]) / (now - before[0])
             w["rate"] = inst if not w.get("rate") else 0.7 * w["rate"] + 0.3 * inst
         w["_rate_point"] = (now, w["size"])
+        if w["free"] < 30 * 1024 ** 3 and time.time() - self._alerts["disk_at"] > 3600:
+            self._alerts["disk_at"] = time.time()
+            self._notify("problem", "Disk space is low", f"Only {w['free'] / 1e9:.0f} GB is left on the computer that is recording. Stop a stream, or choose 720p.")
         if w["free"] < self.min_free and not w["stop"].is_set():
             note = (f"Stopped to protect your computer: only {w['free'] / 1e9:.1f} GB of space is left. "
                     "The clips found so far are kept.")
