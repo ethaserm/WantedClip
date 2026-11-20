@@ -154,3 +154,16 @@ def test_the_stop_launcher_closes_the_app_and_its_helpers_only():
     assert "Start WantedClip" in ps and old_name in ps and "ffmpeg" in ps and "$AppDir" in ps
     assert ps.index("Start WantedClip") < ps.index(old_name)                # the window that restarts the app is closed first
     assert "cmd|powershell|pwsh|conhost|explorer" in ps                                       # never its own window, the terminal host or Explorer
+
+
+def test_one_click_setup_makes_a_pc_watch_streams_all_the_time():
+    bat = (ROOT / "Make This PC A Server.bat").read_bytes().decode()
+    ps = (ROOT / "make_pc_server.ps1").read_bytes().decode()
+    assert "\r\n" in bat and "make_pc_server.ps1" in bat and "startup_shortcut.ps1" in bat                           # also starts the app when you sign in
+    assert bat.index("startup_shortcut.ps1") < bat.index("make_pc_server.ps1")                                         # that part runs as you, before the part that asks for admin
+    assert "RunAs" in ps and "IsInRole" in ps                                                                          # it asks Windows for permission, it does not just fail
+    for needed in ("standby-timeout-ac 0", "standby-timeout-dc 0", "hibernate-timeout-ac 0", "SUB_BUTTONS LIDACTION 0", "setactive SCHEME_CURRENT",
+                   "-LocalPort 8795", "-Profile Private", "ActiveHoursStart", "ActiveHoursEnd", "netplwiz", "Tailscale"):
+        assert needed in ps, needed
+    assert "Public" not in ps and "-Profile Any" not in ps and "-Profile Domain" not in ps                           # the firewall is opened for home networks only
+    assert ps.count("powercfg") >= 8 and all(ord(ch) < 128 for ch in ps + bat)
