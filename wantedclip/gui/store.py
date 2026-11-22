@@ -20,7 +20,7 @@ LLMS = ("auto", "groq", "none")
 DEFAULTS = {
     "whisper": "base", "llm": "auto", "language": "", "vocabulary": "", "base_tags": "gta 6, gta vi, grand theft auto 6, rockstar games, gta 6 trailer", "length": "medium", "n": 5,
     "caption_style": "pop", "reframe": "auto", "hook": True, "auto_render": True, "res": "1080",
-    "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "grade": "off", "fade": "off", "ending": "loop", "sound": "keep", "auto_music": "auto", "title_mode": "video", "end_text": "", "normalize": False, "music": False, "music_volume": 20, "cookies_browser": "", "export_folder": "", "export_subfolder": "", "export_day_start": "", "pick": "auto",
+    "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "grade": "off", "fade": "off", "ending": "loop", "sound": "keep", "auto_music": "auto", "title_mode": "video", "end_text": "", "normalize": False, "music": False, "music_track": "", "music_volume": 20, "cookies_browser": "", "export_folder": "", "export_subfolder": "", "export_day_start": "", "pick": "auto",
     "autoclip_folder": "", "autoclip_keep": 8, "ignore_certs": False,
     "remote_access": False, "remote_pw": "", "watermark_text": "", "watermark_pos": "top-right",
     "stream_format": {"reframe": "facecam", "title_mode": "hook", "backdrop": "blur"},
@@ -56,6 +56,33 @@ def screen_title(export: dict, project_title: str) -> str:
         return ""
     from ..titles import video_label
     return video_label(project_title)
+
+
+SONG_ID = re.compile(r"[A-Za-z0-9_-]{1,40}")
+
+
+def songs(brand: dict | None) -> list[dict]:
+    """The song library (oldest first). A track added before there was a library (only brand["music"]) counts as part of it."""
+    brand = brand or {}
+    out = [s for s in (brand.get("songs") or []) if isinstance(s, dict) and SONG_ID.fullmatch(str(s.get("id") or "")) and s.get("file")]
+    m = brand.get("music")
+    if isinstance(m, dict) and m.get("file") and not any(s["file"] == m["file"] for s in out):
+        out.insert(0, {**m, "id": m.get("id") or f"m{m.get('rev', 0)}"})
+    return out
+
+
+def pick_song(brand: dict | None, export: dict | None = None) -> dict | None:
+    """The song a project plays: the one it chose, else the default one, else the first in the library."""
+    library = songs(brand)
+    want = str((export or {}).get("music_track") or "")
+    for s in library:
+        if want and s["id"] == want:
+            return s
+    default = (brand or {}).get("music")
+    for s in library:
+        if isinstance(default, dict) and s["file"] == default.get("file"):
+            return s
+    return library[0] if library else None
 
 
 def render_signature(clip: dict, export: dict, brand: dict | None = None, title_text: str = "", mark: tuple | None = None, campaign: dict | None = None) -> dict:
@@ -97,9 +124,10 @@ def render_signature(clip: dict, export: dict, brand: dict | None = None, title_
         sig["campaign"] = camp
     if export.get("normalize"):
         sig["normalize"] = True
-    if export.get("music") and brand.get("music"):          # a different track or volume means a different video
-        sig["music"] = [int(export.get("music_volume", 20)), brand["music"].get("rev")]
-    if export.get("sound") == "off" and not (export.get("music") and brand.get("music")):      # the built-in music, when it is what plays
+    song = pick_song(brand, export) if export.get("music") else None
+    if song:                                                # a different song or volume means a different video
+        sig["music"] = [int(export.get("music_volume", 20)), song.get("rev")]
+    if export.get("sound") == "off" and not song:           # the built-in music, when it is what plays
         from ..automusic import VERSION, pick_style
         style = pick_style(export.get("auto_music", "auto"), float(clip.get("score") or 0))
         if style:

@@ -61,21 +61,22 @@ from .fetcher import Fetcher, QUALITIES
 from .ytauth import RUNTIMES, find_runtime
 from .store import AUTO_MUSICS, BACKDROPS, ENDINGS, FADES, GRADES, SOUNDS, TITLE_MODES
 from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER, ZOOMS,
-                    Store, render_signature, screen_title)
+                    SONG_ID, Store, pick_song, render_signature, screen_title, songs)
 
 STATIC = Path(__file__).parent / "static"
 PID = r"([0-9a-f]{10})"
 MAX_JSON = 1_000_000
-EXPORT_KEYS = ("campaign", "caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "grade", "fade", "ending", "end_text", "title_mode", "sound", "auto_music", "normalize", "music", "music_volume")
+EXPORT_KEYS = ("campaign", "caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "grade", "fade", "ending", "end_text", "title_mode", "sound", "auto_music", "normalize", "music", "music_track", "music_volume")
 MAX_CLIPS = 60
 PICKS = ("auto", "text", "action")
 COOKIE_BROWSERS = ("", "chrome", "edge", "firefox", "brave", "opera", "vivaldi")
 MUSIC_TYPES = (".mp3", ".m4a", ".aac", ".wav", ".ogg", ".oga", ".flac", ".opus")
 MAX_MUSIC = 60 * 1024 * 1024
+MAX_SONGS = 40
 LOGO_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 MAX_LOGO = 8 * 1024 * 1024
 MAX_LOOKS = 30
-LOOK_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "grade", "fade", "ending", "end_text", "title_mode", "sound", "auto_music", "normalize", "music", "music_volume")
+LOOK_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "grade", "fade", "ending", "end_text", "title_mode", "sound", "auto_music", "normalize", "music", "music_track", "music_volume")
 
 
 def _gpu_found() -> bool:
@@ -290,6 +291,8 @@ def clean_options(o: dict, base: dict) -> dict:
     for key in ("hook", "auto_render", "normalize", "music"):
         if isinstance(o.get(key), bool):
             s[key] = o[key]
+    if isinstance(o.get("music_track"), str) and (o["music_track"] == "" or SONG_ID.fullmatch(o["music_track"])):
+        s["music_track"] = o["music_track"]                    # which song of the library plays ("" = the default one)
     if isinstance(o.get("campaign"), str) and (o["campaign"] == "" or campaigns.ID_RE.fullmatch(o["campaign"])):
         s["campaign"] = o["campaign"]                          # a campaign for the clips ("" = none)
     s["end_text"] = ""                                         # the end card was removed
@@ -388,6 +391,7 @@ def export_from(s: dict) -> dict:
     return {"caption_style": s["caption_style"], "reframe": s["reframe"], "hook": bool(s["hook"]),
             "res": s["res"], "format": s.get("format", "vertical"), "tighten": s.get("tighten", "off"),
             "zoom": s.get("zoom", "off"), "backdrop": s.get("backdrop", "black"), "grade": s.get("grade", "off"), "fade": s.get("fade", "off"), "title_mode": s.get("title_mode", "hook"), "sound": s.get("sound", "keep"), "auto_music": s.get("auto_music", "auto"), "ending": s.get("ending", "off"), "end_text": s.get("end_text", ""), "normalize": bool(s.get("normalize")), "music": bool(s.get("music")),
+            **({"music_track": s["music_track"]} if s.get("music_track") else {}),
             "music_volume": int(s.get("music_volume", 20)), "brand": clean_brand(s.get("brand")), "design": clean_design(s.get("design")),
             "layout": clean_layout(s.get("layout")), **({"campaign": s["campaign"]} if s.get("campaign") else {})}
 
@@ -817,11 +821,12 @@ class Handler(BaseHTTPRequestHandler):
         _open_folder(self.app.store.root)
         self._json({"ok": True})
 
-    # -- api: brand kit (music track now; logo and saved looks are added to the same place)
+    # -- api: brand kit (the song library, the logo and saved looks)
     def _brand_info(self) -> dict:
         b = self.app.store.brand()
-        m, lg = b.get("music"), b.get("logo")
-        return {"music": {"name": m["name"], "duration": m["duration"]} if m else None,
+        m, lg = pick_song(b), b.get("logo")
+        return {"music": {"name": m["name"], "duration": m["duration"], "id": m["id"]} if m else None,
+                "songs": [{"id": x["id"], "name": x["name"], "duration": x["duration"], "default": bool(m and x["id"] == m["id"])} for x in songs(b)],
                 "logo": {"name": lg["name"], "w": lg["w"], "h": lg["h"]} if lg else None,
                 "looks": sorted((b.get("looks") or {}), key=str.lower)}
 
@@ -904,7 +909,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(self.app.serialize(self.app.store.get(pid))["clips"][i])
 
     def h_music_post(self, qs):
-        """Upload the background music track (one track, shared by every project)."""
+        """Add a song to the library (it is shared by every project). The first song added becomes the default one."""
         name = re.sub(r"[^\w.\- ]+", "_", (qs.get("name") or ["music"])[0])[-120:] or "music"
         ext = Path(name).suffix.lower()
         if ext not in MUSIC_TYPES:
@@ -916,9 +921,15 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             raise ApiError(413, f"That music file is too big (the limit is {MAX_MUSIC // (1024 * 1024)} MB).")
         store = self.app.store
+        if len(songs(store.brand())) >= MAX_SONGS:
+            self.close_connection = True
+            raise ApiError(400, f"The library holds {MAX_SONGS} songs. Remove one to add another.")
         store.brand_dir.mkdir(parents=True, exist_ok=True)
         rev = int(time.time() * 1000)
         dest = store.brand_dir / f"music_{rev}{ext}"
+        while dest.exists():
+            rev += 1
+            dest = store.brand_dir / f"music_{rev}{ext}"
         left = length
         with open(dest, "wb") as fh:
             while left > 0:
@@ -934,19 +945,59 @@ class Handler(BaseHTTPRequestHandler):
         if duration is None or duration < 5:
             dest.unlink(missing_ok=True)
             raise ApiError(400, "That doesn't look like a music file (or it is shorter than 5 seconds).")
-        old = (store.brand().get("music") or {}).get("file")
-        store.update_brand(lambda b: b.update(music={"file": dest.name, "name": name, "duration": round(duration, 1), "rev": rev}))
-        if old and old != dest.name:
-            (store.brand_dir / old).unlink(missing_ok=True)
-        self._json(self._brand_info(), 201)
+        entry = {"id": f"s{rev}", "file": dest.name, "name": name, "duration": round(duration, 1), "rev": rev}
+
+        def add(b):
+            b["songs"] = songs(b) + [entry]
+            if not b.get("music"):
+                b["music"] = entry
+        store.update_brand(add)
+        self._json({**self._brand_info(), "added": entry["id"]}, 201)
+
+    def _song(self, qs) -> dict:
+        sid = (qs.get("id") or [""])[0]
+        found = next((x for x in songs(self.app.store.brand()) if x["id"] == sid), None)
+        if not found:
+            raise ApiError(404, "That song is not in the library.")
+        return found
 
     def h_music_delete(self, qs):
+        """Take a song out of the library (without an id: the default one). Projects that played it fall back to the default song."""
         store = self.app.store
-        old = (store.brand().get("music") or {}).get("file")
-        store.update_brand(lambda b: b.pop("music", None))
-        if old:
-            (store.brand_dir / old).unlink(missing_ok=True)
+        if (qs.get("id") or [""])[0]:
+            gone = self._song(qs)
+        else:
+            gone = pick_song(store.brand())
+        if gone:
+            def drop(b):
+                rest = [x for x in songs(b) if x["id"] != gone["id"]]
+                b["songs"] = rest
+                if (b.get("music") or {}).get("file") == gone["file"]:
+                    if rest:
+                        b["music"] = rest[0]
+                    else:
+                        b.pop("music", None)
+            store.update_brand(drop)
+            (store.brand_dir / gone["file"]).unlink(missing_ok=True)
         self._json(self._brand_info())
+
+    def h_music_default(self, qs):
+        """The song the streams and every project without its own choice play."""
+        pick = self._song(qs)
+
+        def put(b):
+            b["songs"] = songs(b)
+            b["music"] = pick
+        self.app.store.update_brand(put)
+        self._json(self._brand_info())
+
+    def h_media_music(self, qs, sid):
+        """A song of the library, for the play button."""
+        found = next((x for x in songs(self.app.store.brand()) if x["id"] == sid), None)
+        f = self.app.store.brand_dir / found["file"] if found else None
+        if not f or not f.is_file():
+            raise ApiError(404, "No such song.")
+        self._send_file(f, cache="private, max-age=60")
 
     def _logo_path(self) -> str | None:
         lg = self.app.store.brand().get("logo")
@@ -1695,8 +1746,8 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body()
         merged = clean_options({k: body[k] for k in EXPORT_KEYS if k in body},
                                {**DEFAULTS, **p["settings"], **p["export"]})   # anything invalid keeps today's value
-        if merged.get("music") and not self.app.store.brand().get("music"):
-            raise ApiError(400, "Add a music track first (use \"Choose music\"), then switch the music on.")
+        if merged.get("music") and not songs(self.app.store.brand()):
+            raise ApiError(400, "Add a song first (use \"Add songs\"), then switch the music on.")
         new = export_from(merged)
         new["design"] = clean_design(body["design"]) if "design" in body else clean_design(p["export"].get("design"))
         new["layout"] = clean_layout(body["layout"]) if "layout" in body else clean_layout(p["export"].get("layout"))
@@ -2432,6 +2483,7 @@ ROUTES = [
     ("DELETE", re.compile(r"/api/sfx"), Handler.h_sfx_delete),
     ("GET", re.compile(r"/media/sfx/([a-z]{1,20})"), Handler.h_media_sfx),
     ("GET", re.compile(r"/media/sfxc/([A-Za-z0-9._-]{1,60})"), Handler.h_media_sfx_custom),
+    ("GET", re.compile(r"/media/music/([A-Za-z0-9_-]{1,40})"), Handler.h_media_music),
     ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)/sfx"), Handler.h_clip_sfx),
     ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)/skip"), Handler.h_clip_skip),
     ("GET", re.compile(r"/api/clips/day"), Handler.h_clips_day),
@@ -2439,6 +2491,7 @@ ROUTES = [
     ("POST", re.compile(r"/api/editor/sample-preview"), Handler.h_editor_sample_preview),
     ("POST", re.compile(r"/api/editor/apply"), Handler.h_editor_apply),
     ("GET", re.compile(r"/api/brand"), Handler.h_brand_get),
+    ("POST", re.compile(r"/api/music/default"), Handler.h_music_default),
     ("POST", re.compile(r"/api/music"), Handler.h_music_post),
     ("DELETE", re.compile(r"/api/music"), Handler.h_music_delete),
     ("GET", re.compile(r"/api/update"), Handler.h_update_get),

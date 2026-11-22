@@ -369,7 +369,7 @@ def _music_bytes(tmp_path, secs=12, ext="mp3"):
     return f.read_bytes()
 
 
-def test_music_upload_is_validated_and_replaceable(api, tmp_path):
+def test_music_upload_is_validated_and_kept_in_a_library(api, tmp_path):
     assert api.call("GET", "/api/brand")[1]["music"] is None
     assert api.call("POST", "/api/music?name=notes.txt", b"hello")[0] == 400                  # not a sound file type
     assert api.call("POST", "/api/music?name=fake.mp3", b"this is not audio at all")[0] == 400  # right name, not audio
@@ -378,12 +378,14 @@ def test_music_upload_is_validated_and_replaceable(api, tmp_path):
 
     code, body, _ = api.call("POST", "/api/music?name=My%20song.mp3", _music_bytes(tmp_path))
     assert code == 201 and body["music"]["name"] == "My song.mp3" and 11 < body["music"]["duration"] < 13
-    first = list((api.app.store.brand_dir).glob("music_*"))
-    assert len(first) == 1
+    assert len(list((api.app.store.brand_dir).glob("music_*"))) == 1
 
     api.call("POST", "/api/music?name=other.wav", _music_bytes(tmp_path, secs=8, ext="wav"))
-    assert api.call("GET", "/api/brand")[1]["music"]["name"] == "other.wav"
-    assert len(list(api.app.store.brand_dir.glob("music_*"))) == 1                            # the old track was removed
+    info = api.call("GET", "/api/brand")[1]
+    assert [x["name"] for x in info["songs"]] == ["My song.mp3", "other.wav"] and info["music"]["name"] == "My song.mp3"   # both are kept; the first stays the default
+    assert len(list(api.app.store.brand_dir.glob("music_*"))) == 2
+    assert api.call("DELETE", "/api/music")[1]["music"]["name"] == "other.wav"                 # no id: the default one goes, the other takes over
+    assert len(list(api.app.store.brand_dir.glob("music_*"))) == 1
     assert api.call("DELETE", "/api/music")[1]["music"] is None
     assert not list(api.app.store.brand_dir.glob("music_*"))
 
@@ -394,7 +396,7 @@ def test_audio_options_mark_clips_stale_and_music_needs_a_track(api, video, tmp_
     assert p["export"]["normalize"] is False and p["export"]["music"] is False and not p["clips"][0]["stale"]
 
     code, body, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"music": True})
-    assert code == 400 and "music track" in body["error"]                                     # nothing to play yet
+    assert code == 400 and "Add a song" in body["error"]                                     # nothing to play yet
 
     _, p, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"normalize": True})
     assert p["export"]["normalize"] is True and p["clips"][0]["stale"]
@@ -411,8 +413,10 @@ def test_audio_options_mark_clips_stale_and_music_needs_a_track(api, video, tmp_
     p = api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" and not c["stale"] for c in p["clips"]))
     assert probe(str(api.app.store.dir(pid) / p["clips"][0]["file"])).has_audio
 
-    api.call("POST", "/api/music?name=newer.mp3", _music_bytes(tmp_path, secs=9))              # a different track: re-export needed
-    assert api.call("GET", f"/api/projects/{pid}")[1]["clips"][0]["stale"] is True
+    added = api.call("POST", "/api/music?name=newer.mp3", _music_bytes(tmp_path, secs=9))[1]["added"]
+    assert api.call("GET", f"/api/projects/{pid}")[1]["clips"][0]["stale"] is False            # a song in the library that this project does not play changes nothing
+    _, p, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"music_track": added})  # a different song: re-export needed
+    assert p["export"]["music_track"] == added and p["clips"][0]["stale"] is True
 
 
 # ---------------------------------------------------------------- dynamic zoom setting

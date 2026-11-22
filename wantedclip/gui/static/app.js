@@ -13,6 +13,8 @@ const ICONS = {
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
   plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
   play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+  pause: '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>',
+  music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
   folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
@@ -121,6 +123,22 @@ const fmtDur = (t) => {
   const hh = Math.floor(t / 3600), mm = Math.floor((t % 3600) / 60), ss = t % 60;
   return hh ? `${hh}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${mm}:${String(ss).padStart(2, '0')}`;
 };
+const songName = (n) => String(n || '').replace(/\.[A-Za-z0-9]{2,5}$/, '');
+/* add songs to the library, one after another; gives back the newest library and the ids of the songs that were added */
+async function uploadSongFiles(files) {
+  const added = []; let latest = null;
+  for (const f of files) {
+    toast(`Adding ${songName(f.name)}...`);
+    try {
+      const r = await fetch('/api/music?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'X-Token': TOKEN }, body: f });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || `Upload failed (${r.status})`);
+      latest = d; added.push(d.added);
+    } catch (err) { toast(`${songName(f.name)}: ${err.message}`, true); }
+  }
+  if (added.length) toast(added.length === 1 ? 'Song added.' : `${added.length} songs added.`);
+  return { brand: latest, added };
+}
 const fmtClock = (t) => {
   t = Math.max(0, t || 0);
   const hh = Math.floor(t / 3600), mm = Math.floor((t % 3600) / 60), ss = (t % 60).toFixed(1).padStart(4, '0');
@@ -218,7 +236,7 @@ menuBtn.addEventListener('click', () => setMenu(!shell.classList.contains('open'
 document.getElementById('scrim').addEventListener('click', () => setMenu(false));
 window.addEventListener('hashchange', () => setMenu(false));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setMenu(false); });
-const NAV = { home: ['Dashboard', 'home'], projects: ['Projects', 'film'], download: ['Downloader', 'download'], streams: ['Streams', 'radio'], clips: ['Clips', 'layers'], editor: ['Editor', 'edit'], campaigns: ['Campaigns', 'tag'] };
+const NAV = { home: ['Dashboard', 'home'], projects: ['Projects', 'film'], download: ['Downloader', 'download'], streams: ['Streams', 'radio'], clips: ['Clips', 'layers'], editor: ['Editor', 'edit'], campaigns: ['Campaigns', 'tag'], music: ['Music', 'music'] };
 for (const [key, [, ic]] of Object.entries(NAV)) document.getElementById('nav-' + key).prepend(icon(ic, 18));
 
 async function openSettings() {
@@ -811,31 +829,41 @@ function projectView(pid) {
   let titleStyleSel = null;
   let toolKey = '';
 
-  // audio: even out the volume, background music (one track shared by all projects)
-  let brand = { music: null };
+  // audio: even out the volume, background music (a library of songs shared by all projects; each project plays one of them)
+  let brand = { music: null, songs: [] };
   const audio = {};
+  let songPlayer = null;
+  const songList = () => brand.songs || [];
+  const songNow = () => songList().find((x) => x.id === p.export.music_track) || songList().find((x) => x.default) || songList()[0] || null;
+  function stopSong() {
+    if (songPlayer) { songPlayer.pause(); songPlayer = null; }
+    if (audio.play) { audio.play.replaceChildren(icon('play', 14)); audio.play.title = 'Play a preview of this song'; }
+  }
+  function playSong() {
+    const cur = songNow();
+    if (songPlayer || !cur) { stopSong(); return; }
+    const a = new Audio(mediaUrl('/media/music/' + cur.id));
+    songPlayer = a;
+    a.addEventListener('ended', () => { if (songPlayer === a) stopSong(); });
+    a.play().then(() => { if (songPlayer === a) { audio.play.replaceChildren(icon('pause', 14)); audio.play.title = 'Stop the preview'; } })
+      .catch(() => { if (songPlayer === a) stopSong(); toast('Could not play it here.', true); });
+  }
   function syncAudio() {
     if (!audio.norm) return;
-    const e = p.export;
+    const e = p.export, list = songList(), cur = songNow();
     audio.norm.checked = !!e.normalize;
-    audio.music.checked = !!e.music && !!brand.music;
-    audio.music.disabled = !brand.music;
+    audio.music.checked = !!e.music && !!cur;
+    audio.music.disabled = !cur;
     audio.vol.value = String([10, 20, 30, 45].reduce((best, v) => (Math.abs(v - (e.music_volume || 20)) < Math.abs(best - (e.music_volume || 20)) ? v : best), 20));
-    audio.vol.disabled = !brand.music;
+    audio.vol.disabled = !cur;
     if (audio.auto) audio.auto.value = e.auto_music || 'auto';
-    audio.name.textContent = brand.music ? `${brand.music.name} (${fmtDur(brand.music.duration)})` : 'No music chosen';
-    audio.remove.style.display = brand.music ? '' : 'none';
+    audio.song.replaceChildren(...list.map((x) => h('option', { value: x.id }, `${songName(x.name)} (${fmtDur(x.duration)})${x.default ? ' - default' : ''}`)));
+    if (cur) audio.song.value = cur.id;
+    for (const el of [audio.song, audio.play, audio.remove]) el.style.display = cur ? '' : 'none';
+    audio.def.style.display = cur && !cur.default ? '' : 'none';
+    audio.none.style.display = cur ? 'none' : '';
   }
   async function loadBrand() { try { brand = await api('GET', '/api/brand'); syncAudio(); } catch (err) { /* the toolbar still works without it */ } }
-  async function uploadMusic(file) {
-    toast('Uploading music...');
-    try {
-      const r = await fetch('/api/music?name=' + encodeURIComponent(file.name), { method: 'POST', headers: { 'X-Token': TOKEN }, body: file });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.error || `Upload failed (${r.status})`);
-      brand = d; syncAudio(); toast('Music added. Switch "Music" on, then export.');
-    } catch (err) { toast(err.message, true); }
-  }
 
   let writing = false;
   async function writeText(indexes) {
@@ -1109,7 +1137,7 @@ function projectView(pid) {
     if (toolKey !== key) {
       toolKey = key;
       const post = async (patch) => {
-        try { p = await api('POST', `/api/projects/${pid}/export-settings`, patch); paintCards(); } catch (err) { toast(err.message, true); }
+        try { p = await api('POST', `/api/projects/${pid}/export-settings`, patch); paintCards(); syncAudio(); } catch (err) { toast(err.message, true); }
       };
       chips.caption = styleChips(e.caption_style, (v) => post({ caption_style: v, design: {} }));   // a preset replaces any custom look
       customTag = h('span', { class: 'tag', title: 'You changed fonts, colours or layout' }, 'Customized');
@@ -1150,24 +1178,44 @@ function projectView(pid) {
           picker('Ending', ENDINGS, endingOf(e.ending), 'ending'),
           picker('Original sound', SOUNDS, e.sound || 'keep', 'sound'))),
         h('div', { class: 'trow' }, (() => {
-          const file = h('input', { type: 'file', accept: 'audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac', style: { display: 'none' } });
-          file.addEventListener('change', () => { if (file.files[0]) uploadMusic(file.files[0]); file.value = ''; });
+          const file = h('input', { type: 'file', multiple: true, accept: 'audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac', style: { display: 'none' } });
+          file.addEventListener('change', async () => {
+            const files = [...file.files]; file.value = '';
+            if (!files.length) return;
+            const r = await uploadSongFiles(files);
+            if (!r.brand) return;
+            brand = r.brand; stopSong(); syncAudio();
+            await post({ music_track: r.added[r.added.length - 1], music: true });                  // the song you just added plays in this project
+          });
           const volSel = h('select', { 'aria-label': 'Music volume' }, MUSIC_VOLUMES.map(([v, t]) => h('option', { value: v }, t)));
           volSel.addEventListener('change', () => post({ music_volume: Number(volSel.value) }));
           const normTog = toggle('Even out volume', e.normalize, (v) => post({ normalize: v }));
           const musTog = toggle('Background music', e.music, (v) => post({ music: v }));
           audio.norm = normTog.querySelector('input'); audio.music = musTog.querySelector('input'); audio.vol = volSel;
-          audio.name = h('span', { class: 'hint', style: { margin: 0 } });
-          audio.remove = h('button', { class: 'btn icon ghost small', title: 'Remove the music track', 'aria-label': 'Remove the music track', onclick: async () => {
-            try { brand = await api('DELETE', '/api/music'); syncAudio(); if (p.export.music) post({ music: false }); } catch (err) { toast(err.message, true); }
-          } }, icon('x', 14));
+          audio.song = h('select', { 'aria-label': 'Song', title: 'The song this project plays' });
+          audio.song.addEventListener('change', () => { stopSong(); post({ music_track: audio.song.value, music: true }); });
+          audio.play = h('button', { class: 'btn icon ghost small', 'aria-label': 'Play a preview of this song', title: 'Play a preview of this song', onclick: playSong }, icon('play', 14));
+          audio.def = h('button', { class: 'btn small ghost', title: 'Streams, and projects that have not chosen a song, play this one', onclick: async () => {
+            const cur = songNow(); if (!cur) return;
+            try { brand = await api('POST', '/api/music/default?id=' + cur.id); syncAudio(); toast('Streams, and projects with no song of their own, play this one now.'); } catch (err) { toast(err.message, true); }
+          } }, 'Make default');
+          audio.remove = h('button', { class: 'btn icon ghost small', title: 'Remove this song from your songs', 'aria-label': 'Remove this song from your songs', onclick: async () => {
+            const cur = songNow(); if (!cur) return;
+            if (!confirm(`Remove "${songName(cur.name)}" from your songs? Clips you already exported keep it until you export them again.`)) return;
+            try {
+              stopSong(); brand = await api('DELETE', '/api/music?id=' + cur.id); syncAudio();
+              if (!songList().length) await post({ music: false, music_track: '' });
+              else if (p.export.music_track === cur.id) await post({ music_track: '' });
+            } catch (err) { toast(err.message, true); }
+          } }, icon('trash', 14));
+          audio.none = h('span', { class: 'hint', style: { margin: 0 } }, 'No songs yet');
           const autoSel = h('select', { 'aria-label': 'Music the app adds when the original sound is removed', title: 'Used when Original sound is "Remove it" and no song is chosen' }, AUTO_MUSICS.map(([v, t]) => h('option', { value: v }, 'Auto music: ' + t)));
           autoSel.value = e.auto_music || 'auto';
           autoSel.addEventListener('change', () => post({ auto_music: autoSel.value }));
           audio.auto = autoSel;
-          return h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Audio'), normTog, musTog, autoSel,
-            h('button', { class: 'btn small', title: 'Pick a song or sound to play quietly under the speech', onclick: () => file.click() }, icon('upload', 14), 'Choose music'),
-            file, audio.name, audio.remove, volSel);
+          return h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Audio'), normTog, musTog, audio.song, audio.play, audio.def, audio.remove, audio.none,
+            h('button', { class: 'btn small', title: 'Add songs from your computer. Pick as many as you like, then choose one per project.', onclick: () => file.click() }, icon('upload', 14), 'Add songs'),
+            file, volSel, autoSel);
         })()),
         h('div', { class: 'trow end' },
           h('button', { class: 'btn', id: 'find-moment', title: 'Search what was said and make a clip from it', onclick: findMomentDialog }, icon('search', 16), 'Find a moment'),
@@ -1864,7 +1912,7 @@ function projectView(pid) {
       document.addEventListener('visibilitychange', onVisible);
       watchUploads();
     },
-    destroy() { dead = true; clearInterval(timer); clearInterval(ytWatch); ytWatch = null; document.removeEventListener('visibilitychange', onVisible); },
+    destroy() { dead = true; stopSong(); clearInterval(timer); clearInterval(ytWatch); ytWatch = null; document.removeEventListener('visibilitychange', onVisible); },
   };
 }
 
@@ -2957,6 +3005,44 @@ function campaignsView() {
   return { root, start() { load(); }, destroy() { dead = true; } };
 }
 
+/* ------------------------------------------------------------------ the music library */
+function musicView() {
+  const root = h('div', { class: 'page' });
+  const list = h('div', { class: 'songgrid' });
+  let dead = false, info = { songs: [] };
+  const file = h('input', { type: 'file', multiple: true, accept: 'audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac', style: { display: 'none' } });
+  file.addEventListener('change', async () => {
+    const files = [...file.files]; file.value = '';
+    if (!files.length) return;
+    const r = await uploadSongFiles(files);
+    if (r.brand && !dead) { info = r.brand; paint(); }
+  });
+  const row = (x) => h('div', { class: 'card songrow' },
+    h('div', { class: 'song-top' }, h('span', { class: 'tile-ic' }, icon('music', 20)),
+      h('div', { class: 'song-name' }, h('b', {}, songName(x.name)), h('small', {}, fmtDur(x.duration))),
+      x.default ? h('span', { class: 'tag good', title: 'Streams, and projects that have not chosen a song, play this one' }, 'Default')
+        : h('button', { class: 'btn small ghost', title: 'Streams, and projects that have not chosen a song, play this one', onclick: async () => {
+          try { info = await api('POST', '/api/music/default?id=' + x.id); paint(); toast('Streams, and projects with no song of their own, play this one now.'); } catch (e) { toast(e.message, true); }
+        } }, 'Make default'),
+      h('button', { class: 'btn icon ghost small', title: 'Remove this song', 'aria-label': 'Remove ' + songName(x.name), onclick: async () => {
+        if (!confirm(`Remove "${songName(x.name)}" from your songs? Clips you already exported keep it until you export them again.`)) return;
+        try { info = await api('DELETE', '/api/music?id=' + x.id); paint(); } catch (e) { toast(e.message, true); }
+      } }, icon('trash', 14))),
+    h('audio', { controls: true, preload: 'none', src: mediaUrl('/media/music/' + x.id) }));
+  function paint() {
+    fill(list, info.songs.length ? info.songs.map(row)
+      : h('div', { class: 'empty' }, 'No songs yet. Add the songs you want in your clips (mp3, m4a, wav, ogg, flac or aac). You can play each one here, then choose one for every project in the Editor.'));
+  }
+  root.addEventListener('play', (ev) => { root.querySelectorAll('audio').forEach((a) => { if (a !== ev.target) a.pause(); }); }, true);
+  root.append(
+    h('div', { class: 'dash-head' }, h('div', {}, h('h1', {}, 'Music'), h('p', { class: 'hint' }, 'Your songs. Play one to hear it, and pick one for each project in the Editor.')),
+      h('button', { class: 'btn primary', onclick: () => file.click() }, icon('upload', 16), 'Add songs'), file),
+    h('p', { class: 'hint songnote' }, 'Only add music you are allowed to use. Songs by other artists can get a video muted or claimed on YouTube. The music the app makes itself is always safe (Editor, Auto music).'),
+    list);
+  async function load() { try { info = await api('GET', '/api/brand'); } catch (e) { toast(e.message, true); } if (!dead) paint(); }
+  return { root, start() { load(); }, destroy() { dead = true; root.querySelectorAll('audio').forEach((a) => a.pause()); } };
+}
+
 /* ------------------------------------------------------------------ the dashboard */
 function dashboardView() {
   const root = h('div', { class: 'page dash' });
@@ -3007,7 +3093,7 @@ function dashboardView() {
 
 /* ------------------------------------------------------------------ router */
 let view = null;
-const TOOL_PAGES = [['#/download', downloadView], ['#/streams', streamsView], ['#/clips', clipsView], ['#/editor', editorView], ['#/campaigns', campaignsView]];
+const TOOL_PAGES = [['#/download', downloadView], ['#/streams', streamsView], ['#/clips', clipsView], ['#/editor', editorView], ['#/campaigns', campaignsView], ['#/music', musicView]];
 function pickView() {
   const hash = location.hash;
   if (!hideTools()) for (const [prefix, make] of TOOL_PAGES) if (hash.startsWith(prefix)) return make();
@@ -3018,7 +3104,7 @@ function currentSection() {
   const hash = location.hash;
   if (/^#\/p\//.test(hash) || hash.startsWith('#/projects')) return 'projects';
   if (/^#\/x\//.test(hash)) return 'x';
-  for (const key of ['download', 'streams', 'clips', 'editor', 'campaigns']) if (hash.startsWith('#/' + key)) return hideTools() ? 'projects' : key;
+  for (const key of ['download', 'streams', 'clips', 'editor', 'campaigns', 'music']) if (hash.startsWith('#/' + key)) return hideTools() ? 'projects' : key;
   return hideTools() ? 'projects' : 'home';
 }
 function syncNav() {

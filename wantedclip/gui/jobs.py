@@ -23,7 +23,7 @@ from ..media import make_thumb, probe
 from ..transcript_edit import merge_override
 from ..pipeline import Cancelled
 from ..presets import NEEDS_FACES, WHISPER, output_size
-from .store import Store, export_subfolder_name, render_signature, screen_title
+from .store import Store, export_subfolder_name, pick_song, render_signature, screen_title
 from .ytauth import ONE_PIECE, auth_options, download_message, is_join_error  # noqa: F401  (download_message is re-exported)
 
 # where each engine stage sits on the project's 0-1 progress bar
@@ -616,8 +616,9 @@ class Manager:
         detector = self._get_detector("auto" if needs_faces else "center", log)
         brand = self.store.brand()
         music_path = None
-        if exp.get("music") and brand.get("music"):
-            candidate = self.store.brand_dir / brand["music"]["file"]
+        song = pick_song(brand, exp) if exp.get("music") else None
+        if song:
+            candidate = self.store.brand_dir / song["file"]
             music_path = str(candidate) if candidate.is_file() else None
         logo_path = None
         if (exp.get("brand") or {}).get("logo") and brand.get("logo"):
