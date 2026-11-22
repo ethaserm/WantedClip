@@ -172,7 +172,13 @@ class StreamWatches:
         s = clean_options({"length": "short", **stream_options(chosen)}, settings)
         fmt = {k: v for k, v in export_from(s).items() if k in ("reframe", "caption_style", "format", "title_mode", "hook", "backdrop")}
 
+        look = (self.store.brand().get("looks") or {}).get(chosen.get("look", ""))
+
         def change(q):
+            if look:
+                from .server import export_with_look
+                from .store import DEFAULTS
+                q["export"] = export_with_look(look, {**DEFAULTS, **q.get("settings", {}), **q.get("export", {})}, self.store.brand())
             q.setdefault("export", {}).update(fmt)
             if chosen.get("campaign"):                                    # the campaign the streams' clips are made for
                 q["export"]["campaign"] = chosen["campaign"]
@@ -381,6 +387,10 @@ class StreamWatches:
         fmt = clean_stream_format(self.store.settings().get("stream_format"))
         s = clean_options({"length": "short", **stream_options(fmt)}, self.store.settings())
         export = export_from(s)
+        look = (self.store.brand().get("looks") or {}).get(fmt.get("look", ""))
+        if look:                                                                                                    # a saved look (Design, Looks): everything in it, logo and the rest too
+            from .server import export_with_look
+            export = export_with_look(look, {**self.store.settings(), **s}, self.store.brand())
         if fmt.get("editor"):                                                                                       # the Editor's look for stream clips
             export["layout"], export["design"] = fmt.get("layout", {}), fmt.get("design", {})
         p = self.store.create(title=title or w["name"], source=video, url=None, settings=s, export=export)

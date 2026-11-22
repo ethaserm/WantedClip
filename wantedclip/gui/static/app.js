@@ -2073,7 +2073,25 @@ function formatCard() {
   const cur = () => (lastStatus && lastStatus.stream_format) || { reframe: 'action' };
   const same = [['', 'Same as my Settings']];
   const fields = {};
-  const campSlot = h('div');
+  const campSlot = h('div'), lookSlot = h('div', { style: { gridColumn: '1 / -1' } });
+  let lookSel = null;
+  const syncFields = (f) => { for (const k of ['reframe', 'caption_style', 'title_mode', 'format', 'backdrop']) if (fields[k]) fields[k].value = f[k] !== undefined ? String(f[k]) : (k === 'reframe' ? 'facecam' : ''); };
+  const paintLook = async () => {                                   // "My custom design": a look saved in a project (Design, Looks) used for the clips streams make
+    let looks = [];
+    try { looks = (await api('GET', '/api/brand')).looks || []; } catch (e) { /* none */ }
+    const cur = (lastStatus && lastStatus.stream_format && lastStatus.stream_format.look) || '';
+    fill(lookSlot, selectField('My custom design', [['', looks.length ? 'None (use the choices below)' : 'None saved yet'], ...looks.map((n) => [n, n])], looks.includes(cur) ? cur : '', async (v) => {
+      try {
+        const r = await api('POST', '/api/streams/look', { name: v });
+        if (lastStatus) lastStatus.stream_format = r.stream_format;
+        syncFields(r.stream_format);
+        toast(v ? `Stream clips use your design "${v}" now (clips already exported show "Re-export").` : 'Stream clips use the choices below again.');
+      } catch (e) { toast(e.message, true); }
+    }, looks.length ? 'A design you saved in a project (the Looks button next to Design): framing, captions, title, text, logo and more. It sets the choices below.'
+      : 'Open a project, set it up the way you like, press Looks (next to Design) and save it. Then it shows up here.'));
+    lookSel = lookSlot.querySelector('select');
+  };
+  paintLook();
   const paintCamp = () => fill(campSlot, selectField('Campaign', campOptions([['', 'None (not a campaign)']]), CAMPS.stream, async (v) => {
     try { await api('POST', '/api/campaigns/stream', { campaign: v }); CAMPS.stream = v; toast(v ? 'The clips streams make are for that campaign from now on: its banner and its rules (clips already exported show "Re-export").' : 'Stream clips are not for a campaign now.'); }
     catch (e) { toast(e.message, true); }
@@ -2085,6 +2103,7 @@ function formatCard() {
     try {
       const r = await api('POST', '/api/settings', { stream_format: body });
       if (lastStatus) lastStatus.stream_format = r.stream_format || body;
+      if (lookSel) lookSel.value = '';                                // you changed something by hand: it is your own mix now, not the saved design
       toast('Saved. New clips from streams use this, and so do the streams being watched now (clips already exported show as out of date: export them again).');
     } catch (e) { toast(e.message, true); }
   };
@@ -2098,6 +2117,7 @@ function formatCard() {
       h('h3', { style: { margin: '0 0 4px', fontSize: '16px' } }, 'Format of the clips from streams'),
       h('div', { class: 'hint', style: { margin: '0 0 10px' } }, 'How the clips a stream makes by itself look. The rest (sound, music, folder, end of the clip) follows your Settings. You can still change one clip in its project afterwards.'),
       h('div', { class: 'opts' },
+        lookSlot,
         (() => {
           const f = make('Framing', 'reframe', REFRAMES, false), sel = fields.reframe;
           const fsw = faceSwitch(() => sel.value, (v) => { sel.value = v; fsw.update(); save(); });

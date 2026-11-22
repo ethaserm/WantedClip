@@ -312,6 +312,8 @@ def clean_stream_format(d) -> dict:
             out[key] = d[key]
     if isinstance(d.get("campaign"), str) and campaigns.ID_RE.fullmatch(d["campaign"]):                    # the campaign the clips of streams are made for
         out["campaign"] = d["campaign"]
+    if isinstance(d.get("look"), str) and 0 < len(d["look"].strip()) <= 40:                                 # a saved look (Design, Looks) the clips of streams use
+        out["look"] = d["look"].strip()
     if not isinstance(d.get("quality"), bool) and d.get("quality") in (720, 1080, 2160):       # how sharp the recording is (not part of how a clip looks)
         out["quality"] = int(d["quality"])
     if not isinstance(d.get("keep_minutes"), bool) and d.get("keep_minutes") in (0, 60, 120, 240, 480):     # how long a recording file grows before a new one starts
@@ -333,7 +335,7 @@ def _preview_pixels(body: dict) -> int:
 
 def stream_options(fmt: dict) -> dict:
     """The stream format as export settings: "no title" is the title line switched off."""
-    o = {k: v for k, v in fmt.items() if k not in ("quality", "keep_minutes", "layout", "design", "editor")}
+    o = {k: v for k, v in fmt.items() if k not in ("quality", "keep_minutes", "layout", "design", "editor", "look")}
     o["campaign"] = fmt.get("campaign", "")
     if o.get("title_mode") == "none":
         o["title_mode"], o["hook"] = "hook", False
@@ -356,6 +358,22 @@ def export_from(s: dict) -> dict:
             "zoom": s.get("zoom", "off"), "backdrop": s.get("backdrop", "black"), "grade": s.get("grade", "off"), "fade": s.get("fade", "off"), "title_mode": s.get("title_mode", "hook"), "sound": s.get("sound", "keep"), "auto_music": s.get("auto_music", "auto"), "ending": s.get("ending", "off"), "end_text": s.get("end_text", ""), "normalize": bool(s.get("normalize")), "music": bool(s.get("music")),
             "music_volume": int(s.get("music_volume", 20)), "brand": clean_brand(s.get("brand")), "design": clean_design(s.get("design")),
             "layout": clean_layout(s.get("layout")), **({"campaign": s["campaign"]} if s.get("campaign") else {})}
+
+
+def stream_format_from_look(look: dict) -> dict:
+    """What a saved look says about the clips of streams: the framing, captions, shape, background, title, layout and text design."""
+    out: dict = {}
+    if look.get("reframe") in REFRAMES:
+        out["reframe"] = look["reframe"]
+    for key, allowed in (("caption_style", CAPTION_STYLES), ("format", FORMATS), ("backdrop", BACKDROPS)):
+        if look.get(key) in allowed:
+            out[key] = look[key]
+    if look.get("hook") is False:
+        out["title_mode"] = "none"
+    elif look.get("title_mode") in TITLE_MODES:
+        out["title_mode"] = look["title_mode"]
+    out["layout"], out["design"], out["editor"] = clean_layout(look.get("layout")), clean_design(look.get("design")), True
+    return out
 
 
 def look_snapshot(export: dict) -> dict:
@@ -1108,6 +1126,29 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "No look with that name.")
         store.update_brand(lambda b: b["looks"].pop(name, None))
         self._json(self._brand_info())
+
+    def h_streams_look(self, qs):
+        """Use a saved look (Design, Looks) for the clips streams make by themselves: its framing, captions, title, shape, text design, layout,
+        logo and the rest. "" = no look. The streams being watched now and their projects follow it."""
+        store = self.app.store
+        name = str(self._body().get("name") or "")
+        fmt = clean_stream_format(store.settings().get("stream_format"))
+        if name:
+            look = (store.brand().get("looks") or {}).get(name)
+            if look is None:
+                raise ApiError(404, "No look with that name.")
+            fmt.update(stream_format_from_look(look))
+            fmt["look"] = name
+        else:
+            fmt.pop("look", None)
+        store.save_settings({"stream_format": clean_stream_format(fmt)})
+        self.app._status = None
+        if self.app.streams is not None:
+            self.app.streams.apply_format()
+            for p in store.all():
+                if p.get("stream"):
+                    self.app.streams.apply_format_to(p["id"])
+        self._json({"stream_format": clean_stream_format(store.settings().get("stream_format"))})
 
     def h_project_apply_look(self, qs, pid):
         p = self._project(pid)
@@ -2325,6 +2366,7 @@ ROUTES = [
     ("GET", re.compile(r"/api/brand/logo"), Handler.h_logo_get),
     ("POST", re.compile(r"/api/logo"), Handler.h_logo_post),
     ("DELETE", re.compile(r"/api/logo"), Handler.h_logo_delete),
+    ("POST", re.compile(r"/api/streams/look"), Handler.h_streams_look),
     ("POST", re.compile(r"/api/looks"), Handler.h_look_save),
     ("DELETE", re.compile(r"/api/looks"), Handler.h_look_delete),
     ("POST", re.compile(rf"/api/projects/{PID}/apply-look"), Handler.h_project_apply_look),
