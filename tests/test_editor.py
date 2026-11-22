@@ -15,8 +15,8 @@ BOX = SAMPLE_FACE_BOX
 def test_the_layout_numbers_are_kept_inside_their_limits_and_only_when_they_differ_from_the_default():
     assert lay.clean_layout({}) == {} and lay.clean_layout(None) == {} and lay.clean_layout("x") == {}
     got = lay.clean_layout({"top": 999, "bottom": -5, "gap": 3.6, "game_share": 3, "game_zoom": 100, "face_x": True, "crop_zoom": "150", "nonsense": 1})
-    assert got == {"top": 35, "bottom": 0, "gap": 4}                              # clamped to the limits; default / auto / bool / text / unknown are dropped
-    assert lay.clean_layout({"game_share": 60})["game_share"] == 60 and "game_share" not in lay.clean_layout({"game_share": 10})
+    assert got == {"top": 35, "bottom": 0, "gap": 4, "game_share": 25}            # clamped to the limits; default / bool / text / unknown are dropped
+    assert lay.clean_layout({"game_share": 60})["game_share"] == 60 and "game_share" not in lay.clean_layout({"game_share": 62})
     assert lay.clean_layout({"face_box": [2, 60, 25, 98]})["face_box"] == [2.0, 60.0, 25.0, 98.0]
     for bad in ([1, 2, 3], [10, 10, 11, 90], [50, 10, 20, 90], ["a", 1, 2, 3], [0, 0, 100, True]):
         assert "face_box" not in lay.clean_layout({"face_box": bad})
@@ -157,3 +157,69 @@ def test_a_clip_is_exported_with_the_editors_layout_and_a_hand_drawn_facecam_box
                                   layout={"crop_zoom": 160, "crop_x": 30, "crop_y": -20}, log=lambda *_: None)
     second = probe(str(tmp_path / "out2" / other[0]["file"]))
     assert (second.width, second.height) == (1080, 1920)
+
+
+def test_the_gameplay_is_bigger_than_the_face_unless_you_say_otherwise():
+    from wantedclip.render import _cover
+    frame = sample_frame()
+    for first in (False, True):
+        trace: list = []
+        out = _compose_facecam(frame, 1080, 1920, BOX, first, "blur", None, trace)
+        panels = {name: (x1 - x0, y1 - y0) for name, x0, y0, x1, y1 in trace}
+        assert panels["Game"][0] == 1080 and panels["Face"][0] == 1080
+        assert panels["Game"][1] > panels["Face"][1] * 1.4                                                      # about 62 / 38: the game clearly bigger
+        assert [t[0] for t in trace] == (["Face", "Game"] if first else ["Game", "Face"])                      # the order is the choice of framing
+        assert abs(panels["Game"][1] + panels["Face"][1] - (1920 - int(1920 * 0.14) - int(1920 * 0.04))) <= 2    # together they fill the room: nothing is left over
+        assert out.shape == (1920, 1080, 3)
+    trace = []
+    _compose_facecam(frame, 1080, 1920, BOX, False, "black", {"game_share": 35}, trace)
+    sizes = {t[0]: t[4] - t[2] for t in trace}
+    assert sizes["Face"] > sizes["Game"]                                                                         # and you can give the face the bigger share
+    narrow = []
+    _compose_facecam(frame, 1080, 1920, BOX, False, "black", {"face_scale": 50, "face_x": 50, "gap": 4}, narrow)
+    face = next(t for t in narrow if t[0] == "Face")
+    assert face[3] - face[1] == 540 and face[3] == 1080 and narrow[1][2] - narrow[0][4] == int(1080 * 0.04)      # half as wide, pushed right, a gap between
+    # a picture is cut to fit its panel, never bent: a wide region into a tall panel keeps the middle
+    assert _cover((0, 0, 1280, 720), 1.0) == (280, 0, 1000, 720)
+    assert _cover((0, 0, 400, 300), 4.0) == (0, 69, 400, 169) or _cover((0, 0, 400, 300), 4.0)[3] - _cover((0, 0, 400, 300), 4.0)[1] == 100
+    assert _cover((0, 0, 1280, 720), 1.0, 2.0) == (460, 180, 820, 540)                                           # zoomed in: a smaller window in the same middle
+    top, bottom = _cover((0, 0, 400, 300), 4.0, 1.0, 0.5, 0.0), _cover((0, 0, 400, 300), 4.0, 1.0, 0.5, 1.0)
+    assert top[1] == 0 and bottom[3] == 300                                                                      # the focus slides the cut: the top of the face, or the bottom
+
+
+def test_the_face_can_be_zoomed_and_the_cut_can_slide_and_both_are_kept_inside_their_limits():
+    got = lay.clean_layout({"face_zoom": 999, "face_focus": -5})
+    assert got == {"face_zoom": 250, "face_focus": 0}
+    assert lay.clean_layout({"face_zoom": 100, "face_focus": 40}) == {}                                          # the defaults are not saved
+    frame = sample_frame()
+    plain, zoomed = [], []
+    a = _compose_facecam(frame, 1080, 1920, BOX, False, "black", None, plain)
+    b = _compose_facecam(frame, 1080, 1920, BOX, False, "black", {"face_zoom": 220}, zoomed)
+    assert plain == zoomed                                                                                           # zooming does not move the panels ...
+    _, _, y0, _, y1 = next(t for t in plain if t[0] == "Face")
+    assert np.abs(a[y0:y1].astype(int) - b[y0:y1].astype(int)).mean() > 5                                       # ... it changes what is inside the face panel
+    assert np.abs(a[:y0 - 1].astype(int) - b[:y0 - 1].astype(int)).mean() < 1                                    # and the game panel stays as it was
+
+
+def test_the_preview_can_show_the_typed_watermark_and_the_outlines_of_the_panels(api):
+    import cv2
+
+    def shot(**more):
+        code, jpg, _ = api.call("POST", "/api/editor/sample-preview", {"size": "large", **more}, raw=True)
+        assert code == 200
+        return cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+    base, marked = shot(), shot(watermark_text="@WantedLevel", watermark_pos="top-right")
+    small = api.call("POST", "/api/editor/sample-preview", {"size": "small"}, raw=True)[1]
+    assert base.shape[0] > cv2.imdecode(np.frombuffer(small, np.uint8), cv2.IMREAD_COLOR).shape[0] * 1.5          # "large" is a bigger picture than the gallery's small ones
+    h, w = base.shape[:2]
+    corner = (slice(int(h * 0.15), int(h * 0.27)), slice(int(w * 0.4), w))
+    assert np.abs(marked[corner].astype(int) - base[corner].astype(int)).max() > 60                              # the words you type show up in the corner
+    low = (slice(int(h * 0.5), h), slice(0, w))
+    assert np.abs(marked[low].astype(int) - base[low].astype(int)).mean() < 1.5                                  # and nowhere else
+    outlined = shot(guides=True)
+
+    def green(img):
+        b, g, r = (img[..., i].astype(int) for i in range(3))
+        return int(((g > 150) & (r < 140) & (b < 140)).sum())
+    assert green(outlined) > green(base) + 500                                                                      # the outline of the game panel is drawn
+    assert api.call("POST", "/api/editor/sample-preview", {"size": "nonsense", "guides": "yes"}, raw=True)[0] == 200  # nonsense falls back to the normal size

@@ -202,7 +202,7 @@ select{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='ht
 .pctlabel{font-weight:700;font-size:18px}
 
 /* modal + toast */
-.modal-bg{position:fixed;inset:0;z-index:50;background:rgba(28,27,25,.38);display:grid;place-items:center;padding:20px}
+.modal-bg{position:fixed;inset:0;z-index:50;background:rgba(28,27,25,.38);display:grid;grid-template-columns:minmax(0,1fr);place-items:center;padding:20px}
 .modal{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-modal);width:min(560px,100%);max-height:90vh;overflow:auto;padding:24px}
 .modal.wide{width:min(900px,100%)}
 .modal h2{margin:0 0 6px;font-size:19px;font-weight:650}
@@ -341,22 +341,22 @@ html[data-disguise] .style-chip.on,html[data-disguise] .seg-b.on,html[data-disgu
 
 /* the editor */
 .editorgrid{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:22px;align-items:start}
-.edpanel{display:grid;gap:12px;min-width:0}
+.edpanel{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0}
 .edpreview{position:sticky;top:76px;display:grid;gap:12px;align-content:start}
 .edframe{width:100%;max-width:340px;margin:0 auto}
-.edsec{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:0 14px;box-shadow:var(--shadow)}
+.edsec{min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:0 14px;box-shadow:var(--shadow)}
 .edsec>summary{cursor:pointer;font-weight:650;padding:12px 0}
-.edbody{display:grid;gap:14px;padding:0 0 14px}
+.edbody{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;padding:0 0 14px}
 .edrow{display:grid;gap:5px}
 .edrow>label{font-size:13px;font-weight:600}
 .edctl{display:flex;align-items:center;gap:8px}
 .edctl input[type=range]{flex:1 1 auto;min-width:60px;width:auto}
 .edctl input.ednum{width:74px;flex:none;padding:6px 8px}
-.edauto{display:flex;align-items:center;gap:5px;font-size:13px;white-space:nowrap}
+.edauto{display:flex;align-items:center;gap:5px;font-size:13px}.edauto input{flex:none}
 .edinline{grid-template-columns:1fr auto;align-items:center}
 .edctl input[type=color]{width:44px;height:30px;padding:0;border:1px solid var(--border2);border-radius:6px;background:none}
 .edctl input[type=color].unset{opacity:.45}
-.edbox{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.edbox{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .edbox label{font-size:12px;display:grid;gap:3px}
 .edbox input.ednum{width:100%;padding:6px 8px}
 .edupdate{display:grid;gap:10px;border-top:1px solid var(--border);padding-top:12px}
@@ -366,3 +366,18 @@ html[data-disguise] .style-chip.on,html[data-disguise] .seg-b.on,html[data-disgu
 .clipgroup{background:transparent}
 .clipgroup>summary{cursor:pointer;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;padding:6px 2px 10px;font-size:16px}
 .clipgroup>summary .hint{margin:0}
+
+/* the layout gallery */
+.laygrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:14px;margin-top:6px}
+@media (max-width:520px){.modal{padding:18px}.laygrid{gap:10px}.laycard{padding:8px}}
+.laycard{display:grid;gap:6px;align-content:start;text-align:left;background:var(--surface);border:2px solid var(--border);border-radius:var(--radius);padding:10px;cursor:pointer;color:inherit}
+.laycard:hover{border-color:var(--border2)}
+.laycard.on{border-color:var(--accent)}
+.laycard b{font-size:14px}.laycard small{color:var(--muted);font-size:12px;line-height:1.35}
+.layframe{position:relative;aspect-ratio:9/16;background:#1c1b19;border-radius:8px;overflow:hidden;display:grid;place-items:center}
+.layframe img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none}
+.layframe.ready img{display:block}.layframe.ready .spinner{display:none}
+.editorgrid{grid-template-columns:minmax(0,1fr) 440px!important}
+.edframe{max-width:400px!important}
+.edframe img{max-height:min(78vh,720px)!important}
+@media (max-width:980px){.editorgrid{grid-template-columns:minmax(0,1fr)!important}.editorgrid>*{min-width:0}}

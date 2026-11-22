@@ -27,6 +27,25 @@ KEY_SALT = "490b8c2a0f8d091b43ba00678f95387b"
 KEY_ROUNDS = 200_000
 KEY_HASH = "ea739f5c3f05ac008bff10e317403ae8312c91583a2c206a92da73083179f0c1"
 
+POSITIONS = {"top-right": 9, "top-left": 7, "bottom-right": 3, "bottom-left": 1}      # where the mark sits: the ASS alignment number of each corner
+MAX_TEXT = 24
+
+
+def clean_text(text) -> str:
+    """The words of a watermark you typed: one line, at most 24 characters, no angle brackets or braces (they would break the subtitle file)."""
+    return re.sub(r"[<>{}\\]", "", re.sub(r"\s+", " ", str(text or ""))).strip()[:MAX_TEXT]
+
+
+def effective(custom_text=None, custom_pos=None) -> tuple[str, str]:
+    """(the words, the corner) the mark really has: what you typed (it shows whatever the licence says), otherwise the app's own name
+    unless the owner's licence is in, in which case no words at all."""
+    pos = custom_pos if custom_pos in POSITIONS else "top-right"
+    text = clean_text(custom_text)
+    if text:
+        return text, pos
+    return (WATERMARK_TEXT, pos) if active() else ("", pos)
+
+
 FIRST_AT = 0.5            # seconds into the clip when it first arrives
 CYCLE = 5.4               # and again every this many seconds, over and over
 ENTRANCE_LEN = 0.55       # seconds each letter takes to arrive
@@ -135,14 +154,17 @@ def _bgr_white() -> str:
 SIZE = 62                 # font size at 1920 pixels high (it was 50): a little bigger
 
 
-def style_line(size: tuple[int, int], font: str = "Arial") -> str:
+def style_line(size: tuple[int, int], font: str = "Arial", pos: str = "top-right") -> str:
     w, h = size
     k = h / 1920.0
     fs = max(16, int(round(SIZE * k)))
     outline = max(1, int(round(3 * k)))
-    # alignment 9 = top right; below the phone's top bar, clear of the buttons on the right edge
-    return (f"Style: Mark,{font},{fs},&H00FFFFFF,&H000000FF,&H60000000,&H70000000,-1,0,0,0,100,100,1.5,0,1,{outline},{max(1, outline)},9,"
-            f"{int(w * 0.05)},{int(w * 0.055)},{int(h * 0.185)},1")
+    align = POSITIONS.get(pos, 9)
+    # at the top: below the phone's top bar, clear of the buttons on the right edge; at the bottom: above the title and buttons of a Short
+    margin_v = int(h * (0.185 if pos.startswith("top") else 0.23))
+    margin_l, margin_r = (int(w * 0.055), int(w * 0.05)) if pos.endswith("left") else (int(w * 0.05), int(w * 0.055))
+    return (f"Style: Mark,{font},{fs},&H00FFFFFF,&H000000FF,&H60000000,&H70000000,-1,0,0,0,100,100,1.5,0,1,{outline},{max(1, outline)},{align},"
+            f"{margin_l},{margin_r},{margin_v},1")
 
 
 def _cycle_event(start: float, length: float, text: str) -> str:

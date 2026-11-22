@@ -22,7 +22,7 @@ DEFAULTS = {
     "caption_style": "pop", "reframe": "auto", "hook": True, "auto_render": True, "res": "1080",
     "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "grade": "off", "fade": "off", "ending": "loop", "sound": "keep", "auto_music": "auto", "title_mode": "video", "end_text": "", "normalize": False, "music": False, "music_volume": 20, "cookies_browser": "", "export_folder": "", "export_subfolder": "", "export_day_start": "", "pick": "auto",
     "autoclip_folder": "", "autoclip_keep": 8, "ignore_certs": False,
-    "remote_access": False, "remote_pw": "",
+    "remote_access": False, "remote_pw": "", "watermark_text": "", "watermark_pos": "top-right",
     "stream_format": {"reframe": "facecam", "title_mode": "hook", "backdrop": "blur"},
     "groq_key": "",
 }
@@ -58,7 +58,7 @@ def screen_title(export: dict, project_title: str) -> str:
     return video_label(project_title)
 
 
-def render_signature(clip: dict, export: dict, brand: dict | None = None, title_text: str = "") -> dict:
+def render_signature(clip: dict, export: dict, brand: dict | None = None, title_text: str = "", mark: tuple | None = None) -> dict:
     """What a rendered file was made from. If this changes, the clip needs re-exporting.
 
     Newer options only appear when they differ from the default, so clips exported by an older
@@ -101,8 +101,9 @@ def render_signature(clip: dict, export: dict, brand: dict | None = None, title_
         if style:
             sig["auto_music"] = [style, VERSION]
     from .. import watermark
-    if watermark.active():                                   # switching the mark off (or on) changes the video
-        sig["mark"] = watermark.WATERMARK_TEXT
+    words, corner = mark if mark is not None else watermark.effective()
+    if words:                                                # the mark you typed, where you put it, or the app's own: changing any of it changes the video
+        sig["mark"] = words if corner == "top-right" else [words, corner]
     if export.get("design"):
         sig["design"] = export["design"]
     if export.get("layout"):                                   # a panel moved or resized in the Editor means a different video

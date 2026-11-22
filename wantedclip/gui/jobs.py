@@ -526,6 +526,12 @@ class Manager:
 
     GENERIC_TITLE = re.compile(r"chat moment at|loud moment,|^you pressed", re.I)
 
+    def _mark(self) -> tuple:
+        """The watermark exports get now: (words, corner)."""
+        from .. import watermark
+        s = self.store.settings()
+        return watermark.effective(s.get("watermark_text"), s.get("watermark_pos"))
+
     def _stream_hooks(self, pid: str, p: dict, indexes: list[int], words: list[dict]) -> None:
         """Make stream clips ready to post, once each, now that the clip's own words are known. The clips of a stream are cut by chat speed, so
         until now nothing had written them a title: (1) the cut is tightened to where the talking is (no dead air at the start or end), (2) the
@@ -666,7 +672,8 @@ class Manager:
                     grade=exp.get("grade", "off"), fade=exp.get("fade", "off"),
                     ending=exp.get("ending", "off"), end_text=exp.get("end_text", ""),
                     title_text=screen_title(exp, p.get("title", "")), sound=exp.get("sound", "keep"), sfx=effects or None,
-                    layout=exp.get("layout") or None)[0]
+                    layout=exp.get("layout") or None, mark_text=self.store.settings().get("watermark_text") or None,
+                    mark_pos=self.store.settings().get("watermark_pos") or "top-right")[0]
             except Cancelled:
                 raise
             except (Exception, SystemExit) as e:  # noqa: BLE001 - one bad clip shouldn't stop the rest
@@ -681,7 +688,7 @@ class Manager:
                 old_file = c.get("file")
                 c.update(render="done", pct=1.0, file=res["file"], layout=res["layout"], error="",
                          tightened=res.get("removed", 0), recipe=notes.recipe_of(c, q["export"]),
-                         rendered_with=render_signature(c, q["export"], brand, screen_title(q["export"], q.get("title", ""))))
+                         rendered_with=render_signature(c, q["export"], brand, screen_title(q["export"], q.get("title", "")), self._mark()))
                 if old_file and old_file != res["file"]:
                     try:
                         (out / old_file).unlink()

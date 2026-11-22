@@ -224,9 +224,11 @@ class App:
         exp = p.get("export", {})
         brand = self.store.brand()
         clips = []
+        from .. import watermark
+        mark = watermark.effective(self.store.settings().get("watermark_text"), self.store.settings().get("watermark_pos"))
         for c in p.get("clips", []):
             c = dict(c)
-            c["stale"] = bool(c.get("render") == "done" and c.get("rendered_with") != render_signature(c, exp, brand, screen_title(exp, p.get("title", ""))))
+            c["stale"] = bool(c.get("render") == "done" and c.get("rendered_with") != render_signature(c, exp, brand, screen_title(exp, p.get("title", "")), mark))
             c.pop("rendered_with", None)
             c["captions_edited"] = c.pop("words_override", None) is not None
             c.pop("override_range", None)
@@ -305,6 +307,11 @@ def clean_stream_format(d) -> dict:
     if design:
         out["design"] = design
     return out
+
+
+def _preview_pixels(body: dict) -> int:
+    """How tall a preview picture is: small (the gallery), normal, or large (the Editor)."""
+    return {"small": 400, "large": 960}.get(body.get("size"), 640)
 
 
 def stream_options(fmt: dict) -> dict:
@@ -613,7 +620,7 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(body.get("options"), dict):           # the start screen's choices: remembered the moment they change
             kept = {**self.app.store.settings(), **patch}
             s = clean_options(body["options"], kept)
-            own = ("groq_key", "export_folder", "export_subfolder", "export_day_start", "cookies_browser", "autoclip_folder", "autoclip_keep", "ignore_certs", "remote_access", "remote_pw")      # the Settings window's own boxes
+            own = ("groq_key", "export_folder", "export_subfolder", "export_day_start", "cookies_browser", "autoclip_folder", "autoclip_keep", "ignore_certs", "remote_access", "remote_pw", "watermark_text", "watermark_pos")      # the Settings window's own boxes
             patch.update({k: v for k, v in s.items() if k in DEFAULTS and k not in own})
         now = self.app.store.settings()
         if patch.get("export_subfolder", now.get("export_subfolder")) == "day" and not patch.get("export_day_start", now.get("export_day_start")):
@@ -632,6 +639,12 @@ class Handler(BaseHTTPRequestHandler):
             patch["autoclip_folder"] = videos
         if isinstance(body.get("ignore_certs"), bool):
             patch["ignore_certs"] = body["ignore_certs"]
+        if "watermark_text" in body or "watermark_pos" in body:        # the animated mark on every clip: type what it should say
+            from .. import watermark
+            if "watermark_text" in body:
+                patch["watermark_text"] = watermark.clean_text(body["watermark_text"])
+            if body.get("watermark_pos") in watermark.POSITIONS:
+                patch["watermark_pos"] = body["watermark_pos"]
         if "remote_access" in body or "remote_password" in body:       # open the app from your phone and other devices (needs a restart)
             if self.app.public:
                 raise ApiError(501, "This is only for the app on your own computer.")
@@ -1004,6 +1017,13 @@ class Handler(BaseHTTPRequestHandler):
         st = self._streams()
         self._json({"watches": st.list(), "disk": st.disk_info()})
 
+    def _preview_mark(self, body: dict) -> tuple:
+        """The watermark a preview shows: the one in the request (being edited), else the saved one."""
+        from .. import watermark
+        st = self.app.store.settings()
+        return watermark.effective(body["watermark_text"] if "watermark_text" in body else st.get("watermark_text"),
+                                   body["watermark_pos"] if "watermark_pos" in body else st.get("watermark_pos"))
+
     def h_editor_state(self, qs):
         """What the Editor tab needs: the limits of every number, the saved look of stream clips, and clips to look at."""
         st = self.app.store
@@ -1019,7 +1039,7 @@ class Handler(BaseHTTPRequestHandler):
                 samples.append({"pid": p["id"], "idx": i, "label": f"{p.get('title', '')}: {c.get('title', '')}"[:80], "seconds": round(float(c["end"]) - float(c["start"]), 1)})
         self._json({"limits": {k: {"min": lo, "max": hi, "default": d, "label": text} for k, (lo, hi, d, text) in LAYOUT_LIMITS.items()},
                     "stream": fmt, "samples": samples[:40], "projects": projects[:40], "fonts": list(CAPTION_FONTS),
-                    "hook_styles": {k: v["label"] for k, v in HOOK_STYLES.items()}, "settings": {k: st.settings().get(k) for k in ("caption_style", "format", "backdrop", "title_mode", "hook")}})
+                    "hook_styles": {k: v["label"] for k, v in HOOK_STYLES.items()}, "settings": {k: st.settings().get(k) for k in ("caption_style", "format", "backdrop", "title_mode", "hook", "watermark_text", "watermark_pos")}})
 
     def h_editor_sample_preview(self, qs):
         """The preview of the Editor with its made-up picture (when there is no real clip to look at). Nothing is saved."""
@@ -1034,12 +1054,14 @@ class Handler(BaseHTTPRequestHandler):
             layout["face_box"] = [round(x0 / 12.8, 1), round(y0 / 7.2, 1), round(x1 / 12.8, 1), round(y1 / 7.2, 1)]
         title = str(body.get("title_text") or "").strip()[:80]
         full_w, full_h = output_size("1080", fmt)
-        scale = 640 / max(full_w, full_h)
+        scale = _preview_pixels(body) / max(full_w, full_h)
         size = (int(round(full_w * scale / 2) * 2), int(round(full_h * scale / 2) * 2))
         try:
-            jpg = render_preview("", preview_mod._SampleClip(), preview_mod.sample_words(), t=None, size=size, mode=mode, caption_style=style,
+            t = body.get("t")
+            jpg = render_preview("", preview_mod._SampleClip(), preview_mod.sample_words(), t=float(t) if isinstance(t, (int, float)) and not isinstance(t, bool) else 1.6,
+                                 size=size, mode=mode, caption_style=style,
                                  design=clean_design(body.get("design")), hook_on=bool(body.get("hook", True)), backdrop=backdrop, title_text=title,
-                                 layout=layout, frame=preview_mod.sample_frame())
+                                 layout=layout, frame=preview_mod.sample_frame(), mark=self._preview_mark(body), guides=bool(body.get("guides")))
         except RuntimeError as e:
             raise ApiError(501, str(e))
         self._send(200, jpg, "image/jpeg")
@@ -1052,6 +1074,14 @@ class Handler(BaseHTTPRequestHandler):
         target = str(body.get("target") or "streams")
         current = clean_stream_format(st.settings().get("stream_format"))
         wanted = {k: body[k] for k in ("reframe", "caption_style", "format", "backdrop", "title_mode") if k in body}
+        if "watermark_text" in body or "watermark_pos" in body:         # the watermark is the same on every clip: saved once for everything
+            from .. import watermark
+            mark_patch = {}
+            if "watermark_text" in body:
+                mark_patch["watermark_text"] = watermark.clean_text(body["watermark_text"])
+            if body.get("watermark_pos") in watermark.POSITIONS:
+                mark_patch["watermark_pos"] = body["watermark_pos"]
+            st.save_settings(mark_patch)
         pids: list[str] = []
         if target in ("streams", "all-streams"):
             if streams is None:
@@ -1783,8 +1813,9 @@ class Handler(BaseHTTPRequestHandler):
         t = body.get("t")
         t = None if t is None else _clock(t)
         full_w, full_h = output_size("1080", fmt)
-        scale = 640 / max(full_w, full_h)                      # the preview is a third of the real size
+        scale = _preview_pixels(body) / max(full_w, full_h)    # the preview is a third of the real size (or the size asked for)
         size = (int(round(full_w * scale / 2) * 2), int(round(full_h * scale / 2) * 2))
+        mark = self._preview_mark(body)
         manager = self.app.manager
         detector = manager.preview_detector(mode)
         try:
@@ -1792,11 +1823,13 @@ class Handler(BaseHTTPRequestHandler):
                 with manager.preview_lock:
                     jpg = render_preview(src, Clip.from_dict(p["clips"][i]), words, t=t, size=size, mode=mode,
                                          caption_style=style, design=design, hook_on=hook_on, detector=detector,
-                                         brand=brand_cfg, logo=logo_path, backdrop=backdrop, title_text=title_text, layout=layout)
+                                         brand=brand_cfg, logo=logo_path, backdrop=backdrop, title_text=title_text, layout=layout,
+                                         mark=mark, guides=bool(body.get("guides")))
             else:
                 jpg = render_preview(src, Clip.from_dict(p["clips"][i]), words, t=t, size=size, mode=mode,
                                      caption_style=style, design=design, hook_on=hook_on,
-                                     brand=brand_cfg, logo=logo_path, backdrop=backdrop, title_text=title_text, layout=layout)
+                                     brand=brand_cfg, logo=logo_path, backdrop=backdrop, title_text=title_text, layout=layout,
+                                     mark=mark, guides=bool(body.get("guides")))
         except RuntimeError as e:
             raise ApiError(501, str(e))
         self._send(200, jpg, "image/jpeg")

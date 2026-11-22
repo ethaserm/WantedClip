@@ -10,12 +10,14 @@ LIMITS = {
     "top": (0, 35, 14, "space kept above the pictures for the title, % of the frame height"),
     "bottom": (0, 25, 4, "space kept below the pictures, % of the frame height"),
     "gap": (0, 10, 0, "space between the two panels, % of the frame width"),
-    "game_share": (25, 85, 0, "height of the game panel as a % of the room (0 = automatic)"),
+    "game_share": (25, 85, 62, "height of the game panel as a % of the room (the face panel gets the rest)"),
     "game_zoom": (100, 250, 100, "zoom into the game picture, %"),
     "game_x": (-50, 50, 0, "move the game picture sideways inside its panel"),
     "game_y": (-50, 50, 0, "move the game picture up or down inside its panel"),
     "face_scale": (40, 100, 100, "width of the face panel, % of the frame width"),
     "face_x": (-50, 50, 0, "move the face panel sideways"),
+    "face_zoom": (100, 250, 100, "zoom into the face, %"),
+    "face_focus": (0, 100, 40, "which part of the face box shows when it has to be cut: 0 = the top, 100 = the bottom"),
     # the cropped layouts (follow the player / action / face / centre)
     "crop_zoom": (100, 250, 100, "zoom into the picture, %"),
     "crop_x": (-50, 50, 0, "move the crop window sideways, % of its width"),
@@ -24,7 +26,7 @@ LIMITS = {
     "picture_scale": (40, 100, 100, "size of the picture, % of the frame width"),
     "picture_y": (-45, 45, 0, "move the picture up or down, % of the frame height"),
 }
-AUTO = {"game_share"}           # 0 means "let the app decide"; a small number is read as 0
+AUTO: set = set()               # (no setting means "automatic" any more: every number has a real default)
 BOX = (4.0, 100.0)              # a manual face box must be at least this many % wide and tall
 
 

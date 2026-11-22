@@ -43,6 +43,8 @@ class RenderOptions:
     title_text: str = ""           # shown for the whole clip in place of the hook line (e.g. the video's name)
     sfx: list | None = None        # sound effects to mix in: [(path of the sound file, seconds into the exported clip, gain 0..1)]
     layout: dict | None = None     # where things sit in the frame (see layout.py): panel sizes and places, crop zoom and shift
+    mark_text: str | None = None   # the watermark you typed (None = the app's own name mark, unless the owner's licence turns it off)
+    mark_pos: str = "top-right"    # its corner
 
 
 @dataclass
@@ -266,57 +268,58 @@ def _enlarge(img: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     return cv2.addWeighted(big, 1.0 + amount, cv2.GaussianBlur(big, (0, 0), 1.4), -amount, 0)
 
 
-def _compose_facecam(frame: np.ndarray, out_w: int, out_h: int, box: tuple, face_first: bool = False, backdrop: str = "black",
-                     layout: dict | None = None) -> np.ndarray:
-    """Two panels one above the other: the game picture and, in its own box, the streamer's face (cut out of the corner it sat in). The game
-    picture has that corner cropped away (so the streamer is not shown twice), and what is left is squeezed into a panel a little shorter than
-    the whole picture would have filled. If the facecam box is small there is room left over: the game picture is then zoomed in on its middle
-    until it fills it. Space above is kept for the title. face_first puts the face panel on top.
+def _cover(region: tuple, aspect: float, zoom: float = 1.0, focus_x: float = 0.5, focus_y: float = 0.5) -> tuple:
+    """The part of region (x0, y0, x1, y1) that fills a panel of this width / height without bending the picture: the middle of the region
+    (or around focus_x, focus_y, each 0 to 1), cut on the sides or on the top and bottom, then zoomed in by `zoom`."""
+    x0, y0, x1, y1 = region
+    gw, gh = x1 - x0, y1 - y0
+    rw, rh = (gh * aspect, float(gh)) if gw / gh > aspect else (float(gw), gw / aspect)
+    rw, rh = max(2, min(gw, int(round(rw / zoom)))), max(2, min(gh, int(round(rh / zoom))))
+    rx0 = x0 + int(round((gw - rw) * focus_x))
+    ry0 = y0 + int(round((gh - rh) * focus_y))
+    return rx0, ry0, rx0 + rw, ry0 + rh
 
-    `layout` (see layout.py) moves everything: the space above and below, the gap, how tall the game panel is, how far the game picture is
-    zoomed and moved inside it, how wide the face panel is and where it sits."""
+
+def _compose_facecam(frame: np.ndarray, out_w: int, out_h: int, box: tuple, face_first: bool = False, backdrop: str = "black",
+                     layout: dict | None = None, trace: list | None = None) -> np.ndarray:
+    """Two panels one above the other: the game picture, bigger (about 60% of the room), and the streamer's face (cut out of the corner it sat
+    in) in its own panel, smaller. The game picture has that corner cropped away (so the streamer is not shown twice); both pictures are cut to fit
+    their panel, not stretched. Space above is kept for the title. face_first puts the face panel on top.
+
+    `layout` (see layout.py) moves everything: the space above and below, the gap, how tall the game panel is, how far each picture is zoomed and
+    moved inside its panel, how wide the face panel is and where it sits. trace, if given, is filled with (name, x0, y0, x1, y1) of each panel."""
     from . import layout as lay
     L = layout or {}
     h, w = frame.shape[:2]
     x0, y0, x1, y1 = box
-    gx0, gy0, gx1, gy1 = game_crop(box, w, h)
-    cropped = (gx1 - gx0, gy1 - gy0) != (w, h)
-    natural = max(2, int(round(out_w * h / w * (GAME_SQUISH if cropped else 1.0))))      # the cropped picture is squeezed into this
-    game_h = natural
-    face_w = max(2, int(round(out_w * lay.get(L, "face_scale") / 100.0)))
-    face_h = max(2, int(round(face_w * (y1 - y0) / max(1, x1 - x0))))
     top_pad = int(out_h * lay.get(L, "top") / 100.0)                   # the title lives here
     bottom_pad = int(out_h * lay.get(L, "bottom") / 100.0)
     gap = int(out_w * lay.get(L, "gap") / 100.0)
     room = max(int(out_h * 0.2), out_h - top_pad - bottom_pad - gap)
-    share = lay.get(L, "game_share")
-    if share:
-        game_h = max(2, int(round(room * share / 100.0)))
-    else:
-        spare = room - game_h - face_h
-        if spare > 0:                                                   # a small facecam box leaves room: zoom the game into its middle to use it (no black gaps)
-            game_h = min(game_h + spare, int(game_h / 0.6))
-    gw, gh = gx1 - gx0, gy1 - gy0
-    scale = game_h / natural                                            # the panel is taller (zoom in sideways) or shorter (cut off top and bottom) than the natural one
-    rw, rh = (gw / scale, float(gh)) if scale >= 1 else (float(gw), gh * scale)
-    zoom = lay.get(L, "game_zoom") / 100.0
-    rw, rh = max(2, min(gw, int(round(rw / zoom)))), max(2, min(gh, int(round(rh / zoom))))
-    cx = (gx0 + gx1) / 2 + lay.get(L, "game_x") / 50.0 * (gw - rw) / 2
-    cy = (gy0 + gy1) / 2 + lay.get(L, "game_y") / 50.0 * (gh - rh) / 2
-    rx0 = max(gx0, min(gx1 - rw, int(round(cx - rw / 2))))
-    ry0 = max(gy0, min(gy1 - rh, int(round(cy - rh / 2))))
-    k = min(1.0, room / (game_h + face_h))                              # too tall for the frame: shrink both a little
-    pw, fw = max(2, int(round(out_w * k))), max(2, int(round(face_w * k)))
-    game_h, face_h = max(2, int(round(game_h * k))), max(2, int(round(face_h * k)))
+    game_h = max(2, min(room - 2, int(round(room * lay.get(L, "game_share") / 100.0))))
+    face_h = max(2, room - game_h)
+    face_w = max(2, int(round(out_w * lay.get(L, "face_scale") / 100.0)))
+    game_zoom, face_zoom = lay.get(L, "game_zoom") / 100.0, lay.get(L, "face_zoom") / 100.0
+    region = game_crop(box, w, h)
+    gw, gh = region[2] - region[0], region[3] - region[1]
+    rx0, ry0, rx1, ry1 = _cover(region, out_w / game_h, game_zoom)
+    crop_w, crop_h = rx1 - rx0, ry1 - ry0
+    # moving the game picture inside its panel: up to the edge of what is there (50 = to the edge)
+    rx0 = max(region[0], min(region[2] - crop_w, rx0 + int(round(lay.get(L, "game_x") / 50.0 * ((gw - crop_w) / 2)))))
+    ry0 = max(region[1], min(region[3] - crop_h, ry0 + int(round(lay.get(L, "game_y") / 50.0 * ((gh - crop_h) / 2)))))
+    fx0, fy0, fx1, fy1 = _cover((x0, y0, x1, y1), face_w / face_h, face_zoom, 0.5, lay.get(L, "face_focus") / 100.0)
     canvas = _blurred_backdrop(frame, out_w, out_h) if backdrop == "blur" else np.zeros((out_h, out_w, 3), np.uint8)       # blurred: no black bars at all
-    game = cv2.resize(frame[ry0:ry0 + rh, rx0:rx0 + rw], (pw, game_h), interpolation=cv2.INTER_AREA if pw < rw else cv2.INTER_LINEAR)
-    face = _enlarge(frame[y0:y1, x0:x1], (fw, face_h))
-    y = top_pad + max(0, (room - game_h - face_h) // 2)
-    gx = (out_w - pw) // 2
-    fx = (out_w - fw) // 2 + int(round(lay.get(L, "face_x") / 50.0 * (out_w - fw) / 2))
-    for panel, px, width in (((face, fx, fw), (game, gx, pw)) if face_first else ((game, gx, pw), (face, fx, fw))):
+    game_src = frame[ry0:ry0 + crop_h, rx0:rx0 + crop_w]
+    game = cv2.resize(game_src, (out_w, game_h), interpolation=cv2.INTER_AREA if out_w < crop_w else cv2.INTER_LINEAR)
+    face = _enlarge(frame[fy0:fy1, fx0:fx1], (face_w, face_h))
+    y = top_pad
+    gx = 0
+    fx = (out_w - face_w) // 2 + int(round(lay.get(L, "face_x") / 50.0 * (out_w - face_w) / 2))
+    for name, panel, px, width in ((("Face", face, fx, face_w), ("Game", game, gx, out_w)) if face_first else (("Game", game, gx, out_w), ("Face", face, fx, face_w))):
         px = max(0, min(out_w - width, px))
         canvas[y:y + panel.shape[0], px:px + width] = panel[: max(0, out_h - y)]
+        if trace is not None:
+            trace.append((name, px, y, px + width, min(out_h, y + panel.shape[0])))
         y += panel.shape[0] + gap
     return canvas
 
@@ -382,7 +385,8 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
             if brand and brand["logo"] and opts.logo and Path(opts.logo).is_file() else None)
     use_card = False          # the "watch the full trailer" end card was removed for good: a clip stops (or loops), it never says anything at the end
     use_loop = opts.ending in ("loop", "both") and loop_frames(n_frames, fps) > 0
-    use_mark = opts.captions_available and watermark.active()        # the animated name mark: on every clip unless the owner's key says otherwise
+    mark_text, mark_pos = watermark.effective(opts.mark_text, opts.mark_pos)     # the animated mark: your own words, or the app's name unless the owner's key says otherwise
+    use_mark = opts.captions_available and bool(mark_text)
     ass_name = f"{name}.ass"
     vf = None
     if use_captions or use_hook or use_bar or use_card or use_mark:
@@ -392,7 +396,7 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
             build_ass(cw, dur, opts.size, opts.caption_style if use_captions else "pop", opts.font,
                       hook=hook_text if use_hook else "", hook_seconds=dur if (title_all_clip or opts.title_text.strip()) else 3.0, design=design,
                       brand=brand if use_bar else None, end_text=opts.end_text if use_card else "",
-                      end_seconds=end_card_frames(n_frames, fps) / fps, watermark=use_mark),
+                      end_seconds=end_card_frames(n_frames, fps) / fps, watermark=use_mark, mark_text=mark_text, mark_pos=mark_pos),
             encoding="utf-8",
         )
         vf = f"ass={ass_name}"  # relative name + cwd=work avoids Windows drive-letter escaping

@@ -148,7 +148,7 @@ def group_lines(words: list[dict], max_words: int = 3, max_chars: int = 20,
 
 def build_ass(words: list[dict], duration: float, size: tuple[int, int], style: str = "pop",
               font: str = "Arial", hook: str = "", hook_seconds: float = 3.0, design=None, brand=None,
-              end_text: str = "", end_seconds: float = 2.0, watermark: bool = False) -> str:
+              end_text: str = "", end_seconds: float = 2.0, watermark: bool = False, mark_text: str | None = None, mark_pos: str = "top-right") -> str:
     """words: clip-relative word list. size: (width, height) of the output video. watermark: add the animated name mark (see watermark.py).
 
     style is a preset name; design holds the user's overrides (font, colours, size, position...)."""
@@ -186,13 +186,13 @@ def build_ass(words: list[dict], duration: float, size: tuple[int, int], style: 
         f"-1,0,0,0,100,100,0,0,1,{outline},{max(1, outline // 3)},{cap_align},{int(w * 0.06)},{int(w * 0.06)},{margin_v},1",
         _title_style("Hook", font, hook_fs, look, hook_align, hook_margin, w, k, 18),
         _title_style("End", font, end_fs, look, 5, 0, w, k, 22),
-        *([_watermark.style_line(size, font)] if watermark else []),
+        *([_watermark.style_line(size, font, mark_pos)] if watermark else []),
         "", "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
 
     if watermark and duration >= 1.0:
-        out.extend(_watermark.dialogue_lines(duration))
+        out.extend(_watermark.dialogue_lines(duration, mark_text or _watermark.WATERMARK_TEXT))
     if hook.strip():
         out.append(f"Dialogue: 1,{_ts(0)},{_ts(min(hook_seconds, duration))},Hook,,0,0,0,,"
                    f"{{\\fad(150,250)}}{_escape(hook.strip())}")

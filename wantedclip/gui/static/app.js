@@ -216,6 +216,18 @@ async function openSettings() {
         s.remote_access ? h('div', { class: 'hint' }, (s.remote_running ? 'On now. ' : 'Switched on: it starts the next time you start the app. ') + (s.remote_addresses.length ? 'Open one of these on your phone (the phone must be on the same Wi-Fi, or on Tailscale): ' + s.remote_addresses.join('   ') : 'No network address was found.')) : null,
         h('div', { class: 'hint' }, 'The app keeps running on this computer; your phone is a window onto it, so your projects, streams and clips are the same everywhere. For use away from home install the free Tailscale app on this computer and your phone and use the address it gives this computer (it starts with 100.). Without it, only devices on your own Wi-Fi can open the app. On a public Wi-Fi leave this off. The first time, Windows may ask to let WantedClip through its firewall: allow it on private networks.'));
     })(),
+    (() => {
+      const text = h('input', { type: 'text', value: s.watermark_text || '', maxlength: 24, placeholder: 'e.g. @WantedLevel', 'aria-label': 'Watermark words' });
+      const corner = h('select', { 'aria-label': 'Watermark corner' }, [['top-right', 'Top right'], ['top-left', 'Top left'], ['bottom-right', 'Bottom right'], ['bottom-left', 'Bottom left']].map(([v, t]) => h('option', { value: v }, t)));
+      corner.value = s.watermark_pos || 'top-right';
+      const save = h('button', { class: 'btn small primary', onclick: async () => {
+        try { await api('POST', '/api/settings', { watermark_text: text.value, watermark_pos: corner.value }); toast(text.value.trim() ? 'Saved. Every clip you export from now on carries this watermark.' : 'Saved. Clips carry the app\'s own name mark.'); }
+        catch (e) { toast(e.message, true); }
+      } }, 'Save');
+      return h('div', { style: { marginTop: '14px' } }, h('div', { class: 'label' }, 'Watermark: type what it should say'),
+        h('div', { class: 'linkrow' }, text, corner, save),
+        h('div', { class: 'hint' }, 'It is added to every clip by itself and plays over and over in the corner, so you never place it by hand. Clips you already exported show "Re-export" until you export them again. You can see it in the Editor before you save.'));
+    })(),
     s.public ? null : row('Network certificate problem?', 'If YouTube fails with "CERTIFICATE_VERIFY_FAILED" (some school, work and antivirus networks do this), turn this on: the app then allows YouTube even if this network\'s security certificate can\'t be checked. Only on a network you trust. Restart the app after changing it.',
       toggle('', !!s.ignore_certs, async (v) => { try { await api('POST', '/api/settings', { ignore_certs: v }); toast(v ? 'On. Close the app and start it again.' : 'Off. Close the app and start it again.'); } catch (e) { toast(e.message, true); } })),
     s.public ? null : (() => {
@@ -404,7 +416,19 @@ function toggle(label, checked, onChange) {
   input.addEventListener('change', () => onChange(input.checked));
   return h('label', { class: 'toggle' }, input, h('span', { class: 'sw' }), label);
 }
-const REFRAMES = [['auto', 'Auto (follow the face)'], ['face', 'Always follow the face'], ['action', 'Follow the action (gameplay, trailers)'], ['player', 'Follow the player: stays near the middle (third-person games)'], ['center', 'Center crop'], ['fit', 'Blurred background'], ['letterbox', 'Whole screen on black, title on top'], ['squash', 'Squeezed to fit: whole screen stretched tall (Jynxi style)'], ['facecam', 'Game on top, streamer\'s face in its own box below'], ['facecam_up', 'Streamer\'s face on top, game below']];
+const REFRAMES = [['facecam', 'Game on top, face below'], ['facecam_up', 'Face on top, game below'], ['player', 'Zoom on the player'], ['action', 'Follow the action'], ['face', 'Follow the face'], ['auto', 'Auto (the app chooses)'], ['center', 'Middle of the picture'], ['letterbox', 'Whole screen, black bars'], ['fit', 'Whole screen, blurred sides'], ['squash', 'Squeezed tall']];
+const REFRAME_HELP = {
+  facecam: 'The gameplay big on top and the streamer\'s webcam in its own panel under it. Best for streams.',
+  facecam_up: 'The streamer\'s webcam on top and the gameplay under it.',
+  player: 'A close crop that stays near the middle of the screen, where the character is in most third-person games.',
+  action: 'A crop that follows whatever moves most on screen.',
+  face: 'A crop that follows the speaker\'s face. For people talking to the camera.',
+  auto: 'Follows the face when there is one, otherwise the whole screen with blurred sides.',
+  center: 'Just the middle of the picture, never moving.',
+  letterbox: 'The whole picture, small, in the middle of the tall frame with black above and below.',
+  fit: 'The whole picture in the middle with a blurred copy of it filling the rest.',
+  squash: 'The whole picture stretched to fill the tall frame. Looks squeezed from the sides.'
+};
 const BACKDROPS = [['black', 'Black'], ['blur', 'Blurred picture']];
 const GRADES = [['off', 'Original colours'], ['vivid', 'Vivid'], ['punchy', 'Punchy (contrast and sharper)'], ['cinematic', 'Cinematic'], ['warm', 'Warm'], ['cool', 'Cool'], ['vintage', 'Vintage'], ['bw', 'Black and white']];
 const TITLE_MODES = [['video', 'The video\'s name, all clip (like "GTA VI Trailer 1")'], ['hook', 'A hook line, first 3 seconds']];
@@ -420,7 +444,7 @@ const AUTO_MUSICS = [['auto', 'Automatic (the app picks)'], ['hype', 'Hype'], ['
 const MUSIC_VOLUMES = [[10, 'Very quiet'], [20, 'Quiet'], [30, 'Medium'], [45, 'Loud']];
 const POST_PLATFORMS = [['tiktok', 'TikTok'], ['instagram', 'Instagram Reels'], ['shorts', 'YouTube Shorts']];
 const RESES = [['1080', 'Full HD (sharper)'], ['720', 'Faster (HD 720)']];
-const FORMATS = [['vertical', 'Vertical 9:16 (TikTok, Reels, Shorts)'], ['square', 'Square 1:1'], ['portrait', 'Portrait 4:5 (Instagram feed)'], ['wide', 'Widescreen 16:9']];
+const FORMATS = [['vertical', 'Tall 9:16 (Shorts, TikTok, Reels)'], ['square', 'Square 1:1'], ['portrait', 'Tall 4:5 (Instagram)'], ['wide', 'Wide 16:9 (normal video)']];
 const parseLinks = (text) => [...new Set((text || '').match(/https?:\/\/[^\s]+/gi) || [])];
 
 function uploadFile(file, onProgress) {
@@ -554,7 +578,7 @@ function homeView() {
         h('div', { class: 'hint' }, 'Only used when a Smart option is on.')),
       h('div', { class: 'field wide' }, h('label', {}, 'Caption style'), styles.el),
       selectField('Pick moments by', [['auto', 'Automatic (by action if there is little talking)'], ['text', 'What is said'], ['action', 'Action: fast cuts and loud sound']], o.pick || 'auto', (v) => { o.pick = v; }, 'Trailers and gameplay work best with action.'),
-      selectField('Framing', REFRAMES, o.reframe, (v) => { o.reframe = v; }),
+      (() => { const f = selectField('Framing', REFRAMES, o.reframe, (v) => { o.reframe = v; }); f.append(galleryLink(() => o.reframe, (v) => { o.reframe = v; f.querySelector('select').value = v; })); return f; })(),
       selectField('Whole-screen background', BACKDROPS, o.backdrop || 'black', (v) => { o.backdrop = v; }, 'Behind the picture when Framing is "Whole screen on black".'),
       selectField('Format', FORMATS, o.format || 'vertical', (v) => { o.format = v; }),
       selectField('Tighten', TIGHTENS, o.tighten || 'off', (v) => { o.tighten = v; }, 'Cut "um"s and long pauses so clips move faster.'),
@@ -996,7 +1020,7 @@ function projectView(pid) {
             h('button', { class: 'btn small', title: 'Choose fonts, colours, size and position, with a live preview', onclick: openDesigner }, icon('sliders', 15), 'Design'),
             h('button', { class: 'btn small', title: 'Save these settings as a named look, or apply one you saved', onclick: openLooks }, icon('sparkle', 15), 'Looks'),
             customTag),
-          picker('Framing', REFRAMES, e.reframe, 'reframe'),
+          (() => { const g = picker('Framing', REFRAMES, e.reframe, 'reframe'); g.append(h('button', { class: 'btn icon small ghost', title: 'See what each layout looks like', 'aria-label': 'See what each layout looks like', onclick: () => openLayoutPicker(e.reframe, (v) => post({ reframe: v })) }, icon('film', 15))); return g; })(),
           picker('Format', FORMATS, e.format || 'vertical', 'format'),
           picker('Quality', RESES, e.res, 'res'),
           toggle('Hook title', e.hook, (v) => post({ hook: v }))),
@@ -1833,6 +1857,33 @@ function chime(kind) {
   } catch (e) { /* no sound is fine */ }
 }
 const STREAM_STATUS = { retrying: ['Could not record: trying again', 'bad'], waiting: ['Waiting for it to go live...', ''], recording: ['Recording and watching chat', 'good'], stopping: ['Finishing up...', ''], stopped: ['Stopped', ''], error: ['Problem', 'bad'] };
+/* ------------------------------------------------------------------ what each layout looks like */
+const layoutThumbs = new Map();
+async function layoutThumb(mode) {
+  if (!layoutThumbs.has(mode)) {
+    layoutThumbs.set(mode, (async () => {
+      const r = await fetch('/api/editor/sample-preview', { method: 'POST', headers: { 'X-Token': TOKEN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reframe: mode, size: 'small', backdrop: 'blur', hook: false, caption_style: 'none', layout: {}, design: {}, watermark_text: '' }) });
+      if (!r.ok) throw new Error('no picture');
+      return URL.createObjectURL(await r.blob());
+    })());
+  }
+  return layoutThumbs.get(mode);
+}
+function openLayoutPicker(current, onPick) {
+  const grid = h('div', { class: 'laygrid' });
+  const m = openModal(h('div', {},
+    h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'How each layout looks'), h('div', { class: 'hint' }, 'On a made-up picture: a game with a webcam in the corner. Click one to use it.')),
+      h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))), grid), { wide: true });
+  for (const [value, name] of REFRAMES) {
+    const img = h('img', { alt: name, class: 'laythumb' });
+    grid.append(h('button', { class: 'laycard' + (value === current ? ' on' : ''), type: 'button', onclick: () => { m.close(); onPick(value); } },
+      h('div', { class: 'layframe' }, img, h('span', { class: 'spinner' })), h('b', {}, name), h('small', {}, REFRAME_HELP[value] || '')));
+    layoutThumb(value).then((url) => { img.src = url; img.parentElement.classList.add('ready'); }).catch(() => {});
+  }
+}
+const galleryLink = (get, onPick) => h('button', { class: 'btn ghost small', type: 'button', style: { justifySelf: 'start' }, onclick: () => openLayoutPicker(get(), onPick) }, icon('film', 14), 'See what each looks like');
+
 /* ------------------------------------------------------------------ stream radar */
 // Looks for big live streams of a game (GTA 6 ...), tells you, and can start watching them by itself.
 function radarBeep() {
@@ -1978,7 +2029,7 @@ function formatCard() {
       h('h3', { style: { margin: '0 0 4px', fontSize: '16px' } }, 'Format of the clips from streams'),
       h('div', { class: 'hint', style: { margin: '0 0 10px' } }, 'How the clips a stream makes by itself look. The rest (sound, music, folder, end of the clip) follows your Settings. You can still change one clip in its project afterwards.'),
       h('div', { class: 'opts' },
-        make('Framing', 'reframe', REFRAMES, false),
+        (() => { const f = make('Framing', 'reframe', REFRAMES, false); f.append(galleryLink(() => fields.reframe.value, (v) => { fields.reframe.value = v; save(); })); return f; })(),
         make('Captions', 'caption_style', CAPTION_DEFS.map(([v, t]) => [v, t]), true),
         make('Title', 'title_mode', [['video', 'The streamer\'s name, all clip'], ['hook', 'A line from what they say, first 3 seconds'], ['none', 'No title']], true),
         make('Shape', 'format', FORMATS, true),
@@ -2291,7 +2342,7 @@ function clipsView() {
 function editorView() {
   const root = h('div', { class: 'page' });
   let info = null, dead = false, seq = 0, timer = null, lastUrl = null;
-  const S = { reframe: 'facecam', format: 'vertical', backdrop: 'blur', caption_style: 'pop', title_mode: 'hook', layout: {}, design: {}, source: 'sample', t: 1.0 };
+  const S = { reframe: 'facecam', format: 'vertical', backdrop: 'blur', caption_style: 'pop', title_mode: 'hook', layout: {}, design: {}, source: 'sample', t: 1.6, guides: false, mark_text: '', mark_pos: 'top-right' };
   const img = h('img', { alt: 'Preview of the clip', class: 'dimg' });
   const note = h('div', { class: 'dnote' });
   const frame = h('div', { class: 'dframe edframe' }, img, h('div', { class: 'dspin' }, h('span', { class: 'spinner' })));
@@ -2305,12 +2356,13 @@ function editorView() {
   async function refresh() {
     const mine = ++seq;
     frame.classList.add('busy'); note.textContent = '';
-    const common = { reframe: S.reframe, format: S.format, backdrop: S.backdrop, caption_style: S.caption_style, layout: S.layout, design: S.design, hook: S.title_mode !== 'none' };
+    const common = { reframe: S.reframe, format: S.format, backdrop: S.backdrop, caption_style: S.caption_style, layout: S.layout, design: S.design, hook: S.title_mode !== 'none',
+      size: 'large', guides: S.guides, watermark_text: S.mark_text, watermark_pos: S.mark_pos };
     try {
       let r;
       if (S.source === 'sample') {
         r = await fetch('/api/editor/sample-preview', { method: 'POST', headers: { 'X-Token': TOKEN, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...common, title_text: S.title_mode === 'video' ? 'Typical Gamer' : '' }) });
+          body: JSON.stringify({ ...common, t: S.t, title_text: S.title_mode === 'video' ? 'Typical Gamer' : '' }) });
       } else {
         const [pid, idx] = S.source.split(':');
         r = await fetch(`/api/projects/${pid}/preview`, { method: 'POST', headers: { 'X-Token': TOKEN, 'Content-Type': 'application/json' },
@@ -2351,7 +2403,7 @@ function editorView() {
     sync.push(show); show();
     return h('div', { class: 'edrow' }, h('label', {}, label), h('div', { class: 'edctl' }, range, num, auto, reset), opts.hint ? h('div', { class: 'hint' }, opts.hint) : null);
   }
-  const layoutRow = (key, label, hint, extra = {}) => { const L = info.limits[key]; return numberRow(S.layout, key, label, key === 'game_share' ? 0 : L.min, L.max, L.default, { hint, ...extra }); };
+  const layoutRow = (key, label, hint, extra = {}) => { const L = info.limits[key]; return numberRow(S.layout, key, label, L.min, L.max, L.default, { hint, ...extra }); };
   function colorRow(key, label) {
     const input = h('input', { type: 'color', 'aria-label': label });
     const show = () => { input.value = S.design[key] || '#ffffff'; input.classList.toggle('unset', !S.design[key]); };
@@ -2403,7 +2455,8 @@ function editorView() {
       e.target.disabled = true;
       try {
         const r = await api('POST', '/api/editor/apply', { target: target.querySelector('select').value, reframe: S.reframe, format: S.format, backdrop: S.backdrop,
-          caption_style: S.caption_style, title_mode: S.title_mode, layout: S.layout, design: S.design, reexport: reexport.querySelector('input').checked });
+          caption_style: S.caption_style, title_mode: S.title_mode, layout: S.layout, design: S.design, watermark_text: S.mark_text, watermark_pos: S.mark_pos,
+          reexport: reexport.querySelector('input').checked });
         toast(r.queued ? `Updated. Exporting ${r.queued} clip${r.queued === 1 ? '' : 's'} again with the new look; new clips use it too.` : 'Updated. New clips use this look; clips already exported show "Re-export".');
       } catch (err) { toast(err.message, true); }
       e.target.disabled = false;
@@ -2415,7 +2468,7 @@ function editorView() {
 
     panel.replaceChildren(
       section('Look',
-        choiceRow('Framing', REFRAMES, () => S.reframe, (v) => { S.reframe = v; }),
+        (() => { const f = choiceRow('Framing', REFRAMES, () => S.reframe, (v) => { S.reframe = v; }); f.append(galleryLink(() => S.reframe, (v) => { S.reframe = v; f.querySelector('select').value = v; changed(); })); return f; })(),
         choiceRow('Shape', FORMATS, () => S.format, (v) => { S.format = v; }),
         choiceRow('Background behind the picture', BACKDROPS, () => S.backdrop, (v) => { S.backdrop = v; }),
         choiceRow('Captions', CAPTION_STYLES, () => S.caption_style, (v) => { S.caption_style = v; }),
@@ -2424,13 +2477,23 @@ function editorView() {
         layoutRow('top', 'Space above, for the title', '% of the frame height'),
         layoutRow('bottom', 'Space below'),
         layoutRow('gap', 'Space between the two panels'),
-        layoutRow('game_share', 'Height of the game panel', 'Auto fills the room; set a number to choose how much of it the game gets.'),
+        layoutRow('game_share', 'How much room the gameplay gets', 'The face gets the rest. 62 means gameplay about 6 parts and face about 4. Higher = bigger gameplay, smaller face.'),
         layoutRow('game_zoom', 'Zoom into the game picture'),
         layoutRow('game_x', 'Move the game picture left or right'),
         layoutRow('game_y', 'Move the game picture up or down'),
         layoutRow('face_scale', 'Width of the face panel'),
         layoutRow('face_x', 'Move the face panel left or right'),
+        layoutRow('face_zoom', 'Zoom into the face'),
+        layoutRow('face_focus', 'Show more of the top or the bottom of the face', '0 = the top of the webcam picture, 100 = the bottom. It only matters when the panel is wider than the webcam picture, so a little has to be cut off.'),
         faceBoxRow()),
+      section('Watermark (on every clip)',
+        (() => {
+          const text = h('input', { type: 'text', value: S.mark_text, maxlength: 24, placeholder: 'Type what it should say, e.g. @WantedLevel', 'aria-label': 'Watermark words' });
+          text.addEventListener('input', () => { S.mark_text = text.value; changed(); });
+          sync.push(() => { text.value = S.mark_text; });
+          return h('div', { class: 'field' }, h('label', {}, 'Words'), text, h('div', { class: 'hint' }, 'Empty = the app\'s own name mark. It plays over and over in the corner; you never place it by hand. Saved for every clip when you press Update.'));
+        })(),
+        choiceRow('Corner', [['top-right', 'Top right'], ['top-left', 'Top left'], ['bottom-right', 'Bottom right'], ['bottom-left', 'Bottom left']], () => S.mark_pos, (v) => { S.mark_pos = v; })),
       section('Cropped layouts (follow the player, follow the action, face, centre)',
         layoutRow('crop_zoom', 'Zoom in'),
         layoutRow('crop_x', 'Move the picture left or right'),
@@ -2450,7 +2513,8 @@ function editorView() {
         numberRow(S.design, 'words', 'Words on screen at once', 1, 5, 3),
         colorRow('text', 'Words colour'), colorRow('highlight', 'Word being spoken'), colorRow('outline', 'Outline colour'),
         toggleRow('Capital letters', 'upper', true), toggleRow('Colour the word being spoken', 'highlight_on', true)));
-    previewBox.replaceChildren(h('div', { class: 'dhead' }, 'Preview'), frame, note, source, momentRow, h('div', { class: 'edupdate' }, target, reexport, h('div', { class: 'wacts' }, update, resetAll)));
+    const guides = toggle('Show the outlines of the panels', S.guides, (v) => { S.guides = v; changed(); });
+    previewBox.replaceChildren(h('div', { class: 'dhead' }, 'Preview'), frame, note, guides, source, momentRow, h('div', { class: 'edupdate' }, target, reexport, h('div', { class: 'wacts' }, update, resetAll)));
   }
 
   root.append(h('div', { class: 'section-title', style: { marginTop: '8px' } }, h('h2', {}, 'Editor')),
@@ -2464,6 +2528,7 @@ function editorView() {
       S.reframe = st.reframe || 'facecam'; S.format = st.format || cfg.format || 'vertical'; S.backdrop = st.backdrop || 'blur';
       S.caption_style = st.caption_style || cfg.caption_style || 'pop'; S.title_mode = st.title_mode === 'none' ? 'none' : st.title_mode || 'hook';
       S.layout = { ...(st.layout || {}) }; S.design = { ...(st.design || {}) };
+      S.mark_text = cfg.watermark_text || ''; S.mark_pos = cfg.watermark_pos || 'top-right';
       build(); refresh();
     },
     destroy() { dead = true; clearTimeout(timer); if (lastUrl) URL.revokeObjectURL(lastUrl); },

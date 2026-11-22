@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from conftest import REAL_WATERMARK_ACTIVE
+from test_gui import api  # noqa: F401  (the app fixtures live in test_gui.py)
 from wantedclip import captions, watermark as wm
 from wantedclip.highlights import Clip
 from wantedclip.media import ffmpeg_has_filter, probe
@@ -165,3 +166,36 @@ def test_a_real_export_carries_the_mark_in_the_corner_and_the_owner_can_turn_it_
     assert np.abs(frame(marked, 5.5)[corner] - frame(bare, 5.5)[corner]).max() < 30                  # it has left again ...
     again = np.abs(frame(marked, 7.6)[corner] - frame(bare, 7.6)[corner])
     assert again.max() > 60 and (frame(marked, 7.6)[corner] > 150).sum() > 200                       # ... and it is back for the next round
+
+
+def test_you_type_what_it_says_and_it_shows_whatever_the_licence_says(monkeypatch):
+    assert wm.clean_text("  @Wanted   Level<b>{x}\\ ") == "@Wanted Levelbx" and wm.clean_text(None) == "" and wm.clean_text("x" * 99) == "x" * wm.MAX_TEXT
+    monkeypatch.setattr(wm, "active", lambda: True)                                          # no licence: the app's own name unless you typed something
+    assert wm.effective(None, None) == ("WantedClip", "top-right")
+    assert wm.effective("@Me", "bottom-left") == ("@Me", "bottom-left")
+    assert wm.effective("   ", "nonsense") == ("WantedClip", "top-right")
+    monkeypatch.setattr(wm, "active", lambda: False)                                         # the owner's licence: no mark of the app's own ...
+    assert wm.effective(None, "top-left") == ("", "top-left")
+    assert wm.effective("@Me", "top-left") == ("@Me", "top-left")                          # ... but a mark you typed yourself is still yours
+
+
+def test_the_typed_words_and_the_corner_are_in_the_subtitle_file():
+    ass = captions.build_ass([], 10.0, (1080, 1920), "pop", "Arial", watermark=True, mark_text="@Me", mark_pos="bottom-left")
+    shown = [re.sub(r"\{[^}]*\}", "", line.split(",", 9)[-1]) for line in ass.splitlines() if line.startswith("Dialogue: 5,")]
+    assert shown and set(shown) == {"@Me"}                                                   # every round of the animation says what you typed
+    style = next(line for line in ass.splitlines() if line.startswith("Style: Mark,")).split(",")
+    assert style[18] == "1"                                                                  # bottom left (ASS alignment 1)
+    default = captions.build_ass([], 10.0, (1080, 1920), "pop", "Arial", watermark=True)
+    assert "Style: Mark," in default and set(re.sub(r"\{[^}]*\}", "", line.split(",", 9)[-1]) for line in default.splitlines() if line.startswith("Dialogue: 5,")) == {"WantedClip"}
+
+
+def test_the_watermark_is_saved_once_for_everything_and_makes_exported_clips_out_of_date(api):
+    from wantedclip.gui.store import render_signature
+    code, got, _ = api.call("POST", "/api/settings", {"watermark_text": "  @Wanted<>Level ", "watermark_pos": "bottom-left"})
+    assert code == 200 and got["watermark_text"] == "@WantedLevel" and got["watermark_pos"] == "bottom-left"
+    assert api.call("POST", "/api/settings", {"watermark_pos": "the moon"})[1]["watermark_pos"] == "bottom-left"       # a corner that does not exist is ignored
+    clip, export = {"start": 1.0, "end": 20.0, "hook": "x"}, {"caption_style": "pop", "reframe": "facecam", "res": "1080", "hook": True}
+    a = render_signature(clip, export, None, "", ("@WantedLevel", "bottom-left"))
+    assert a != render_signature(clip, export, None, "", ("@WantedLevel", "top-right")) != render_signature(clip, export, None, "", ("Other", "top-right"))
+    assert render_signature(clip, export, None, "", ("", "top-right")) == render_signature(clip, export, None, "", ("", "bottom-left"))      # no words: no mark, so the corner changes nothing
+    assert api.call("POST", "/api/settings", {"watermark_text": ""})[1]["watermark_text"] == ""                          # empty = back to the app's own mark
