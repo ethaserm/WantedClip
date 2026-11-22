@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-APP_DIRS = ("wantedclip", "freeopusclip")
+APP_DIRS = ("wantedclip",)
 APP_FILES = ("requirements.txt", "pyproject.toml", "README.md", "stop_wantedclip.ps1", "startup_shortcut.ps1", "schedule_autoclip.ps1", "make_pc_server.ps1")
 # find_python.bat is replaced (the installed app carries its Python); "Update WantedClip.bat" replaces the app from a zip, which an installed copy does not do
 SKIP_BAT = {"find_python.bat", "Update WantedClip.bat"}
