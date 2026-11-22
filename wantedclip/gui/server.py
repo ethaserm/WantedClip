@@ -35,6 +35,7 @@ from .. import __version__, media
 from ..highlights import Clip, build_units, fmt_ts
 from ..llm import LLMError, OllamaLLM, make_llm
 from ..brand import clean_brand
+from .. import campaigns
 from ..captions import CAPTION_FONTS, DEFAULT_HOOK_STYLE, HOOK_STYLES, SIZE_SCALE, STYLES, clean_design
 from ..layout import LIMITS as LAYOUT_LIMITS, clean_layout
 from ..presets import output_size
@@ -64,7 +65,7 @@ from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, 
 STATIC = Path(__file__).parent / "static"
 PID = r"([0-9a-f]{10})"
 MAX_JSON = 1_000_000
-EXPORT_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "grade", "fade", "ending", "end_text", "title_mode", "sound", "auto_music", "normalize", "music", "music_volume")
+EXPORT_KEYS = ("campaign", "caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "grade", "fade", "ending", "end_text", "title_mode", "sound", "auto_music", "normalize", "music", "music_volume")
 MAX_CLIPS = 60
 PICKS = ("auto", "text", "action")
 COOKIE_BROWSERS = ("", "chrome", "edge", "firefox", "brave", "opera", "vivaldi")
@@ -226,10 +227,15 @@ class App:
         clips = []
         from .. import watermark
         mark = watermark.effective(self.store.settings().get("watermark_text"), self.store.settings().get("watermark_pos"))
+        items = self.store.campaigns()
         for c in p.get("clips", []):
             c = dict(c)
-            c["stale"] = bool(c.get("render") == "done" and c.get("rendered_with") != render_signature(c, exp, brand, screen_title(exp, p.get("title", "")), mark))
+            camp = campaigns.effective(c, exp, items)
+            c["stale"] = bool(c.get("render") == "done" and c.get("rendered_with") != render_signature(c, exp, brand, screen_title(exp, p.get("title", "")), mark, camp))
             c.pop("rendered_with", None)
+            c["campaign_id"] = camp["id"] if camp else ""                  # the campaign it is really in ("" = not a campaign clip)
+            if camp:
+                c["checks"] = self.campaign_checks(p, c, camp)
             c["captions_edited"] = c.pop("words_override", None) is not None
             c.pop("override_range", None)
             clips.append(c)
@@ -243,6 +249,13 @@ class App:
         out["source_name"] = name
         out.pop("source", None)
         return out
+
+    def campaign_checks(self, p: dict, clip: dict, camp: dict) -> list[dict]:
+        """The checklist of a clip in a campaign: the rules against the text that would be posted."""
+        fields = ytupload.clip_fields(clip, p.get("title", ""), None, self.store.settings().get("base_tags", ""), streamer=_streamer_of(p))
+        fields = campaigns.apply_required(fields, camp)
+        return campaigns.checks(fields, clip, camp, clip.get("rules_done") or [],
+                                exported_with_banner=clip.get("render") == "done" and not clip.get("stale"))
 
     def summary(self, p: dict) -> dict:
         clips = p.get("clips", [])
@@ -273,6 +286,8 @@ def clean_options(o: dict, base: dict) -> dict:
     for key in ("hook", "auto_render", "normalize", "music"):
         if isinstance(o.get(key), bool):
             s[key] = o[key]
+    if isinstance(o.get("campaign"), str) and (o["campaign"] == "" or campaigns.ID_RE.fullmatch(o["campaign"])):
+        s["campaign"] = o["campaign"]                          # a campaign for the clips ("" = none)
     s["end_text"] = ""                                         # the end card was removed
     if s.get("ending") in ("card", "both"):
         s["ending"] = "loop" if s["ending"] == "both" else "off"
@@ -295,6 +310,8 @@ def clean_stream_format(d) -> dict:
     for key, allowed in (("caption_style", CAPTION_STYLES), ("format", FORMATS), ("title_mode", TITLE_MODES + ("none",)), ("backdrop", BACKDROPS)):
         if d.get(key) in allowed:
             out[key] = d[key]
+    if isinstance(d.get("campaign"), str) and campaigns.ID_RE.fullmatch(d["campaign"]):                    # the campaign the clips of streams are made for
+        out["campaign"] = d["campaign"]
     if not isinstance(d.get("quality"), bool) and d.get("quality") in (720, 1080, 2160):       # how sharp the recording is (not part of how a clip looks)
         out["quality"] = int(d["quality"])
     if not isinstance(d.get("keep_minutes"), bool) and d.get("keep_minutes") in (0, 60, 120, 240, 480):     # how long a recording file grows before a new one starts
@@ -317,6 +334,7 @@ def _preview_pixels(body: dict) -> int:
 def stream_options(fmt: dict) -> dict:
     """The stream format as export settings: "no title" is the title line switched off."""
     o = {k: v for k, v in fmt.items() if k not in ("quality", "keep_minutes", "layout", "design", "editor")}
+    o["campaign"] = fmt.get("campaign", "")
     if o.get("title_mode") == "none":
         o["title_mode"], o["hook"] = "hook", False
     elif "title_mode" in o:
@@ -337,7 +355,7 @@ def export_from(s: dict) -> dict:
             "res": s["res"], "format": s.get("format", "vertical"), "tighten": s.get("tighten", "off"),
             "zoom": s.get("zoom", "off"), "backdrop": s.get("backdrop", "black"), "grade": s.get("grade", "off"), "fade": s.get("fade", "off"), "title_mode": s.get("title_mode", "hook"), "sound": s.get("sound", "keep"), "auto_music": s.get("auto_music", "auto"), "ending": s.get("ending", "off"), "end_text": s.get("end_text", ""), "normalize": bool(s.get("normalize")), "music": bool(s.get("music")),
             "music_volume": int(s.get("music_volume", 20)), "brand": clean_brand(s.get("brand")), "design": clean_design(s.get("design")),
-            "layout": clean_layout(s.get("layout"))}
+            "layout": clean_layout(s.get("layout")), **({"campaign": s["campaign"]} if s.get("campaign") else {})}
 
 
 def look_snapshot(export: dict) -> dict:
@@ -659,6 +677,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, "Choose a password first (at least 8 characters).")
         if isinstance(body.get("stream_format"), dict):          # how the clips of streams look (Streams tab)
             patch["stream_format"] = clean_stream_format(body["stream_format"])
+            kept = clean_stream_format(self.app.store.settings().get("stream_format")).get("campaign")
+            if kept and "campaign" not in body["stream_format"]:   # the format card does not know about campaigns: it must not forget the one chosen
+                patch["stream_format"]["campaign"] = kept
         keep = body.get("autoclip_keep")
         if isinstance(keep, int) and not isinstance(keep, bool) and 1 <= keep <= 12:
             patch["autoclip_keep"] = keep
@@ -889,6 +910,168 @@ class Handler(BaseHTTPRequestHandler):
             (store.brand_dir / old).unlink(missing_ok=True)
         self._json(self._brand_info(), 201)
 
+    # -- api: campaigns (a banner picture and the rules of a post, several at once)
+    def _campaign_view(self, c: dict, used: dict) -> dict:
+        b = c.get("banner")
+        return {"id": c["id"], "name": c.get("name", ""), "banner": {"name": b["name"], "w": b["w"], "h": b["h"], "rev": b["rev"]} if b else None,
+                "banner_pos": c.get("banner_pos", "bottom-right"), "banner_pct": c.get("banner_pct", 40), "banner_opacity": c.get("banner_opacity", 100),
+                "rules": c.get("rules") or {}, "clips": used.get(c["id"], 0)}
+
+    def _campaign_list(self) -> dict:
+        items = self.app.store.campaigns()
+        used: dict = {}
+        for p in self.app.store.all():
+            for clip in p.get("clips", []):
+                camp = campaigns.effective(clip, p.get("export", {}), items)
+                if camp:
+                    used[camp["id"]] = used.get(camp["id"], 0) + 1
+        stream = clean_stream_format(self.app.store.settings().get("stream_format")).get("campaign", "")
+        return {"campaigns": [self._campaign_view(c, used) for c in items], "stream": stream if campaigns.find(items, stream) else ""}
+
+    def h_campaigns_get(self, qs):
+        self._json(self._campaign_list())
+
+    def _campaign(self, cid: str) -> dict:
+        c = campaigns.find(self.app.store.campaigns(), cid)
+        if c is None:
+            raise ApiError(404, "That campaign doesn't exist any more.")
+        return c
+
+    def h_campaign_create(self, qs):
+        body = self._body()
+        new = campaigns.clean_campaign(body)
+        if not new["name"]:
+            raise ApiError(400, "Give the campaign a name.")
+        if len(self.app.store.campaigns()) >= campaigns.MAX_CAMPAIGNS:
+            raise ApiError(400, f"That is the most campaigns the app keeps ({campaigns.MAX_CAMPAIGNS}). Delete one you have finished.")
+        new["id"], new["created"] = uuid.uuid4().hex[:8], time.time()
+        self.app.store.update_campaigns(lambda items: items.append(new))
+        self.app._status = None
+        self._json({**self._campaign_list(), "saved": new["id"]}, 201)
+
+    def h_campaign_update(self, qs, cid):
+        self._campaign(cid)
+        body = self._body()
+        if "name" in body and not campaigns.clean_campaign({"name": body["name"]})["name"]:
+            raise ApiError(400, "Give the campaign a name.")
+
+        def apply(items):
+            for i, c in enumerate(items):
+                if c["id"] == cid:
+                    items[i] = campaigns.clean_campaign(body, c)
+        self.app.store.update_campaigns(apply)
+        self._json({**self._campaign_list(), "saved": cid})
+
+    def h_campaign_delete(self, qs, cid):
+        c = self._campaign(cid)
+        store = self.app.store
+        store.update_campaigns(lambda items: items.remove(c))
+        if campaigns.banner_file(c):
+            (store.brand_dir / campaigns.banner_file(c)).unlink(missing_ok=True)
+        fmt = clean_stream_format(store.settings().get("stream_format"))
+        if fmt.get("campaign") == cid:                                  # the streams were making clips for it
+            fmt.pop("campaign")
+            store.save_settings({"stream_format": fmt})
+            if self.app.streams is not None:
+                self.app.streams.apply_format()
+                for p in store.all():
+                    if p.get("stream"):
+                        self.app.streams.apply_format_to(p["id"])
+        self.app._status = None
+        self._json(self._campaign_list())
+
+    def h_campaign_stream(self, qs):
+        """Which campaign the clips the streams make by themselves are for ("" = none). The streams being watched now follow it."""
+        body = self._body()
+        store = self.app.store
+        cid = body.get("campaign") or ""
+        if cid and campaigns.find(store.campaigns(), cid) is None:
+            raise ApiError(404, "That campaign doesn't exist any more.")
+        fmt = clean_stream_format(store.settings().get("stream_format"))
+        if cid:
+            fmt["campaign"] = cid
+        else:
+            fmt.pop("campaign", None)
+        store.save_settings({"stream_format": fmt})
+        self.app._status = None
+        if self.app.streams is not None:
+            self.app.streams.apply_format()
+            for p in store.all():
+                if p.get("stream"):
+                    self.app.streams.apply_format_to(p["id"])
+        self._json(self._campaign_list())
+
+    def h_campaign_banner_post(self, qs, cid):
+        """The campaign's banner picture (png with a transparent background is best)."""
+        import cv2
+        import numpy as np
+        self._campaign(cid)
+        name = re.sub(r"[^\w.\- ]+", "_", (qs.get("name") or ["banner"])[0])[-120:] or "banner"
+        if Path(name).suffix.lower() not in LOGO_TYPES:
+            raise ApiError(400, "Use a picture file: png, jpg or webp (png with a transparent background is best).")
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            raise ApiError(400, "Empty upload.")
+        if length > MAX_LOGO:
+            self.close_connection = True
+            raise ApiError(413, f"That picture is too big (the limit is {MAX_LOGO // (1024 * 1024)} MB).")
+        data = self.rfile.read(length)
+        img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED) if len(data) == length else None
+        if img is None or img.ndim < 2 or min(img.shape[:2]) < 8:
+            raise ApiError(400, "That doesn't look like a picture the app can read.")
+        if max(img.shape[:2]) > 1400:
+            f = 1400 / max(img.shape[:2])
+            img = cv2.resize(img, (max(8, int(img.shape[1] * f)), max(8, int(img.shape[0] * f))), interpolation=cv2.INTER_AREA)
+        ok, png = cv2.imencode(".png", img)
+        if not ok:
+            raise ApiError(400, "Couldn't use that picture.")
+        store = self.app.store
+        store.brand_dir.mkdir(parents=True, exist_ok=True)
+        rev = int(time.time() * 1000)
+        dest = store.brand_dir / f"campaign_{cid}_{rev}.png"
+        dest.write_bytes(png.tobytes())
+        old: list = []
+
+        def apply(items):
+            for c in items:
+                if c["id"] == cid:
+                    old.append(campaigns.banner_file(c))
+                    c["banner"] = {"file": dest.name, "name": name, "w": int(img.shape[1]), "h": int(img.shape[0]), "rev": rev}
+        store.update_campaigns(apply)
+        if old and old[0] and old[0] != dest.name:
+            (store.brand_dir / old[0]).unlink(missing_ok=True)
+        self._json({**self._campaign_list(), "saved": cid}, 201)
+
+    def h_campaign_banner_get(self, qs, cid):
+        c = self._campaign(cid)
+        f = campaigns.banner_file(c)
+        path = self.app.store.brand_dir / f if f else None
+        if path is None or not path.is_file():
+            raise ApiError(404, "No banner yet.")
+        self._send_file(path, "image/png", cache="private, max-age=60")
+
+    def h_campaign_banner_delete(self, qs, cid):
+        c = self._campaign(cid)
+        f = campaigns.banner_file(c)
+        self.app.store.update_campaigns(lambda items: [x.pop("banner", None) for x in items if x["id"] == cid])
+        if f:
+            (self.app.store.brand_dir / f).unlink(missing_ok=True)
+        self._json({**self._campaign_list(), "saved": cid})
+
+    def _campaign_look(self, choice, clip: dict | None, export: dict, brand_cfg: dict, logo_path):
+        """(brand, logo file) a preview should use: the banner of the chosen campaign (or the clip's own) instead of the brand logo."""
+        items = self.app.store.campaigns()
+        if choice is not None and choice not in ("", "none") and not isinstance(choice, str):
+            choice = None
+        if choice is None:
+            camp = campaigns.effective(clip or {}, export or {}, items)
+        else:
+            camp = campaigns.find(items, choice) if choice not in ("", "none") else None
+        f = campaigns.banner_file(camp)
+        if f and (self.app.store.brand_dir / f).is_file():
+            return {**(brand_cfg or {}), **campaigns.banner_brand(camp)}, str(self.app.store.brand_dir / f)
+        return brand_cfg, logo_path
+
     def h_logo_get(self, qs):
         path = self._logo_path()
         if not path:
@@ -1056,12 +1239,14 @@ class Handler(BaseHTTPRequestHandler):
         full_w, full_h = output_size("1080", fmt)
         scale = _preview_pixels(body) / max(full_w, full_h)
         size = (int(round(full_w * scale / 2) * 2), int(round(full_h * scale / 2) * 2))
+        sample_brand, sample_logo = self._campaign_look(body.get("campaign") or "none", None, {}, {}, None)        # a campaign's banner, when one is chosen to look at
         try:
             t = body.get("t")
             jpg = render_preview("", preview_mod._SampleClip(), preview_mod.sample_words(), t=float(t) if isinstance(t, (int, float)) and not isinstance(t, bool) else 1.6,
                                  size=size, mode=mode, caption_style=style,
                                  design=clean_design(body.get("design")), hook_on=bool(body.get("hook", True)), backdrop=backdrop, title_text=title,
-                                 layout=layout, frame=preview_mod.sample_frame(), mark=self._preview_mark(body), guides=bool(body.get("guides")))
+                                 layout=layout, frame=preview_mod.sample_frame(), mark=self._preview_mark(body), guides=bool(body.get("guides")),
+                                 brand=sample_brand, logo=sample_logo)
         except RuntimeError as e:
             raise ApiError(501, str(e))
         self._send(200, jpg, "image/jpeg")
@@ -1086,7 +1271,7 @@ class Handler(BaseHTTPRequestHandler):
         if target in ("streams", "all-streams"):
             if streams is None:
                 raise ApiError(400, "Streams aren't available here.")
-            new = clean_stream_format({**{k: v for k, v in current.items() if k in ("quality", "keep_minutes")}, **wanted,
+            new = clean_stream_format({**{k: v for k, v in current.items() if k in ("quality", "keep_minutes", "campaign")}, **wanted,
                                        "layout": body.get("layout"), "design": body.get("design"), "editor": True})
             st.save_settings({"stream_format": new})
             self.app._status = None
@@ -1416,6 +1601,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, "That isn't a layout this app has.")
         title = str(body["title"])[:120] if "title" in body else c.get("title", "")
         hook = str(body["hook"])[:120] if "hook" in body else c.get("hook", "")
+        camp = c.get("campaign")                         # None = follows the project, "none" = not a campaign clip, or a campaign's id
+        if "campaign" in body:
+            camp = campaigns.choice(body["campaign"], self.app.store.campaigns())
+            if camp is None:
+                raise ApiError(400, "That campaign doesn't exist any more.")
+        done = c.get("rules_done") or []
+        if isinstance(body.get("rules_done"), list):     # the rules only you can check ("posted at 6pm"), ticked off
+            done = [str(x)[:60] for x in body["rules_done"] if isinstance(x, str)][:40]
 
         def apply(q):
             q["clips"][i].update(start=round(start, 2), end=round(end, 2), title=title, hook=hook)
@@ -1423,6 +1616,14 @@ class Handler(BaseHTTPRequestHandler):
                 q["clips"][i]["reframe"] = layout
             else:
                 q["clips"][i].pop("reframe", None)
+            if camp:
+                q["clips"][i]["campaign"] = camp
+            else:
+                q["clips"][i].pop("campaign", None)
+            if done:
+                q["clips"][i]["rules_done"] = done
+            else:
+                q["clips"][i].pop("rules_done", None)
         self.app.store.update(pid, apply)
         if title != c.get("title", ""):
             self.app.manager.sync_names(pid)            # the exported file takes the new name too
@@ -1624,6 +1825,9 @@ class Handler(BaseHTTPRequestHandler):
                 post = rule_based_post(c.title, c.hook, clip_text(words, c.start, c.end), platform, p.get("title", ""), self.app.store.settings().get("base_tags", ""))
                 posts[i] = {**post, "ai": False}
             posts[i]["platform"] = platform
+            camp = campaigns.effective(p["clips"][i], p["export"], self.app.store.campaigns())
+            if camp:                                                               # the campaign's required hashtags and lines go in by themselves
+                posts[i].update({k: v for k, v in campaigns.apply_required(posts[i], camp).items() if k in ("description", "hashtags")})
 
         def apply(q):
             for i, post in posts.items():
@@ -1648,6 +1852,10 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "The description must be text.")
         desc = clean_description(body["description"], 1500) if "description" in body else old.get("description", "")
         tags = clean_hashtags(body["hashtags"], 30) if "hashtags" in body else old.get("hashtags", [])
+        camp = campaigns.effective(p["clips"][i], p["export"], self.app.store.campaigns())
+        if camp:                                                                   # what the campaign requires cannot be edited away
+            req = campaigns.apply_required({"description": desc, "hashtags": tags}, camp)
+            desc, tags = clean_description(req["description"], 1500), clean_hashtags(req["hashtags"], 30)
         changed = desc != old.get("description", "") or tags != old.get("hashtags", [])
         title = clean_title(body["title"]) if isinstance(body.get("title"), str) else old.get("title", "")
         kw = clean_tags(body["tags"]) if "tags" in body else old.get("tags", [])
@@ -1809,6 +2017,7 @@ class Handler(BaseHTTPRequestHandler):
         hook_on = body["hook"] if isinstance(body.get("hook"), bool) else bool(exp.get("hook"))
         brand_cfg = clean_brand(body["brand"]) if "brand" in body else clean_brand(exp.get("brand"))
         logo_path = self._logo_path()
+        brand_cfg, logo_path = self._campaign_look(body["campaign"] if isinstance(body.get("campaign"), str) else None, p["clips"][i], exp, brand_cfg, logo_path)
         title_text = screen_title({**exp, "title_mode": body.get("title_mode", exp.get("title_mode"))}, p.get("title", ""))
         t = body.get("t")
         t = None if t is None else _clock(t)
@@ -1994,6 +2203,7 @@ class Handler(BaseHTTPRequestHandler):
                 except ytupload.YouTubeError as e:
                     raise ApiError(400, f"{name}: {e}")
             fields = ytupload.clip_fields(c, p.get("title", ""), words, base_tags, streamer=_streamer_of(p))
+            fields = campaigns.apply_required(fields, campaigns.effective(c, p["export"], self.app.store.campaigns()))
             meta = ytupload.video_metadata(fields, category=category, privacy=privacy, publish_at=when, seconds=float(c["end"]) - float(c["start"]))
             self.app.uploads.submit(pid, c["uid"], f, meta, title=meta["snippet"]["title"])
             queued += 1
@@ -2103,6 +2313,14 @@ ROUTES = [
     ("GET", re.compile(r"/api/brand"), Handler.h_brand_get),
     ("POST", re.compile(r"/api/music"), Handler.h_music_post),
     ("DELETE", re.compile(r"/api/music"), Handler.h_music_delete),
+    ("GET", re.compile(r"/api/campaigns"), Handler.h_campaigns_get),
+    ("POST", re.compile(r"/api/campaigns"), Handler.h_campaign_create),
+    ("POST", re.compile(r"/api/campaigns/stream"), Handler.h_campaign_stream),
+    ("POST", re.compile(r"/api/campaigns/([0-9a-f]{8})"), Handler.h_campaign_update),
+    ("DELETE", re.compile(r"/api/campaigns/([0-9a-f]{8})"), Handler.h_campaign_delete),
+    ("GET", re.compile(r"/api/campaigns/([0-9a-f]{8})/banner"), Handler.h_campaign_banner_get),
+    ("POST", re.compile(r"/api/campaigns/([0-9a-f]{8})/banner"), Handler.h_campaign_banner_post),
+    ("DELETE", re.compile(r"/api/campaigns/([0-9a-f]{8})/banner"), Handler.h_campaign_banner_delete),
     ("GET", re.compile(r"/api/brand/logo"), Handler.h_logo_get),
     ("POST", re.compile(r"/api/logo"), Handler.h_logo_post),
     ("DELETE", re.compile(r"/api/logo"), Handler.h_logo_delete),

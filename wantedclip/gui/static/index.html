@@ -9,18 +9,34 @@
 <script src="/static/disguise.js"></script>
 </head>
 <body data-token="__TOKEN__" data-version="__VERSION__">
-<header class="top">
-  <a class="brand" href="#/">
-    <span class="logo"><svg viewBox="0 0 32 32" width="28" height="28"><rect width="32" height="32" rx="8" fill="#e5601a"/><path d="M12.5 9.5l10 6.5-10 6.5z" fill="#fff"/></svg></span>
-    <span class="brand-name">Wanted<b>Clip</b></span>
-  </a>
-  <nav class="topnav"><a href="#/" id="nav-projects">Projects</a><a href="#/download" id="nav-download">Downloader</a><a href="#/streams" id="nav-streams">Streams</a><a href="#/clips" id="nav-clips">Clips</a><a href="#/editor" id="nav-editor">Editor</a></nav>
-  <div class="top-right">
-    <span id="status-chip" class="chip" title=""></span>
-    <button id="settings-btn" class="btn ghost" type="button"></button>
+<div class="shell" id="shell">
+  <aside class="side" id="side" aria-label="Menu">
+    <a class="brand" href="#/">
+      <span class="logo"><svg viewBox="0 0 32 32" width="28" height="28"><rect width="32" height="32" rx="8" fill="#e5601a"/><path d="M12.5 9.5l10 6.5-10 6.5z" fill="#fff"/></svg></span>
+      <span class="brand-name">Wanted<b>Clip</b></span>
+    </a>
+    <nav class="sidenav" id="sidenav">
+      <div class="navgroup" data-tool="1"><a href="#/" id="nav-home">Dashboard</a></div>
+      <div class="navgroup"><div class="navlabel">Make clips</div><a href="#/projects" id="nav-projects">Projects</a><a href="#/download" id="nav-download">Downloader</a></div>
+      <div class="navgroup" data-tool="1"><div class="navlabel">Streams</div><a href="#/streams" id="nav-streams">Streams</a><a href="#/clips" id="nav-clips">Clips</a></div>
+      <div class="navgroup" data-tool="1"><div class="navlabel">Look and posting</div><a href="#/editor" id="nav-editor">Editor</a><a href="#/campaigns" id="nav-campaigns">Campaigns</a></div>
+      <div class="navgroup" id="nav-extra" hidden><div class="navlabel">Add-ons</div></div>
+    </nav>
+    <div class="side-foot">
+      <span id="status-chip" class="chip" title=""></span>
+      <button id="settings-btn" class="btn ghost" type="button"></button>
+    </div>
+  </aside>
+  <div class="mainwrap">
+    <header class="mobilebar">
+      <button id="menu-btn" class="btn icon ghost" type="button" aria-label="Open the menu" aria-expanded="false" aria-controls="side"></button>
+      <a class="brand" href="#/"><span class="logo"><svg viewBox="0 0 32 32" width="26" height="26"><rect width="32" height="32" rx="8" fill="#e5601a"/><path d="M12.5 9.5l10 6.5-10 6.5z" fill="#fff"/></svg></span></a>
+      <span class="mobile-title" id="mobile-title"></span>
+    </header>
+    <main id="app"></main>
   </div>
-</header>
-<main id="app"></main>
+  <div class="scrim" id="scrim"></div>
+</div>
 <div id="modal-root"></div>
 <div id="toast-root"></div>
 <script src="/static/app.js"></script>

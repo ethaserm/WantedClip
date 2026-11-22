@@ -58,7 +58,7 @@ def screen_title(export: dict, project_title: str) -> str:
     return video_label(project_title)
 
 
-def render_signature(clip: dict, export: dict, brand: dict | None = None, title_text: str = "", mark: tuple | None = None) -> dict:
+def render_signature(clip: dict, export: dict, brand: dict | None = None, title_text: str = "", mark: tuple | None = None, campaign: dict | None = None) -> dict:
     """What a rendered file was made from. If this changes, the clip needs re-exporting.
 
     Newer options only appear when they differ from the default, so clips exported by an older
@@ -91,6 +91,10 @@ def render_signature(clip: dict, export: dict, brand: dict | None = None, title_
         sig["brand"] = look
         if look.get("logo") and brand.get("logo"):          # a different logo image means a different video
             sig["logo_rev"] = brand["logo"].get("rev")
+    from .. import campaigns
+    camp = campaigns.signature(campaign)                       # a campaign banner (picture, corner, size, strength) is part of the video
+    if camp:
+        sig["campaign"] = camp
     if export.get("normalize"):
         sig["normalize"] = True
     if export.get("music") and brand.get("music"):          # a different track or volume means a different video
@@ -151,6 +155,19 @@ class Store:
             self.brand_dir.mkdir(parents=True, exist_ok=True)
             self._write(self.brand_dir / "brand.json", data)
             return data
+
+    # -- campaigns: banner pictures and posting rules, shared by all projects
+    def campaigns(self) -> list[dict]:
+        items = (self._read(self.brand_dir / "campaigns.json") or {}).get("items")
+        return [c for c in items if isinstance(c, dict) and c.get("id")] if isinstance(items, list) else []
+
+    def update_campaigns(self, fn) -> list[dict]:
+        with self.lock:
+            items = self.campaigns()
+            fn(items)
+            self.brand_dir.mkdir(parents=True, exist_ok=True)
+            self._write(self.brand_dir / "campaigns.json", {"items": items})
+            return items
 
     # -- settings
     def _saved(self) -> dict:

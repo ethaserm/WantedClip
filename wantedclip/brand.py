@@ -33,6 +33,9 @@ def clean_brand(raw) -> dict:
     for key, allowed in enums.items():
         if raw.get(key) in allowed:
             out[key] = raw[key]
+    v = raw.get("logo_pct")                                 # a campaign banner: its own width, as a share of the video's width
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        out["logo_pct"] = int(max(5, min(60, v)))
     v = raw.get("logo_opacity")
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         out["logo_opacity"] = int(max(20, min(100, v)))
@@ -67,7 +70,8 @@ def prepare_logo(path, out_size: tuple[int, int], brand: dict) -> PreparedLogo |
         img = cv2.convertScaleAbs(img, alpha=255.0 / np.iinfo(img.dtype).max) if np.issubdtype(img.dtype, np.integer) else img.astype(np.uint8)
     b = resolve_brand(brand)
     out_w, out_h = out_size
-    tw = max(8, int(out_w * LOGO_SIZES[b["logo_size"]]))
+    share = b["logo_pct"] / 100.0 if b.get("logo_pct") else LOGO_SIZES[b["logo_size"]]
+    tw = max(8, int(out_w * share))
     th = max(8, int(round(img.shape[0] * tw / img.shape[1])))
     if th > out_h * 0.4:                                    # a very tall logo: limit by height instead
         th = int(out_h * 0.4)
@@ -113,6 +117,8 @@ def render_relevant(raw) -> dict:
     out: dict = {}
     if b["logo"]:
         out.update(logo=True, logo_pos=b["logo_pos"], logo_size=b["logo_size"], logo_opacity=b["logo_opacity"])
+        if b.get("logo_pct"):
+            out["logo_pct"] = b["logo_pct"]
     if b["bar"]:
         out.update(bar=True, bar_color=b["bar_color"], bar_pos=b["bar_pos"], bar_size=b["bar_size"])
     return out

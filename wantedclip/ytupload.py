@@ -495,9 +495,12 @@ def video_metadata(fields: dict, *, category: str = "20", privacy: str = "privat
                    seconds: float = 0) -> dict:
     """The JSON YouTube wants for videos.insert: {"snippet": ..., "status": ...}."""
     title = _no_brackets(re.sub(r"\s*#\w+", "", clean_title(fields.get("title")))).strip(" -|:,") or "Clip"      # hashtags belong in the description, not the title
-    tags = clean_hashtags(fields.get("hashtags"), MAX_HASHTAGS)
+    required = clean_hashtags(fields.get("required_hashtags"), 10)             # a campaign's hashtags: always sent, even if that makes more than the usual few
+    tags = [*required, *[t for t in clean_hashtags(fields.get("hashtags"), MAX_HASHTAGS) if t not in required]]
+    keep = max(MAX_HASHTAGS, len(required))
     if seconds and seconds <= SHORTS_MAX_SECONDS and "#shorts" not in tags:
-        tags = ["#shorts", *tags][:MAX_HASHTAGS]
+        tags = [*required, "#shorts", *tags[len(required):]]
+    tags = tags[:keep]
     desc = _no_brackets(clean_description(fields.get("description"), 3500))
     description = "\n\n".join(p for p in (desc, " ".join(tags)) if p)
     snippet = {"title": title, "description": description, "categoryId": category if category in CATEGORIES else "20"}

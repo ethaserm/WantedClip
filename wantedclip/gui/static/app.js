@@ -5,6 +5,13 @@ const $app = document.getElementById('app');
 
 /* ------------------------------------------------------------------ helpers */
 const ICONS = {
+  home: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
+  menu: '<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>',
+  radio: '<circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/>',
+  layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+  tag: '<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
+  plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
   play: '<polygon points="6 3 20 12 6 21 6 3"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
@@ -155,6 +162,18 @@ async function refreshStatus() {
 }
 statusChip.addEventListener('click', openSettings);
 settingsBtn.addEventListener('click', openSettings);
+
+/* the sidebar: on a phone it is a drawer opened with the menu button */
+const shell = document.getElementById('shell');
+const menuBtn = document.getElementById('menu-btn');
+menuBtn.append(icon('menu', 22));
+const setMenu = (open) => { shell.classList.toggle('open', open); menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false'); };
+menuBtn.addEventListener('click', () => setMenu(!shell.classList.contains('open')));
+document.getElementById('scrim').addEventListener('click', () => setMenu(false));
+window.addEventListener('hashchange', () => setMenu(false));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setMenu(false); });
+const NAV = { home: ['Dashboard', 'home'], projects: ['Projects', 'film'], download: ['Downloader', 'download'], streams: ['Streams', 'radio'], clips: ['Clips', 'layers'], editor: ['Editor', 'edit'], campaigns: ['Campaigns', 'tag'] };
+for (const [key, [, ic]] of Object.entries(NAV)) document.getElementById('nav-' + key).prepend(icon(ic, 18));
 
 async function openSettings() {
   await refreshStatus();
@@ -932,12 +951,12 @@ function projectView(pid) {
 
   function paintHead() {
     fill(head,
-      h('a', { class: 'btn ghost small', href: '#/' }, icon('arrowLeft', 16), 'Projects'),
+      h('a', { class: 'btn ghost small', href: '#/projects' }, icon('arrowLeft', 16), 'Projects'),
       titleBox,
       isPublic() ? null : h('button', { class: 'btn small', onclick: () => api('POST', `/api/projects/${pid}/open-folder`, {}).catch((e) => toast(e.message, true)) }, icon('folder', 16), 'Open folder'),
       h('button', { class: 'btn small danger', onclick: async () => {
         if (!confirm('Delete this project and its clips?')) return;
-        try { await api('DELETE', '/api/projects/' + pid); location.hash = '#/'; } catch (e) { toast(e.message, true); }
+        try { await api('DELETE', '/api/projects/' + pid); location.hash = '#/projects'; } catch (e) { toast(e.message, true); }
       } }, icon('trash', 16), 'Delete'));
     if (document.activeElement !== titleBox) titleBox.value = p.title;
     meta.textContent = [p.source_name, p.duration ? fmtDur(p.duration) + ' long' : null, p.clips.length ? `${p.clips.length} clips found` : null].filter(Boolean).join(' · ');
@@ -1004,7 +1023,7 @@ function projectView(pid) {
   function paintToolbar() {
     if (!p.clips.length) { toolSlot.replaceChildren(); toolKey = ''; return; }
     const e = p.export;
-    const key = 'tools';
+    const key = 'tools|' + CAMPS.sig;
     if (toolKey !== key) {
       toolKey = key;
       const post = async (patch) => {
@@ -1023,6 +1042,7 @@ function projectView(pid) {
           (() => { const g = picker('Framing', REFRAMES, e.reframe, 'reframe'); g.append(h('button', { class: 'btn icon small ghost', title: 'See what each layout looks like', 'aria-label': 'See what each layout looks like', onclick: () => openLayoutPicker(e.reframe, (v) => post({ reframe: v })) }, icon('film', 15))); return g; })(),
           picker('Format', FORMATS, e.format || 'vertical', 'format'),
           picker('Quality', RESES, e.res, 'res'),
+          picker('Campaign', campOptions([['', 'No campaign']]), e.campaign || '', 'campaign'),
           toggle('Hook title', e.hook, (v) => post({ hook: v }))),
         h('details', { class: 'more' }, h('summary', {}, 'More settings'),
           h('div', { class: 'trow' },
@@ -1422,6 +1442,25 @@ function projectView(pid) {
     const endIn = h('input', { type: 'text', 'aria-label': 'End time' });
     const layoutSel = h('select', { 'aria-label': 'Layout for this clip', title: 'Choose how this one clip is framed' }, [['', 'Same as the project'], ...REFRAMES].map(([v, t]) => h('option', { value: v }, t)));
     layoutSel.addEventListener('change', () => patch({ reframe: layoutSel.value }));
+    const campSel = h('select', { 'aria-label': 'Campaign for this clip', title: 'Is this clip for a campaign? It gets the campaign\'s banner and rules.' });
+    campSel.addEventListener('change', () => patch({ campaign: campSel.value }));
+    let campKey = '', campBoxKey = '';
+    const campBox = h('details', { class: 'why campbox' });
+    function paintCampaign(c) {
+      const camp = campById(c.campaign_id);
+      if (!c.campaign_id || !camp || !(c.checks || []).length) { campBox.style.display = 'none'; campBoxKey = ''; return; }
+      campBox.style.display = '';
+      const key = JSON.stringify([c.campaign_id, camp.name, c.checks]);
+      if (key === campBoxKey) return;
+      campBoxKey = key;
+      const met = c.checks.filter((r) => r.ok === true).length;
+      const ticked = () => [...campBox.querySelectorAll('input[data-id]')].filter((i) => i.checked).map((i) => i.dataset.id);
+      fill(campBox, h('summary', {}, `Campaign: ${camp.name} · ${met} of ${c.checks.length} done`),
+        h('div', { class: 'checks' }, c.checks.map((r) => (r.id.startsWith('note:')
+          ? h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: r.ok === true, 'data-id': r.id, onchange: () => patch({ rules_done: ticked() }) }), h('span', {}, r.text))
+          : h('div', { class: 'chk ' + (r.ok ? 'ok' : 'no') }, h('span', { class: 'chk-ic' }, icon(r.ok ? 'check' : 'x', 14)), h('span', {}, r.text))))),
+        h('div', { class: 'hint' }, 'The hashtags and lines the campaign needs are added to the post for you (Post text, and the YouTube upload). The title and the length are yours to fix.'));
+    }
     const why = h('details', { class: 'why' });
     // fix the words in this clip's captions (the timing is kept)
     const capArea = h('textarea', { class: 'multi', rows: 4, 'aria-label': 'Caption text', spellcheck: 'true' });
@@ -1578,6 +1617,14 @@ function projectView(pid) {
       setVal(titleIn, c.title || ''); setVal(hookIn, c.hook || '');
       requestAnimationFrame(() => { autosize(titleIn); autosize(hookIn); });
       setVal(startIn, fmtClock(c.start)); setVal(endIn, fmtClock(c.end)); setVal(layoutSel, c.reframe || '');
+      const ck = CAMPS.sig + '|' + (p.export.campaign || '');
+      if (campKey !== ck) {
+        campKey = ck;
+        const pc = campById(p.export.campaign);
+        fill(campSel, [['', `Project default: ${pc ? pc.name : 'none'}`], ['none', 'Not a campaign clip'], ...CAMPS.list.map((x) => [x.id, x.name])].map(([v, t]) => h('option', { value: v }, t)));
+      }
+      setVal(campSel, c.campaign || '');
+      paintCampaign(c);
       if (force) { startIn.value = fmtClock(c.start); endIn.value = fmtClock(c.end); }
 
       // media area
@@ -1690,8 +1737,9 @@ function projectView(pid) {
         h('div', { class: 'times' },
           h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'Start'), startIn),
           h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'End'), endIn),
-          h('div', { class: 'tf', style: { width: '240px' } }, h('div', { class: 'lab' }, 'Layout'), layoutSel)),
-        why, capEdit, sfxBox, postBox, extras, tags, errEl, actions));
+          h('div', { class: 'tf', style: { width: '240px' } }, h('div', { class: 'lab' }, 'Layout'), layoutSel),
+          h('div', { class: 'tf', style: { width: '240px' } }, h('div', { class: 'lab' }, 'Campaign'), campSel)),
+        why, campBox, capEdit, sfxBox, postBox, extras, tags, errEl, actions));
     return { root, update };
   }
 
@@ -1722,8 +1770,8 @@ function projectView(pid) {
   return {
     root,
     async start() {
-      try { p = await api('GET', '/api/projects/' + pid); }
-      catch (e) { root.replaceChildren(h('div', { class: 'err' }, icon('alert', 22), h('div', {}, h('p', {}, e.message), h('a', { class: 'btn small', href: '#/' }, 'Back to projects')))); return; }
+      try { p = await api('GET', '/api/projects/' + pid); await loadCampaigns(); }
+      catch (e) { root.replaceChildren(h('div', { class: 'err' }, icon('alert', 22), h('div', {}, h('p', {}, e.message), h('a', { class: 'btn small', href: '#/projects' }, 'Back to projects')))); return; }
       paint();
       loadBrand();
       timer = setInterval(tick, 1000);
@@ -2010,6 +2058,12 @@ function formatCard() {
   const cur = () => (lastStatus && lastStatus.stream_format) || { reframe: 'action' };
   const same = [['', 'Same as my Settings']];
   const fields = {};
+  const campSlot = h('div');
+  const paintCamp = () => fill(campSlot, selectField('Campaign', campOptions([['', 'None (not a campaign)']]), CAMPS.stream, async (v) => {
+    try { await api('POST', '/api/campaigns/stream', { campaign: v }); CAMPS.stream = v; toast(v ? 'The clips streams make are for that campaign from now on: its banner and its rules (clips already exported show "Re-export").' : 'Stream clips are not for a campaign now.'); }
+    catch (e) { toast(e.message, true); }
+  }, 'The banner and the posting rules of a campaign, on every clip a stream makes.'));
+  loadCampaigns().then(paintCamp);
   const save = async () => {
     const body = {};
     Object.entries(fields).forEach(([k, sel]) => { if (sel.value) body[k] = (k === 'quality' || k === 'keep_minutes') ? Number(sel.value) : sel.value; });
@@ -2034,6 +2088,7 @@ function formatCard() {
         make('Title', 'title_mode', [['video', 'The streamer\'s name, all clip'], ['hook', 'A line from what they say, first 3 seconds'], ['none', 'No title']], true),
         make('Shape', 'format', FORMATS, true),
         make('Background', 'backdrop', [['blur', 'A blurred copy of the picture'], ['black', 'Black']], true),
+        campSlot,
         make('Recording quality', 'quality', [[720, '720p (smaller files)'], [1080, '1080p (sharper face, about 1.7x the disk space)'], [2160, 'Best available (biggest files)']], false, 1080),
         make('Footage with no clips is deleted after', 'keep_minutes', [[60, '1 hour'], [120, '2 hours'], [240, '4 hours'], [480, '8 hours'], [0, 'Never (keep everything)']], false, 120))),
   };
@@ -2218,12 +2273,14 @@ window.FOC = {
   h, fill, api, icon, toast, selectField, toggle, mediaUrl, openModal, fmtDur, TOKEN,
   addTab({ id, label, view }) {
     addonTabs[id] = { label, view };
-    document.querySelector('.topnav').append(h('a', { href: '#/x/' + id, id: 'nav-x-' + id }, label));
+    const box = document.getElementById('nav-extra');
+    box.hidden = false;
+    box.append(h('a', { href: '#/x/' + id, id: 'nav-x-' + id }, icon('sparkle', 18), label));
     syncAddonNav();
   },
 };
 function syncAddonNav() {
-  document.querySelectorAll('.topnav a[id^="nav-x-"]').forEach((a) => a.classList.toggle('on', location.hash === '#/x/' + a.id.slice(6)));
+  document.querySelectorAll('#nav-extra a[id^="nav-x-"]').forEach((a) => a.classList.toggle('on', location.hash === '#/x/' + a.id.slice(6)));
 }
 const extensionsReady = (async () => {
   try {
@@ -2342,7 +2399,7 @@ function clipsView() {
 function editorView() {
   const root = h('div', { class: 'page' });
   let info = null, dead = false, seq = 0, timer = null, lastUrl = null;
-  const S = { reframe: 'facecam', format: 'vertical', backdrop: 'blur', caption_style: 'pop', title_mode: 'hook', layout: {}, design: {}, source: 'sample', t: 1.6, guides: false, mark_text: '', mark_pos: 'top-right' };
+  const S = { reframe: 'facecam', format: 'vertical', backdrop: 'blur', caption_style: 'pop', title_mode: 'hook', layout: {}, design: {}, source: 'sample', t: 1.6, guides: false, mark_text: '', mark_pos: 'top-right', campaign: '' };
   const img = h('img', { alt: 'Preview of the clip', class: 'dimg' });
   const note = h('div', { class: 'dnote' });
   const frame = h('div', { class: 'dframe edframe' }, img, h('div', { class: 'dspin' }, h('span', { class: 'spinner' })));
@@ -2357,7 +2414,7 @@ function editorView() {
     const mine = ++seq;
     frame.classList.add('busy'); note.textContent = '';
     const common = { reframe: S.reframe, format: S.format, backdrop: S.backdrop, caption_style: S.caption_style, layout: S.layout, design: S.design, hook: S.title_mode !== 'none',
-      size: 'large', guides: S.guides, watermark_text: S.mark_text, watermark_pos: S.mark_pos };
+      size: 'large', guides: S.guides, watermark_text: S.mark_text, watermark_pos: S.mark_pos, campaign: S.campaign || 'none' };
     try {
       let r;
       if (S.source === 'sample') {
@@ -2514,7 +2571,8 @@ function editorView() {
         colorRow('text', 'Words colour'), colorRow('highlight', 'Word being spoken'), colorRow('outline', 'Outline colour'),
         toggleRow('Capital letters', 'upper', true), toggleRow('Colour the word being spoken', 'highlight_on', true)));
     const guides = toggle('Show the outlines of the panels', S.guides, (v) => { S.guides = v; changed(); });
-    previewBox.replaceChildren(h('div', { class: 'dhead' }, 'Preview'), frame, note, guides, source, momentRow, h('div', { class: 'edupdate' }, target, reexport, h('div', { class: 'wacts' }, update, resetAll)));
+    const campPick = selectField('Show the banner of a campaign', campOptions([['', 'None (just the clip)']]), S.campaign, (v) => { S.campaign = v; changed(); }, 'Only to look at it here. Campaigns are set up on the Campaigns page.');
+    previewBox.replaceChildren(h('div', { class: 'dhead' }, 'Preview'), frame, note, guides, campPick, source, momentRow, h('div', { class: 'edupdate' }, target, reexport, h('div', { class: 'wacts' }, update, resetAll)));
   }
 
   root.append(h('div', { class: 'section-title', style: { marginTop: '8px' } }, h('h2', {}, 'Editor')),
@@ -2529,31 +2587,249 @@ function editorView() {
       S.caption_style = st.caption_style || cfg.caption_style || 'pop'; S.title_mode = st.title_mode === 'none' ? 'none' : st.title_mode || 'hook';
       S.layout = { ...(st.layout || {}) }; S.design = { ...(st.design || {}) };
       S.mark_text = cfg.watermark_text || ''; S.mark_pos = cfg.watermark_pos || 'top-right';
+      await loadCampaigns();
       build(); refresh();
     },
     destroy() { dead = true; clearTimeout(timer); if (lastUrl) URL.revokeObjectURL(lastUrl); },
   };
 }
 
+/* ------------------------------------------------------------------ campaigns */
+// A campaign is a banner picture on the video plus the rules the posts have to follow. You can run several; a clip is a campaign clip or not.
+const CAMPS = { list: [], stream: '', sig: '' };
+async function loadCampaigns() {
+  try {
+    const d = await api('GET', '/api/campaigns');
+    CAMPS.list = d.campaigns; CAMPS.stream = d.stream || '';
+    CAMPS.sig = d.campaigns.map((c) => c.id + ':' + c.name).join('|');
+  } catch (e) { /* the list stays as it was */ }
+  return CAMPS;
+}
+const campOptions = (first) => [...first, ...CAMPS.list.map((c) => [c.id, c.name])];
+const campById = (id) => CAMPS.list.find((c) => c.id === id) || null;
+const CORNERS = [['top-left', 'Top left'], ['top-right', 'Top right'], ['bottom-left', 'Bottom left'], ['bottom-right', 'Bottom right']];
+const campThumb = (c) => (c.banner ? h('img', { class: 'camp-thumb', alt: '', src: mediaUrl('/api/campaigns/' + c.id + '/banner', { v: c.banner.rev }) }) : h('div', { class: 'camp-thumb none' }, icon('tag', 20)));
+
+function ruleChips(rules) {
+  const r = rules || {}, out = [];
+  (r.hashtags || []).forEach((t) => out.push(t));
+  if (r.add_text) out.push('A line in the description');
+  (r.title_words || []).forEach((w) => out.push(`Title says "${w}"`));
+  if (r.min_seconds || r.max_seconds) out.push(r.min_seconds && r.max_seconds ? `${r.min_seconds} to ${r.max_seconds} seconds` : r.max_seconds ? `Up to ${r.max_seconds} seconds` : `At least ${r.min_seconds} seconds`);
+  if ((r.notes || []).length) out.push(`${r.notes.length} other rule${r.notes.length === 1 ? '' : 's'}`);
+  return out.map((t) => h('span', { class: 'tag' }, t));
+}
+
+function openCampaignEditor(existing, done) {
+  const c = existing ? JSON.parse(JSON.stringify(existing)) : { name: '', banner: null, banner_pos: 'bottom-right', banner_pct: 40, banner_opacity: 100, rules: {} };
+  const r = c.rules || {};
+  let file = null, removed = false, objectUrl = null;
+  const name = h('input', { type: 'text', value: c.name, maxlength: 40, placeholder: 'e.g. ClipUp, GTA 6 clips', 'aria-label': 'Campaign name' });
+  // the preview: the sample picture with the banner laid over it where it will really be
+  const base = h('img', { class: 'cp-base', alt: '' }), banner = h('img', { class: 'cp-banner', alt: '' });
+  const stage = h('div', { class: 'cp-stage' }, base, banner);
+  layoutThumb('facecam').then((url) => { base.src = url; }).catch(() => {});
+  const corner = h('select', { 'aria-label': 'Corner' }, CORNERS.map(([v, t]) => h('option', { value: v }, t)));
+  corner.value = c.banner_pos;
+  const pct = h('input', { type: 'range', min: 8, max: 60, step: 1, value: c.banner_pct, 'aria-label': 'Banner width' });
+  const pctNum = h('b', {}, c.banner_pct + '%');
+  const strength = h('select', { 'aria-label': 'Strength' }, [[100, '100% (solid)'], [75, '75%'], [50, '50% (see-through)']].map(([v, t]) => h('option', { value: v }, t)));
+  strength.value = String(c.banner_opacity);
+  if (!strength.value) strength.value = '100';
+  const fileIn = h('input', { type: 'file', accept: 'image/*', hidden: true });
+  const fileName = h('span', { class: 'hint' });
+  const paintBanner = () => {
+    const src = file ? objectUrl : (c.banner && !removed ? mediaUrl('/api/campaigns/' + c.id + '/banner', { v: c.banner.rev }) : '');
+    banner.style.display = src ? '' : 'none';
+    if (src && banner.dataset.src !== src) { banner.src = src; banner.dataset.src = src; }
+    banner.style.width = pct.value + '%';
+    banner.style.opacity = Number(strength.value) / 100;
+    const [v, hz] = corner.value.split('-');
+    banner.style.left = hz === 'left' ? '4%' : 'auto'; banner.style.right = hz === 'right' ? '4%' : 'auto';
+    banner.style.top = v === 'top' ? '5%' : 'auto'; banner.style.bottom = v === 'bottom' ? '7%' : 'auto';
+    pctNum.textContent = pct.value + '%';
+    fileName.textContent = file ? file.name : (c.banner && !removed ? c.banner.name : 'No picture yet');
+  };
+  [corner, pct, strength].forEach((el) => el.addEventListener('input', paintBanner));
+  fileIn.addEventListener('change', () => {
+    const f = fileIn.files[0]; fileIn.value = '';
+    if (!f) return;
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    file = f; removed = false; objectUrl = URL.createObjectURL(f); paintBanner();
+  });
+  const tags = h('input', { type: 'text', value: (r.hashtags || []).join(' '), placeholder: '#clipup #gta6', 'aria-label': 'Hashtags the post must have' });
+  const addText = h('textarea', { class: 'multi', rows: 2, placeholder: 'Clipped with ClipUp.live', 'aria-label': 'Lines to add to the description' }, (r.add_text || ''));
+  const titleWords = h('input', { type: 'text', value: (r.title_words || []).join(', '), placeholder: 'GTA 6', 'aria-label': 'Words the title must say' });
+  const minS = h('input', { type: 'number', min: 3, max: 300, value: r.min_seconds || '', placeholder: 'any', 'aria-label': 'Shortest clip in seconds' });
+  const maxS = h('input', { type: 'number', min: 3, max: 300, value: r.max_seconds || '', placeholder: 'any', 'aria-label': 'Longest clip in seconds' });
+  const notes = h('textarea', { class: 'multi', rows: 3, placeholder: 'One rule per line, for example:\nPost between 5pm and 9pm\nTag the creator in the first comment', 'aria-label': 'Other rules' }, (r.notes || []).join('\n'));
+  const link = h('input', { type: 'text', value: r.link || '', placeholder: 'https://... (the campaign page, optional)', 'aria-label': 'Campaign link' });
+  const field = (label, control, hint) => h('div', { class: 'dfield' }, h('label', {}, label), control, hint ? h('div', { class: 'hint' }, hint) : null);
+  const save = h('button', { class: 'btn primary', onclick: async () => {
+    if (!name.value.trim()) { toast('Give the campaign a name.', true); name.focus(); return; }
+    save.disabled = true;
+    const body = { name: name.value, banner_pos: corner.value, banner_pct: Number(pct.value), banner_opacity: Number(strength.value),
+      rules: { hashtags: tags.value, add_text: addText.value, title_words: titleWords.value, min_seconds: Number(minS.value) || 0, max_seconds: Number(maxS.value) || 0, notes: notes.value, link: link.value } };
+    try {
+      let id = c.id;
+      if (id) await api('POST', '/api/campaigns/' + id, body); else id = (await api('POST', '/api/campaigns', body)).saved;
+      if (removed && c.banner && !file) await api('DELETE', `/api/campaigns/${id}/banner`);
+      if (file) {
+        const res = await fetch(`/api/campaigns/${id}/banner?name=` + encodeURIComponent(file.name), { method: 'POST', headers: { 'X-Token': TOKEN }, body: file });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.error || `Upload failed (${res.status})`);
+      }
+      await loadCampaigns();
+      m.close();
+      toast(existing ? 'Saved. Clips in this campaign show "Re-export" if the banner changed.' : 'Campaign saved. Choose it for a project, a clip or the streams.');
+      if (done) done(id);
+    } catch (e) { toast(e.message, true); save.disabled = false; }
+  } }, icon('check', 16), existing ? 'Save' : 'Add the campaign');
+  const m = openModal(h('div', {},
+    h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, existing ? 'Edit the campaign' : 'New campaign'), h('div', { class: 'hint' }, 'A banner picture on the video, and the rules the posts have to follow.')),
+      h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))),
+    h('div', { class: 'campedit' },
+      h('div', { class: 'campform' },
+        field('Name', name),
+        h('div', { class: 'dfield' }, h('label', {}, 'Banner picture'),
+          h('div', { class: 'wacts' }, h('button', { class: 'btn small', type: 'button', onclick: () => fileIn.click() }, icon('upload', 14), 'Choose picture'),
+            h('button', { class: 'btn small ghost', type: 'button', onclick: () => { file = null; removed = true; paintBanner(); } }, 'Remove'), fileIn, fileName),
+          h('div', { class: 'hint' }, 'The picture the campaign gives you (a PNG with a see-through background looks best). It is drawn on every clip of the campaign instead of your logo.')),
+        h('div', { class: 'row2' }, field('Corner', corner), field('Strength', strength)),
+        field('Width', h('div', { class: 'rangerow' }, pct, pctNum), 'How wide the banner is, as a share of the video.'),
+        h('h3', { class: 'camp-h' }, 'Rules for the post'),
+        field('Hashtags the post must have', tags, 'Added to the post for you, and kept there when you edit it.'),
+        field('Lines to add to the description', addText, 'For example "Clipped with ClipUp.live". Added for you.'),
+        field('Words the title must say', titleWords, 'Separate with commas. The app checks the title; it does not rewrite it.'),
+        h('div', { class: 'row2' }, field('Shortest clip (seconds)', minS), field('Longest clip (seconds)', maxS)),
+        field('Other rules', notes, 'Rules only you can check. Each gets a tick box on the clip.'),
+        field('Campaign page', link)),
+      h('div', { class: 'cp-side' }, h('div', { class: 'dhead' }, 'Preview'), stage, h('div', { class: 'hint' }, 'A made-up picture. The banner sits where it will on the real clip.'))),
+    h('div', { class: 'dfoot' }, save, h('button', { class: 'btn ghost', onclick: () => m.close() }, 'Cancel'))), { wide: true });
+  paintBanner();
+  setTimeout(() => name.focus(), 50);
+}
+
+function campaignsView() {
+  const root = h('div', { class: 'page' });
+  const streamSlot = h('div'), list = h('div', { class: 'campgrid' });
+  let dead = false;
+  const used = (n) => `${n} clip${n === 1 ? '' : 's'} in this campaign`;
+  const card = (c) => h('div', { class: 'card campcard' },
+    h('div', { class: 'camp-top' }, campThumb(c), h('div', { class: 'camp-name' }, h('b', {}, c.name), h('small', {}, used(c.clips || 0)))),
+    h('div', { class: 'camp-chips' }, ruleChips(c.rules), ruleChips(c.rules).length ? null : h('span', { class: 'hint' }, 'No posting rules')),
+    h('div', { class: 'wacts' },
+      h('button', { class: 'btn small', onclick: () => openCampaignEditor(c, load) }, icon('edit', 14), 'Edit'),
+      c.rules && c.rules.link ? h('a', { class: 'btn small ghost', href: c.rules.link, target: '_blank', rel: 'noopener' }, 'Campaign page') : null,
+      h('button', { class: 'btn small ghost danger', onclick: async () => {
+        if (!confirm(`Delete the campaign "${c.name}"? Clips in it stop being campaign clips (exported videos keep their banner until you export them again).`)) return;
+        try { await api('DELETE', '/api/campaigns/' + c.id); await load(); } catch (e) { toast(e.message, true); }
+      } }, icon('trash', 14), 'Delete')));
+  function paint() {
+    const sel = selectField('', campOptions([['', 'No campaign']]), CAMPS.stream, async (v) => {
+      try { await api('POST', '/api/campaigns/stream', { campaign: v }); CAMPS.stream = v; toast(v ? 'The clips streams make are for this campaign from now on (clips already exported show "Re-export").' : 'Stream clips are not for a campaign now.'); }
+      catch (e) { toast(e.message, true); }
+    });
+    sel.querySelector('label').remove();
+    fill(streamSlot, CAMPS.list.length ? h('div', { class: 'card camp-stream' }, h('div', {}, h('b', {}, 'Clips the streams make by themselves'), h('div', { class: 'hint' }, 'Are made for this campaign: its banner and its rules. You can still change one clip in its project.')), sel) : null);
+    fill(list, CAMPS.list.length ? CAMPS.list.map(card)
+      : h('div', { class: 'empty' }, 'No campaigns yet. A campaign is the banner picture a campaign asks for on the video, plus the rules for the post (hashtags, a line in the description, words in the title, a length). Add one and choose it for a project, a clip or your streams.'));
+  }
+  async function load() { await loadCampaigns(); if (!dead) paint(); }
+  root.append(
+    h('div', { class: 'dash-head' }, h('div', {}, h('h1', {}, 'Campaigns'), h('p', { class: 'hint' }, 'Run several at once. Every clip is a campaign clip or not.')),
+      h('button', { class: 'btn primary', onclick: () => openCampaignEditor(null, load) }, icon('plus', 16), 'New campaign')),
+    streamSlot, list);
+  return { root, start() { load(); }, destroy() { dead = true; } };
+}
+
+/* ------------------------------------------------------------------ the dashboard */
+function dashboardView() {
+  const root = h('div', { class: 'page dash' });
+  let timer = null, dead = false;
+  const tile = (href, ic, title, sub) => h('a', { class: 'tile', href }, h('span', { class: 'tile-ic' }, icon(ic, 22)), h('span', {}, h('b', {}, title), h('small', {}, sub)));
+  const stat = (label, value, sub, href) => h('a', { class: 'stat', href }, h('small', {}, label), h('b', {}, String(value)), h('span', {}, sub));
+  const statsRow = h('div', { class: 'stats' });
+  const watchBox = h('div', { class: 'card dcard' }), postBox = h('div', { class: 'card dcard' }), campBox = h('div', { class: 'card dcard' }), projBox = h('div', { class: 'card dcard' });
+  const head = (title, href, more) => h('div', { class: 'dcard-h' }, h('h2', {}, title), href ? h('a', { class: 'btn small ghost', href }, more || 'Open') : null);
+  const WATCH_TEXT = { waiting: 'Waiting for it to go live', recording: 'Recording', retrying: 'Trying again', stopping: 'Stopping' };
+  root.append(
+    h('div', { class: 'dash-head' }, h('div', {}, h('h1', {}, 'Dashboard'), h('p', { class: 'hint' }, 'Your streams, clips and campaigns in one place.'))),
+    h('div', { class: 'tiles' },
+      tile('#/projects', 'film', 'Clip a video', 'Paste a link or add a file'), tile('#/streams', 'radio', 'Watch a stream', 'Record it and clip it live'),
+      tile('#/campaigns', 'tag', 'Campaigns', 'Banners and posting rules'), tile('#/editor', 'edit', 'Editor', 'Change how clips look')),
+    statsRow, h('div', { class: 'dashcols' }, h('div', { class: 'dashcol' }, watchBox, postBox), h('div', { class: 'dashcol' }, campBox, projBox)));
+  async function load() {
+    const [projects, streams, day] = await Promise.all([
+      api('GET', '/api/projects').catch(() => []), api('GET', '/api/streams').catch(() => ({ watches: [] })), api('GET', '/api/clips/day').catch(() => ({ clips: [] })), loadCampaigns()]);
+    if (dead) return;
+    const active = (streams.watches || []).filter((w) => ['waiting', 'recording', 'retrying', 'stopping'].includes(w.status));
+    const recording = active.filter((w) => w.status === 'recording').length;
+    const toPost = (day.clips || []).filter((r) => !r.youtube && !r.skipped);
+    const made = projects.reduce((n, p) => n + p.clips, 0), exported = projects.reduce((n, p) => n + p.exported, 0);
+    const inCamp = CAMPS.list.reduce((n, c) => n + (c.clips || 0), 0);
+    fill(statsRow,
+      stat('Watching streams', active.length, recording ? `${recording} recording now` : active.length ? 'Waiting for them to go live' : 'None yet', '#/streams'),
+      stat('Clips to post', toPost.length, toPost.length ? 'Made by the streams' : 'Nothing waiting', '#/clips'),
+      stat('Clips made', made, `${exported} exported`, '#/projects'),
+      stat('Campaigns', CAMPS.list.length, `${inCamp} clip${inCamp === 1 ? '' : 's'} in campaigns`, '#/campaigns'));
+    fill(watchBox, head('Streams', '#/streams', 'Open Streams'),
+      active.length ? active.slice(0, 6).map((w) => h('a', { class: 'drow', href: '#/streams' }, h('span', { class: 'dot ' + (w.status === 'recording' ? 'good' : w.status === 'retrying' ? 'bad' : 'warn') }), h('span', { class: 'dgrow' }, h('b', {}, w.name), h('small', {}, WATCH_TEXT[w.status] || w.message || ''))))
+        : h('div', { class: 'empty small' }, 'No stream is being watched. Add one on the Streams page and it records and clips by itself.'));
+    fill(postBox, head('Clips to post', '#/clips', 'Open Clips'),
+      toPost.length ? toPost.slice(0, 6).map((r) => h('a', { class: 'drow', href: '#/clips?s=' + encodeURIComponent(r.streamer) }, h('span', { class: 'rate' }, r.rating), h('span', { class: 'dgrow' }, h('b', {}, r.title || 'Clip'), h('small', {}, r.streamer + (r.ready ? '' : ' · not exported yet')))))
+        : h('div', { class: 'empty small' }, 'Nothing waiting. Clips the streams make show up here.'));
+    fill(campBox, head('Campaigns', '#/campaigns', 'Open Campaigns'),
+      CAMPS.list.length ? CAMPS.list.slice(0, 6).map((c) => h('a', { class: 'drow', href: '#/campaigns' }, campThumb(c), h('span', { class: 'dgrow' }, h('b', {}, c.name), h('small', {}, `${c.clips || 0} clip${c.clips === 1 ? '' : 's'}`))))
+        : h('div', { class: 'empty small' }, 'No campaigns yet. Add the banner and the rules of one and every clip you choose carries them.'));
+    const recent = projects.slice(0, 6);
+    fill(projBox, head('Recent projects', '#/projects', 'All projects'),
+      recent.length ? recent.map((p) => h('a', { class: 'drow', href: p.stream ? '#/clips?s=' + encodeURIComponent(p.streamer) : '#/p/' + p.id },
+        h('span', { class: 'dot ' + (p.status === 'ready' ? 'good' : p.status === 'error' ? 'bad' : 'warn') }), h('span', { class: 'dgrow' }, h('b', {}, p.stream ? p.streamer : p.title), h('small', {}, `${p.clips} clip${p.clips === 1 ? '' : 's'} · ${p.exported} exported`))))
+        : h('div', { class: 'empty small' }, 'No projects yet. Start with "Clip a video".'));
+  }
+  return { root, start() { load(); timer = setInterval(() => { if (!dead && !document.hidden) load(); }, 5000); }, destroy() { dead = true; clearInterval(timer); } };
+}
+
 /* ------------------------------------------------------------------ router */
 let view = null;
+const TOOL_PAGES = [['#/download', downloadView], ['#/streams', streamsView], ['#/clips', clipsView], ['#/editor', editorView], ['#/campaigns', campaignsView]];
+function pickView() {
+  const hash = location.hash;
+  if (!hideTools()) for (const [prefix, make] of TOOL_PAGES) if (hash.startsWith(prefix)) return make();
+  if (hash.startsWith('#/projects') || hideTools()) return homeView();      // the projects list (the only page of the website version)
+  return dashboardView();
+}
+function currentSection() {
+  const hash = location.hash;
+  if (/^#\/p\//.test(hash) || hash.startsWith('#/projects')) return 'projects';
+  if (/^#\/x\//.test(hash)) return 'x';
+  for (const key of ['download', 'streams', 'clips', 'editor', 'campaigns']) if (hash.startsWith('#/' + key)) return hideTools() ? 'projects' : key;
+  return hideTools() ? 'projects' : 'home';
+}
+function syncNav() {
+  const section = currentSection(), tools = !hideTools();
+  for (const key of Object.keys(NAV)) {
+    const a = document.getElementById('nav-' + key);
+    a.style.display = key === 'projects' || tools ? '' : 'none';
+    a.classList.toggle('on', section === key);
+    if (section === key) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
+  document.querySelectorAll('.navgroup[data-tool]').forEach((g) => { g.style.display = tools ? '' : 'none'; });
+  const extra = document.getElementById('nav-extra');
+  if (extra) extra.style.visibility = tools ? '' : 'hidden';
+  const hereX = document.querySelector('#nav-extra a.on');
+  document.getElementById('mobile-title').textContent = section === 'x' ? (hereX ? hereX.textContent : '') : (NAV[section] || [''])[0];
+}
 async function route() {
   if (view && view.destroy) view.destroy();
   if (!lastStatus) await refreshStatus();  // pages adapt to the website version, so know which one this is
   const m = location.hash.match(/^#\/p\/([0-9a-f]{10})/);
   await extensionsReady;
   const x = location.hash.match(/^#\/x\/([a-z0-9_-]+)/);
-  view = m ? projectView(m[1]) : x && addonTabs[x[1]] ? addonTabs[x[1]].view() : location.hash.startsWith('#/download') && !hideTools() ? downloadView() : location.hash.startsWith('#/streams') && !hideTools() ? streamsView() : location.hash.startsWith('#/clips') && !hideTools() ? clipsView() : location.hash.startsWith('#/editor') && !hideTools() ? editorView() : homeView();
+  view = m ? projectView(m[1]) : x && addonTabs[x[1]] ? addonTabs[x[1]].view() : pickView();
   syncAddonNav();
-  document.getElementById('nav-download').style.display = hideTools() ? 'none' : '';
-  document.getElementById('nav-download').classList.toggle('on', location.hash.startsWith('#/download'));
-  document.getElementById('nav-streams').style.display = hideTools() ? 'none' : '';
-  document.getElementById('nav-streams').classList.toggle('on', location.hash.startsWith('#/streams'));
-  document.getElementById('nav-editor').style.display = hideTools() ? 'none' : '';
-  document.getElementById('nav-editor').classList.toggle('on', location.hash.startsWith('#/editor'));
-  document.getElementById('nav-clips').style.display = hideTools() ? 'none' : '';
-  document.getElementById('nav-clips').classList.toggle('on', location.hash.startsWith('#/clips'));
-  document.getElementById('nav-projects').classList.toggle('on', !location.hash.startsWith('#/download') && !location.hash.startsWith('#/streams') && !location.hash.startsWith('#/clips') && !location.hash.startsWith('#/editor') && !location.hash.startsWith('#/x/'));
+  syncNav();
   $app.replaceChildren(view.root);
   window.scrollTo(0, 0);
   view.start();

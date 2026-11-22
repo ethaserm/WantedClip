@@ -15,7 +15,7 @@ from .. import pipeline
 from ..transcribe import speech_hints
 from ..highlights import Clip
 from ..llm import LLMError, make_llm
-from .. import notes
+from .. import campaigns, notes
 from ..posttext import write_post_text_with_fallbacks, rule_based_post, write_post_text
 from ..titles import clip_text, polish_text, video_label
 from .. import moments
@@ -660,6 +660,12 @@ class Manager:
                 effects = sfx_mod.resolve(mine.get("sfx"), self.store.brand_dir / "sfx", self.store.brand_dir / "sfx_custom")
                 if effects:
                     log(f"  sound effects: {len(effects)}")
+                clip_brand, clip_logo = exp.get("brand") or None, logo_path
+                camp = campaigns.effective(mine, exp, self.store.campaigns())          # a campaign clip carries the campaign's banner instead of the brand logo
+                if camp and campaigns.banner_file(camp) and (self.store.brand_dir / campaigns.banner_file(camp)).is_file():
+                    clip_brand = {**(exp.get("brand") or {}), **campaigns.banner_brand(camp)}
+                    clip_logo = str(self.store.brand_dir / campaigns.banner_file(camp))
+                    log(f"  campaign: {camp.get('name')}")
                 res = pipeline.render_clips(
                     src, info, spoken, clips, str(out), [idx], reframe=(mine.get("reframe") or exp["reframe"]),
                     size=output_size(exp.get("res", "1080"), exp.get("format", "vertical")),
@@ -667,7 +673,7 @@ class Manager:
                     log=log, progress=progress, names=names, design=exp.get("design") or None,
                     tighten=exp.get("tighten", "off"), normalize=bool(exp.get("normalize")),
                     music=clip_music, music_volume=int(exp.get("music_volume", 20)),
-                    brand=exp.get("brand") or None, logo=logo_path,
+                    brand=clip_brand, logo=clip_logo,
                     zoom=exp.get("zoom", "off"), backdrop=exp.get("backdrop", "black"),
                     grade=exp.get("grade", "off"), fade=exp.get("fade", "off"),
                     ending=exp.get("ending", "off"), end_text=exp.get("end_text", ""),
@@ -683,12 +689,12 @@ class Manager:
                     render="error", error=msg, pct=0))
                 continue
 
-            def done(q, idx=idx, res=res):
+            def done(q, idx=idx, res=res, camp=camp):
                 c = q["clips"][idx]
                 old_file = c.get("file")
                 c.update(render="done", pct=1.0, file=res["file"], layout=res["layout"], error="",
                          tightened=res.get("removed", 0), recipe=notes.recipe_of(c, q["export"]),
-                         rendered_with=render_signature(c, q["export"], brand, screen_title(q["export"], q.get("title", "")), self._mark()))
+                         rendered_with=render_signature(c, q["export"], brand, screen_title(q["export"], q.get("title", "")), self._mark(), camp))
                 if old_file and old_file != res["file"]:
                     try:
                         (out / old_file).unlink()

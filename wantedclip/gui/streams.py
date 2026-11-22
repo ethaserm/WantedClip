@@ -174,6 +174,10 @@ class StreamWatches:
 
         def change(q):
             q.setdefault("export", {}).update(fmt)
+            if chosen.get("campaign"):                                    # the campaign the streams' clips are made for
+                q["export"]["campaign"] = chosen["campaign"]
+            else:
+                q["export"].pop("campaign", None)
             if chosen.get("editor"):
                 q["export"]["layout"], q["export"]["design"] = chosen.get("layout", {}), chosen.get("design", {})
             q.setdefault("settings", {}).update({k: fmt[k] for k in ("reframe", "hook") if k in fmt})
