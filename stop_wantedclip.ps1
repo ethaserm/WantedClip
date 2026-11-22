@@ -18,6 +18,8 @@ $all = Get-CimInstance Win32_Process
 $mine = $all | Where-Object {
   $cl = [string]$_.CommandLine; $ex = [string]$_.ExecutablePath
   if ($_.Name -match '^(cmd|powershell|pwsh|conhost|explorer|WindowsTerminal)(\.exe)?$') { return $false }
+  # the installer and the uninstaller run this script and have the app folder in their own command line: never stop them
+  if ($_.Name -match '(\.tmp|^unins\d*(\.exe)?|-Setup(\.exe)?)$' -or $cl -match '\\is-[A-Za-z0-9]+\.tmp\\') { return $false }
   ($ex -and $ex.StartsWith($AppDir, [System.StringComparison]::OrdinalIgnoreCase)) -or
   ($_.Name -match '^(python|pythonw|py)(\.exe)?$' -and $cl -match 'wantedclip|freeopusclip') -or
   ($_.Name -match '^ffmpeg' -and $cl -match '\\(WantedClip|FreeOpusClip)\\(streams|projects|downloads|uploads)\\') -or

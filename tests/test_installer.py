@@ -83,3 +83,9 @@ def test_the_file_picker_uses_the_windows_dialog_first_and_does_not_need_tkinter
     assert code == 200 and body == {"path": "C:/Videos/my clip.mp4"}
     monkeypatch.setattr(srv, "browse_commands", lambda: [[sys.executable, "-c", "import sys; sys.exit(3)"]])
     assert api.call("POST", "/api/browse", {})[0] == 501                                                          # nothing could open: it says to drag the video in
+
+
+def test_the_stop_script_never_stops_the_installer_or_the_uninstaller_that_runs_it():
+    ps = (ROOT / "stop_wantedclip.ps1").read_bytes().decode("ascii")                        # plain ASCII: Windows PowerShell 5 reads it without a BOM
+    assert "unins" in ps and "-Setup" in ps and r"\\is-[A-Za-z0-9]+\.tmp\\" in ps and "return $false" in ps
+    assert ps.index("unins") < ps.index("$ex.StartsWith")                                    # the exclusion comes before anything is chosen to be stopped
