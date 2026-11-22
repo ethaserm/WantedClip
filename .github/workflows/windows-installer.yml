@@ -106,6 +106,7 @@ jobs:
           $env:WANTEDCLIP_HOME = "$env:RUNNER_TEMP\home-installed"
           $env:WANTEDCLIP_UPDATE_TEST_FILE = "$PWD\dist\WantedClip-Setup.exe"      # this installer stands in for a newer release, so the update path can be tried
           $env:WANTEDCLIP_UPDATE_TEST_VERSION = '99.0.0'
+          $env:WANTEDCLIP_NO_BROWSER = '1'                           # nobody is there to look at a page, and the launcher must not wait for one
           # not "Start-Process -Wait": that also waits for the app the installer starts at its end, which never ends
           $r = Start-Process dist\WantedClip-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir",'/TASKS=desktopicon',"/LOG=$env:RUNNER_TEMP\setup.log" -PassThru
           if (-not $r.WaitForExit(600000)) { Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 40; throw "the installer did not finish in 10 minutes" }

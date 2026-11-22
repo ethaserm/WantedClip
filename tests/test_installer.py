@@ -56,8 +56,10 @@ def test_the_launcher_runs_the_start_script_out_of_sight_and_keeps_a_log():
     cs = (ROOT / "installer" / "launcher.cs").read_text(encoding="utf-8")
     assert "CreateNoWindow = true" in cs and "Start WantedClip.bat" in cs and "launcher.log" in cs and '"startup"' in cs
     assert "<nul" in cs                                                                                                      # the "press a key" at the end of the script must not wait for anyone
-    assert "WaitForApp" in cs and "MessageBox.Show(\"WantedClip did not open." in cs and "tail" in cs                       # no silent nothing: if the app does not answer, say so with the log
-    assert "startup.Length > 0 ? 0 : WaitForApp" in cs                                                                       # but not when Windows starts it at sign-in
+    assert "RunningUrl()" in cs and "/ping" in cs and '"wantedclip"' in cs                                                  # an app that is already running: its page opens at once, from here
+    assert "Starting(proc, log)" in cs and "Starting WantedClip..." in cs                                                    # else a small window while it starts, so the click is never "nothing"
+    assert 'MessageBox.Show("WantedClip did not open.' in cs and "tail" in cs                                                # and if it does not answer, say so with the log
+    assert "WANTEDCLIP_NO_BROWSER" in cs and "quiet ? 0 : Starting" in cs                                                    # not at sign-in, not in the build's own checks
 
 
 def test_the_build_checks_the_installed_app_and_the_uninstall_on_a_clean_windows_machine():
@@ -91,3 +93,18 @@ def test_the_stop_script_never_stops_the_installer_or_the_uninstaller_that_runs_
     ps = (ROOT / "stop_wantedclip.ps1").read_bytes().decode("ascii")                        # plain ASCII: Windows PowerShell 5 reads it without a BOM
     assert "unins" in ps and "-Setup" in ps and r"\\is-[A-Za-z0-9]+\.tmp\\" in ps and "return $false" in ps
     assert ps.index("unins") < ps.index("$ex.StartsWith")                                    # the exclusion comes before anything is chosen to be stopped
+
+
+def test_the_app_leaves_the_browser_to_the_launcher_when_it_is_told_to(monkeypatch, tmp_path):
+    from wantedclip.gui import server as srv
+    opened = []
+    monkeypatch.setenv("WANTEDCLIP_HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("WANTEDCLIP_NO_BROWSER", raising=False)
+    monkeypatch.setattr(srv.webbrowser, "open", lambda url: opened.append(url) or True)
+    monkeypatch.setattr(srv, "_already_running", lambda port: True)
+    srv.main(["--port", "8795"])                                      # run from a start script: the app opens its page itself
+    assert opened == ["http://127.0.0.1:8795/"]
+    opened.clear()
+    monkeypatch.setenv("WANTEDCLIP_NO_BROWSER", "1")                  # run by WantedClip.exe: that opens the page
+    srv.main(["--port", "8795"])
+    assert opened == []

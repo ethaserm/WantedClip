@@ -2775,6 +2775,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--no-browser", action="store_true", help="don't open the browser automatically")
     ap.add_argument("--remote", action="store_true", help="also let your phone and other devices open the app (the password set in Settings is needed)")
     args = ap.parse_args(argv)
+    if os.environ.get("WANTEDCLIP_NO_BROWSER"):             # WantedClip.exe opens the page itself (it is allowed to bring the browser to the front)
+        args.no_browser = True
 
     local = args.host in LOOPBACK
     password = os.environ.get("APP_PASSWORD") or None
