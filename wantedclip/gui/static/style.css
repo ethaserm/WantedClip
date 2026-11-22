@@ -445,3 +445,17 @@ html[data-disguise] .style-chip.on,html[data-disguise] .seg-b.on,html[data-disgu
 .chk-ic{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;flex:none;margin-top:0}
 .chk.ok .chk-ic{background:var(--good-bg);color:var(--good)}
 .chk.no .chk-ic{background:var(--bad-bg);color:var(--bad)}
+
+/* the switch between "streamer on top" and "gameplay on top" */
+.faceswitch{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.fs-b{display:flex;align-items:center;gap:9px;padding:8px 10px;background:var(--surface);border:2px solid var(--border);border-radius:var(--r-sm);cursor:pointer;text-align:left;color:inherit;min-width:0}
+.fs-b:hover{border-color:var(--border2)}
+.fs-b.on{border-color:var(--accent);background:var(--accent-soft)}
+.fs-t{display:grid;gap:0;min-width:0}.fs-t b{font-size:13.5px;line-height:1.25}.fs-t small{color:var(--muted);font-size:12px;line-height:1.25}
+.fs-pic{display:flex;flex-direction:column;gap:2px;width:20px;height:32px;flex:none}
+.fs-pic i{display:block;border-radius:3px}
+.fs-pic.facecam_up i:first-child{flex:38;background:var(--accent)}.fs-pic.facecam_up i:last-child{flex:62;background:#5b6b84}
+.fs-pic.facecam i:first-child{flex:62;background:#5b6b84}.fs-pic.facecam i:last-child{flex:38;background:var(--accent)}
+.edgroup{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.toolbar .faceswitch{grid-template-columns:auto auto}
+.opts .faceswitch{margin-top:6px}

@@ -448,6 +448,15 @@ const REFRAME_HELP = {
   fit: 'The whole picture in the middle with a blurred copy of it filling the rest.',
   squash: 'The whole picture stretched to fill the tall frame. Looks squeezed from the sides.'
 };
+/* one switch for the two webcam layouts: the streamer on top (gameplay below) or the gameplay on top (streamer below) */
+function faceSwitch(get, onPick) {
+  const mk = (value, title, sub) => h('button', { type: 'button', class: 'fs-b', 'data-v': value, onclick: () => onPick(value) },
+    h('span', { class: 'fs-pic ' + value }, h('i'), h('i')), h('span', { class: 'fs-t' }, h('b', {}, title), h('small', {}, sub)));
+  const el = h('div', { class: 'faceswitch', role: 'group', 'aria-label': 'Which goes on top' }, mk('facecam_up', 'Streamer on top', 'Gameplay below'), mk('facecam', 'Gameplay on top', 'Streamer below'));
+  const update = () => el.querySelectorAll('.fs-b').forEach((b) => { const on = b.dataset.v === get(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+  update();
+  return { el, update };
+}
 const BACKDROPS = [['black', 'Black'], ['blur', 'Blurred picture']];
 const GRADES = [['off', 'Original colours'], ['vivid', 'Vivid'], ['punchy', 'Punchy (contrast and sharper)'], ['cinematic', 'Cinematic'], ['warm', 'Warm'], ['cool', 'Cool'], ['vintage', 'Vintage'], ['bw', 'Black and white']];
 const TITLE_MODES = [['video', 'The video\'s name, all clip (like "GTA VI Trailer 1")'], ['hook', 'A hook line, first 3 seconds']];
@@ -1039,7 +1048,11 @@ function projectView(pid) {
             h('button', { class: 'btn small', title: 'Choose fonts, colours, size and position, with a live preview', onclick: openDesigner }, icon('sliders', 15), 'Design'),
             h('button', { class: 'btn small', title: 'Save these settings as a named look, or apply one you saved', onclick: openLooks }, icon('sparkle', 15), 'Looks'),
             customTag),
-          (() => { const g = picker('Framing', REFRAMES, e.reframe, 'reframe'); g.append(h('button', { class: 'btn icon small ghost', title: 'See what each layout looks like', 'aria-label': 'See what each layout looks like', onclick: () => openLayoutPicker(e.reframe, (v) => post({ reframe: v })) }, icon('film', 15))); return g; })(),
+          (() => {
+            const g = picker('Framing', REFRAMES, e.reframe, 'reframe'), sel = g.querySelector('select');
+            const fsw = faceSwitch(() => sel.value, async (v) => { sel.value = v; fsw.update(); await post({ reframe: v }); });
+            sel.addEventListener('change', fsw.update);
+            g.append(h('button', { class: 'btn icon small ghost', title: 'See what each layout looks like', 'aria-label': 'See what each layout looks like', onclick: () => openLayoutPicker(e.reframe, (v) => post({ reframe: v })) }, icon('film', 15))); return [g, h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'On top'), fsw.el)]; })(),
           picker('Format', FORMATS, e.format || 'vertical', 'format'),
           picker('Quality', RESES, e.res, 'res'),
           picker('Campaign', campOptions([['', 'No campaign']]), e.campaign || '', 'campaign'),
@@ -2083,7 +2096,13 @@ function formatCard() {
       h('h3', { style: { margin: '0 0 4px', fontSize: '16px' } }, 'Format of the clips from streams'),
       h('div', { class: 'hint', style: { margin: '0 0 10px' } }, 'How the clips a stream makes by itself look. The rest (sound, music, folder, end of the clip) follows your Settings. You can still change one clip in its project afterwards.'),
       h('div', { class: 'opts' },
-        (() => { const f = make('Framing', 'reframe', REFRAMES, false); f.append(galleryLink(() => fields.reframe.value, (v) => { fields.reframe.value = v; save(); })); return f; })(),
+        (() => {
+          const f = make('Framing', 'reframe', REFRAMES, false), sel = fields.reframe;
+          const fsw = faceSwitch(() => sel.value, (v) => { sel.value = v; fsw.update(); save(); });
+          sel.addEventListener('change', fsw.update);
+          f.append(fsw.el, galleryLink(() => sel.value, (v) => { sel.value = v; fsw.update(); save(); }));
+          return f;
+        })(),
         make('Captions', 'caption_style', CAPTION_DEFS.map(([v, t]) => [v, t]), true),
         make('Title', 'title_mode', [['video', 'The streamer\'s name, all clip'], ['hook', 'A line from what they say, first 3 seconds'], ['none', 'No title']], true),
         make('Shape', 'format', FORMATS, true),
@@ -2525,12 +2544,18 @@ function editorView() {
 
     panel.replaceChildren(
       section('Look',
-        (() => { const f = choiceRow('Framing', REFRAMES, () => S.reframe, (v) => { S.reframe = v; }); f.append(galleryLink(() => S.reframe, (v) => { S.reframe = v; f.querySelector('select').value = v; changed(); })); return f; })(),
+        (() => {
+          const f = choiceRow('Framing', REFRAMES, () => S.reframe, (v) => { S.reframe = v; fsw.update(); });
+          const fsw = faceSwitch(() => S.reframe, (v) => { S.reframe = v; f.querySelector('select').value = v; fsw.update(); changed(); });
+          sync.push(fsw.update);
+          f.append(galleryLink(() => S.reframe, (v) => { S.reframe = v; f.querySelector('select').value = v; fsw.update(); changed(); }));
+          return h('div', { class: 'edgroup' }, h('div', { class: 'edrow' }, h('label', {}, 'Which goes on top?'), fsw.el, h('div', { class: 'hint' }, 'One click to swap the streamer and the gameplay. It sets Framing below.')), f);
+        })(),
         choiceRow('Shape', FORMATS, () => S.format, (v) => { S.format = v; }),
         choiceRow('Background behind the picture', BACKDROPS, () => S.backdrop, (v) => { S.backdrop = v; }),
         choiceRow('Captions', CAPTION_STYLES, () => S.caption_style, (v) => { S.caption_style = v; }),
         choiceRow('Title', TITLES, () => S.title_mode, (v) => { S.title_mode = v; })),
-      section('Game and face panels (the "game on top, face below" layouts)',
+      section('Game and face panels (the two layouts with a webcam panel)',
         layoutRow('top', 'Space above, for the title', '% of the frame height'),
         layoutRow('bottom', 'Space below'),
         layoutRow('gap', 'Space between the two panels'),

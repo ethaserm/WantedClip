@@ -223,3 +223,20 @@ def test_the_preview_can_show_the_typed_watermark_and_the_outlines_of_the_panels
         return int(((g > 150) & (r < 140) & (b < 140)).sum())
     assert green(outlined) > green(base) + 500                                                                      # the outline of the game panel is drawn
     assert api.call("POST", "/api/editor/sample-preview", {"size": "nonsense", "guides": "yes"}, raw=True)[0] == 200  # nonsense falls back to the normal size
+
+
+def test_one_switch_puts_the_streamer_on_top_or_the_gameplay_on_top(api):
+    import cv2
+    from pathlib import Path
+
+    def shot(mode):
+        code, jpg, _ = api.call("POST", "/api/editor/sample-preview", {"reframe": mode, "size": "large", "hook": False}, raw=True)
+        assert code == 200
+        return cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_GRAYSCALE).astype(float)
+    game_top, face_top = shot("facecam"), shot("facecam_up")
+    h = game_top.shape[0]
+    top, bottom = slice(int(h * 0.20), int(h * 0.40)), slice(int(h * 0.80), int(h * 0.95))
+    assert game_top[top].mean() > face_top[top].mean() + 15                 # the bright game picture is at the top of one, the dark webcam panel at the top of the other
+    assert face_top[bottom].mean() > game_top[bottom].mean() + 8            # and the other way round at the bottom (a dark road is not as bright as the sky)
+    js = (Path(__file__).resolve().parent.parent / "wantedclip" / "gui" / "static" / "app.js").read_text(encoding="utf-8")
+    assert js.count("faceSwitch(") == 4 and "'Streamer on top'" in js and "'Gameplay on top'" in js    # the switch (defined once) is in the Editor, each project's toolbar and the Streams card
