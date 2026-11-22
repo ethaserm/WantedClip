@@ -115,8 +115,8 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File "$dir\stop_wantedclip.ps1" -AppDir $dir
           Start-Sleep 3
           Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
-          Start-Sleep 3
-          if (Test-Path "$dir\python") { throw "the uninstaller left the app behind" }
+          foreach ($i in 1..60) { if (-not (Test-Path "$dir\python")) { break }; Start-Sleep 2 }      # the uninstaller hands over to a helper and returns at once: wait for it to finish
+          if (Test-Path "$dir\python") { Get-ChildItem $dir | Select-Object -First 20 | ForEach-Object { Write-Host $_.Name }; throw "the uninstaller left the app behind" }
           Write-Host "uninstalled cleanly"
 
       - uses: actions/upload-artifact@v4
