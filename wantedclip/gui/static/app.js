@@ -2087,8 +2087,9 @@ function formatCard() {
         syncFields(r.stream_format);
         toast(v ? `Stream clips use your design "${v}" now (clips already exported show "Re-export").` : 'Stream clips use the choices below again.');
       } catch (e) { toast(e.message, true); }
-    }, looks.length ? 'A design you saved in a project (the Looks button next to Design): framing, captions, title, text, logo and more. It sets the choices below.'
-      : 'Open a project, set it up the way you like, press Looks (next to Design) and save it. Then it shows up here.'));
+    }, (looks.length ? 'A design you saved: framing, captions, title, text, logo and more. It sets the choices below.'
+      : 'Nothing saved yet. In the Editor press "Save as my design" (or in a project press Looks next to Design). Then it shows up here.')
+      + ((lastStatus && lastStatus.stream_format && lastStatus.stream_format.editor && !cur) ? ' Stream clips already use the design you set in the Editor (you pressed Update there).' : '')));
     lookSel = lookSlot.querySelector('select');
   };
   paintLook();
@@ -2659,7 +2660,17 @@ function editorView() {
         toggleRow('Capital letters', 'upper', true), toggleRow('Colour the word being spoken', 'highlight_on', true)));
     const guides = toggle('Show the outlines of the panels', S.guides, (v) => { S.guides = v; changed(); });
     const campPick = selectField('Show the banner of a campaign', campOptions([['', 'None (just the clip)']]), S.campaign, (v) => { S.campaign = v; changed(); }, 'Only to look at it here. Campaigns are set up on the Campaigns page.');
-    previewBox.replaceChildren(h('div', { class: 'dhead' }, 'Preview'), frame, note, guides, campPick, source, momentRow, h('div', { class: 'edupdate' }, target, reexport, h('div', { class: 'wacts' }, update, resetAll)));
+    const lookName = h('input', { type: 'text', maxlength: 40, placeholder: 'Name it, e.g. Streamer on top', 'aria-label': 'Name for this design' });
+    const saveLook = h('button', { class: 'btn', type: 'button', onclick: async () => {
+      if (!lookName.value.trim()) { toast('Give the design a name first.', true); lookName.focus(); return; }
+      try {
+        await api('POST', '/api/looks/editor', { name: lookName.value, reframe: S.reframe, format: S.format, backdrop: S.backdrop, caption_style: S.caption_style, title_mode: S.title_mode, layout: S.layout, design: S.design });
+        toast(`Saved as "${lookName.value.trim()}". Pick it under "My custom design" on the Streams page, or with Looks in a project.`); lookName.value = '';
+      } catch (err) { toast(err.message, true); }
+    } }, icon('sparkle', 15), 'Save as my design');
+    const saveBox = h('div', { class: 'edupdate' }, h('b', {}, 'Keep this design'), h('div', { class: 'linkrow' }, lookName, saveLook),
+      h('div', { class: 'hint' }, 'Saves what you see here under a name, so you can pick it later for stream clips (Streams page, My custom design) or for a project (Looks). It does not change any clip by itself.'));
+    previewBox.replaceChildren(h('div', { class: 'dhead' }, 'Preview'), frame, note, guides, campPick, source, momentRow, h('div', { class: 'edupdate' }, target, reexport, h('div', { class: 'wacts' }, update, resetAll)), saveBox);
   }
 
   root.append(h('div', { class: 'section-title', style: { marginTop: '8px' } }, h('h2', {}, 'Editor')),

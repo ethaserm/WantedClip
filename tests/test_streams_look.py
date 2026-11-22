@@ -51,3 +51,28 @@ def test_the_look_goes_when_you_change_the_format_by_hand_and_the_campaign_stays
 def test_the_streams_page_offers_the_saved_designs():
     js = (Path(__file__).resolve().parent.parent / "wantedclip" / "gui" / "static" / "app.js").read_text(encoding="utf-8")
     assert "'My custom design'" in js and "'/api/streams/look'" in js
+
+
+def test_what_the_editor_shows_can_be_saved_under_a_name_and_used_for_streams(api):
+    store, sw = api.app.store, api.app.streams
+    body = {"name": "  Streamer on top ", "reframe": "facecam_up", "caption_style": "green", "format": "vertical", "backdrop": "black", "title_mode": "none",
+            "layout": {"game_share": 66, "game_x": -33, "face_focus": 12, "bogus": 1}, "design": {"hook_style": "box", "title_y": 30}}
+    assert api.call("POST", "/api/looks/editor", {**body, "name": "  "})[0] == 400
+    code, info, _ = api.call("POST", "/api/looks/editor", body)
+    assert code == 201 and info["looks"] == ["Streamer on top"]                                # it shows in the list of looks, by name
+    snap = store.brand()["looks"]["Streamer on top"]
+    assert snap["reframe"] == "facecam_up" and snap["hook"] is False and snap["layout"] == {"game_share": 66, "game_x": -33, "face_focus": 12}
+    assert "brand" not in snap and snap["design"] == {"hook_style": "box", "title_y": 30}
+    # used for the clips streams make
+    live = sw._make_project({"name": "w"}, "/nowhere.ts", "Live one")
+    code, out, _ = api.call("POST", "/api/streams/look", {"name": "Streamer on top"})
+    assert code == 200 and out["stream_format"]["reframe"] == "facecam_up" and out["stream_format"]["title_mode"] == "none" and out["stream_format"]["look"] == "Streamer on top"
+    e = store.get(live)["export"]
+    assert e["reframe"] == "facecam_up" and e["layout"]["game_share"] == 66 and e["design"]["hook_style"] == "box" and e["hook"] is False
+    # used for a project: its logo and bar stay
+    pid = store.create(title="mine", source=None, url=None, settings={}, export={"caption_style": "pop", "reframe": "facecam", "hook": True, "res": "1080", "brand": {"bar": True, "bar_color": "#00FF00"}})["id"]
+    code, p, _ = api.call("POST", f"/api/projects/{pid}/apply-look", {"name": "Streamer on top"})
+    assert code == 200 and p["export"]["reframe"] == "facecam_up" and p["export"]["layout"]["game_share"] == 66
+    assert p["export"]["brand"].get("bar") is True and p["export"]["brand"]["bar_color"] == "#00FF00"            # a design from the Editor says nothing about the bar
+    js = (Path(__file__).resolve().parent.parent / "wantedclip" / "gui" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "'Save as my design'" in js and "'/api/looks/editor'" in js

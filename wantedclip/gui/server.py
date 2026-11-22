@@ -389,7 +389,8 @@ def export_with_look(look: dict, base: dict, brand_store: dict) -> dict:
     """Export settings with a saved look applied. Music / logo are only switched on if they exist."""
     merged = clean_options({k: look[k] for k in LOOK_KEYS if k in look}, base)
     merged["design"] = clean_design(look.get("design"))
-    merged["brand"] = clean_brand(look.get("brand"))
+    if "brand" in look:                                      # a design saved from the Editor says nothing about the logo and the bar: they stay as they are
+        merged["brand"] = clean_brand(look.get("brand"))
     merged["layout"] = clean_layout(look.get("layout"))
     new = export_from(merged)
     if not brand_store.get("music"):
@@ -1116,6 +1117,24 @@ class Handler(BaseHTTPRequestHandler):
         if name not in (store.brand().get("looks") or {}) and len(store.brand().get("looks") or {}) >= MAX_LOOKS:
             raise ApiError(400, f"That's a lot of looks (the limit is {MAX_LOOKS}). Delete some first.")
         snap = look_snapshot(p["export"])
+        store.update_brand(lambda b: b.setdefault("looks", {}).__setitem__(name, snap))
+        self._json(self._brand_info(), 201)
+
+    def h_look_save_editor(self, qs):
+        """Save what the Editor shows (framing, captions, shape, background, title, the panel numbers and the text design) under a name, so it can be
+        picked later for the clips streams make (Streams, My custom design) or for a project (Looks). Changes no clip."""
+        body = self._body()
+        name = re.sub(r"\s+", " ", str(body.get("name") or "")).strip()[:40]
+        if not name:
+            raise ApiError(400, "Give the design a name.")
+        store = self.app.store
+        if name not in (store.brand().get("looks") or {}) and len(store.brand().get("looks") or {}) >= MAX_LOOKS:
+            raise ApiError(400, f"That's a lot of looks (the limit is {MAX_LOOKS}). Delete some first.")
+        merged = clean_options({k: body[k] for k in ("reframe", "caption_style", "format", "backdrop") if k in body}, dict(DEFAULTS))
+        snap = {k: merged[k] for k in ("reframe", "caption_style", "format", "backdrop")}
+        mode = body.get("title_mode")
+        snap["hook"], snap["title_mode"] = mode != "none", (mode if mode in TITLE_MODES else "hook")
+        snap["design"], snap["layout"] = clean_design(body.get("design")), clean_layout(body.get("layout"))
         store.update_brand(lambda b: b.setdefault("looks", {}).__setitem__(name, snap))
         self._json(self._brand_info(), 201)
 
@@ -2367,6 +2386,7 @@ ROUTES = [
     ("POST", re.compile(r"/api/logo"), Handler.h_logo_post),
     ("DELETE", re.compile(r"/api/logo"), Handler.h_logo_delete),
     ("POST", re.compile(r"/api/streams/look"), Handler.h_streams_look),
+    ("POST", re.compile(r"/api/looks/editor"), Handler.h_look_save_editor),
     ("POST", re.compile(r"/api/looks"), Handler.h_look_save),
     ("DELETE", re.compile(r"/api/looks"), Handler.h_look_delete),
     ("POST", re.compile(rf"/api/projects/{PID}/apply-look"), Handler.h_project_apply_look),
