@@ -1,0 +1,133 @@
+# Builds WantedClip-Setup.exe on a clean Windows machine, installs it there and checks the installed app starts, then keeps the installer.
+# Runs when the branch "installer-ci" is pushed, when a tag like v0.1.0 is pushed (it is then attached to a release), or by hand.
+name: Windows installer
+
+on:
+  push:
+    branches: [installer-ci]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get a Python of its own for the app
+        run: |
+          $v = '3.12.10'
+          New-Item -ItemType Directory -Force build | Out-Null
+          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/python/$v/python.$v.nupkg" -OutFile build\python.zip
+          Expand-Archive build\python.zip build\pynuget
+          Move-Item build\pynuget\tools build\python
+          & build\python\python.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "the bundled Python does not run" }
+
+      - name: Install what the app needs into that Python
+        run: |
+          & build\python\python.exe -m ensurepip --upgrade
+          if ($LASTEXITCODE -ne 0) { throw "ensurepip failed" }
+          & build\python\python.exe -m pip install --no-warn-script-location --disable-pip-version-check -r requirements.txt chat-downloader
+          if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+          & build\python\python.exe -m pip cache purge
+          Get-ChildItem build\python\Scripts -Name | Select-Object -First 40
+
+      - name: Get ffmpeg
+        run: |
+          New-Item -ItemType Directory -Force build\ffmpeg\bin | Out-Null
+          $urls = @('https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip',
+                    'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip')
+          $ok = $false
+          foreach ($u in $urls) {
+            try {
+              Invoke-WebRequest $u -OutFile build\ffmpeg.zip -TimeoutSec 600
+              Expand-Archive build\ffmpeg.zip build\ffx -Force
+              $ok = $true; break
+            } catch { Write-Host "could not use $u : $_" }
+          }
+          if (-not $ok) { throw "no ffmpeg could be downloaded" }
+          $root = (Get-ChildItem build\ffx -Directory | Select-Object -First 1).FullName
+          Copy-Item "$root\bin\ffmpeg.exe", "$root\bin\ffprobe.exe" build\ffmpeg\bin
+          Get-ChildItem $root -File | Where-Object { $_.Name -match 'LICENSE|README' } | Copy-Item -Destination build\ffmpeg
+          "ffmpeg is licensed under the GPL. Its source and the licence: https://ffmpeg.org/ and https://www.gyan.dev/ffmpeg/builds/" | Set-Content build\ffmpeg\SOURCE.txt
+          & build\ffmpeg\bin\ffmpeg.exe -version | Select-Object -First 1
+
+      - name: Build the launcher (WantedClip.exe)
+        run: |
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:winexe /optimize /out:build\WantedClip.exe /win32icon:installer\icon.ico /reference:System.Windows.Forms.dll installer\launcher.cs
+          if ($LASTEXITCODE -ne 0) { throw "the launcher did not compile" }
+
+      - name: Put the app folder together
+        run: |
+          $version = (& build\python\python.exe -c "import re,pathlib; print(re.search(r'__version__ = .([0-9.]+)', pathlib.Path('wantedclip/__init__.py').read_text()).group(1))").Trim()
+          "WC_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          python installer\stage.py --out stage --python build\python --ffmpeg build\ffmpeg --launcher build\WantedClip.exe --version $version
+          if ($LASTEXITCODE -ne 0) { throw "staging failed" }
+          "{0:N0} MB staged" -f ((Get-ChildItem stage -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
+
+      - name: Check the staged app runs
+        run: |
+          $env:WANTEDCLIP_HOME = "$env:RUNNER_TEMP\home-staged"
+          Push-Location stage
+          & .\python\python.exe -c "import cv2, numpy, faster_whisper, yt_dlp, yt_dlp_ejs, tkinter; print('imports ok')"
+          if ($LASTEXITCODE -ne 0) { throw "a package is missing" }
+          & .\python\python.exe -c "import shutil; from wantedclip import media; print('ffmpeg:', shutil.which('ffmpeg')); assert shutil.which('ffmpeg'), 'ffmpeg not found'; assert media.ffmpeg_has_filter('ass'), 'ffmpeg cannot draw captions'; from wantedclip.gui.ytauth import have_js_runtime; print('js runtime:', have_js_runtime())"
+          if ($LASTEXITCODE -ne 0) { throw "the app cannot find ffmpeg" }
+          $p = Start-Process -FilePath .\python\python.exe -ArgumentList '-m','wantedclip.gui','--no-browser','--port','8795' -PassThru -WindowStyle Hidden
+          $up = $false
+          foreach ($i in 1..60) { Start-Sleep 1; try { if ((Invoke-WebRequest http://127.0.0.1:8795/ -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200) { $up = $true; break } } catch { } }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Pop-Location
+          if (-not $up) { throw "the staged app did not answer on port 8795" }
+          Write-Host "the staged app answers"
+
+      - name: Make the installer
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          if (-not (Test-Path $iscc)) { throw "Inno Setup is not available" }
+          & $iscc /Qp "/DVersion=$env:WC_VERSION" "/DStage=$PWD\stage" "/DOut=$PWD\dist" installer\WantedClip.iss
+          if ($LASTEXITCODE -ne 0) { throw "the installer did not build" }
+          Get-Item dist\WantedClip-Setup.exe | ForEach-Object { "{0} {1:N0} MB" -f $_.Name, ($_.Length / 1MB) }
+
+      - name: Install it, start it, uninstall it
+        run: |
+          $dir = "$env:RUNNER_TEMP\wc-installed"
+          $env:WANTEDCLIP_HOME = "$env:RUNNER_TEMP\home-installed"
+          $r = Start-Process dist\WantedClip-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir",'/TASKS=desktopicon',"/LOG=$env:RUNNER_TEMP\setup.log" -Wait -PassThru
+          if ($r.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 40; throw "the installer failed ($($r.ExitCode))" }
+          foreach ($f in 'WantedClip.exe', 'python\python.exe', 'ffmpeg\bin\ffmpeg.exe', 'Start WantedClip.bat', 'find_python.bat', 'unins000.exe') { if (-not (Test-Path "$dir\$f")) { throw "missing after install: $f" } }
+          Get-Content "$dir\find_python.bat" | Select-Object -First 3
+          Start-Process "$dir\WantedClip.exe"
+          $up = $false
+          foreach ($i in 1..150) { Start-Sleep 2; try { if ((Invoke-WebRequest http://127.0.0.1:8795/ -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200) { $up = $true; break } } catch { } }
+          if (-not $up) { if (Test-Path "$dir\launcher.log") { Get-Content "$dir\launcher.log" -Tail 60 }; throw "the installed app did not answer on port 8795" }
+          Write-Host "the installed app answers"
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$dir\stop_wantedclip.ps1" -AppDir $dir
+          Start-Sleep 3
+          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          Start-Sleep 3
+          if (Test-Path "$dir\python") { throw "the uninstaller left the app behind" }
+          Write-Host "uninstalled cleanly"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WantedClip-Setup
+          path: dist/WantedClip-Setup.exe
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Attach it to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/WantedClip-Setup.exe
