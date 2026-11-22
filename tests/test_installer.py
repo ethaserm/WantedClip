@@ -56,6 +56,8 @@ def test_the_launcher_runs_the_start_script_out_of_sight_and_keeps_a_log():
     cs = (ROOT / "installer" / "launcher.cs").read_text(encoding="utf-8")
     assert "CreateNoWindow = true" in cs and "Start WantedClip.bat" in cs and "launcher.log" in cs and '"startup"' in cs
     assert "<nul" in cs                                                                                                      # the "press a key" at the end of the script must not wait for anyone
+    assert "WaitForApp" in cs and "MessageBox.Show(\"WantedClip did not open." in cs and "tail" in cs                       # no silent nothing: if the app does not answer, say so with the log
+    assert "startup.Length > 0 ? 0 : WaitForApp" in cs                                                                       # but not when Windows starts it at sign-in
 
 
 def test_the_build_checks_the_installed_app_and_the_uninstall_on_a_clean_windows_machine():

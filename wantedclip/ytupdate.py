@@ -2,7 +2,7 @@
 
 YouTube changes something every week or two, and an old yt-dlp then stops recording streams ("the downloader is out of date").
 `Start WantedClip.bat` and `Auto Clip.bat` run this first: it asks pip for a newer yt-dlp at most once every 20 hours (or 2 hours
-after a failed try, for example with no internet) and never stops the app from starting."""
+after a failed try, for example with no internet) and never stops the app from starting (it gives up after 40 seconds, so a slow connection does not keep the app from opening)."""
 from __future__ import annotations
 
 import json
@@ -36,7 +36,7 @@ def update(home: Path | None = None, run=subprocess.run, now: float | None = Non
     ok = False
     try:
         r = run([sys.executable, "-m", "pip", "install", "-U", "yt-dlp[default]", "--quiet", "--disable-pip-version-check"],
-                capture_output=True, text=True, timeout=120, errors="replace")
+                capture_output=True, text=True, timeout=40, errors="replace")
         ok = r.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         ok = False
