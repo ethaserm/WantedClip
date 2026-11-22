@@ -1394,7 +1394,15 @@ class Handler(BaseHTTPRequestHandler):
         p = self._project(pid)
         i = self._clip_index(p, idx)
         skip = bool(self._body().get("skip", True))
-        self.app.store.update(pid, lambda q: q["clips"][i].update(skipped=True) if skip else q["clips"][i].pop("skipped", None))
+        def apply(q):
+            c = q["clips"][i]
+            if skip:
+                c["skipped"] = True
+            else:                                                  # you brought it back on purpose: it is never put aside again as "the same moment"
+                c.pop("skipped", None)
+                c.pop("skipped_why", None)
+                c["keep_both"] = True
+        self.app.store.update(pid, apply)
         self._json({"skipped": skip})
 
     def h_streams_install_helper(self, qs):

@@ -1270,7 +1270,7 @@ def test_your_phone_hears_about_new_clips_without_being_flooded_and_about_proble
     sw.manager = types.SimpleNamespace(busy=lambda pid: False, submit_render=lambda pid, idx: None)
     w = {"id": "w1", "name": "TGG", "url": "https://www.youtube.com/watch?v=abc", "auto_export": True, "project": None, "cur": {"video": "/nowhere.ts", "title": "TGG", "project": None},
          "parts": [], "lock": threading.RLock(), "moments": [], "status": "recording"}
-    plan = lambda n: {"rec_start": 5.0, "rec_end": 40.0, "rating": 70, "ratio": 3.0, "top": [("LOL", 9)], "time": 30.0 + n, "n": n, "manual": False}      # noqa: E731
+    plan = lambda n: {"rec_start": 100.0 * n, "rec_end": 100.0 * n + 35.0, "rating": 70, "ratio": 3.0, "top": [("LOL", 9)], "time": 30.0 + n, "n": n, "manual": False}      # noqa: E731  (a different moment each time)
     sw._add_clip(w, plan(1))
     assert sent == [("clip", "New clip from TGG", sent[0][2])] and sent[0][2].startswith("Rating 70: TGG: chat moment")
     for n in (2, 3, 4):                                                                      # a burst of clips: one message, then the rest are counted

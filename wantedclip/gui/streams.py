@@ -29,6 +29,19 @@ MAX_MISSED_MOMENTS = 40    # how many moments a whole-stream look back keeps (th
 MAX_RETRIES = 5            # after this many drops in a row the card turns red ("Trying again"); it still never gives up by itself
 
 
+SAME_MOMENT = 0.6          # two clips of one stream that share this much of the shorter one's length are the same moment
+
+
+def overlap(a0: float, a1: float, b0: float, b1: float) -> float:
+    """How much of the shorter of two time windows the other one covers (0 to 1)."""
+    inter = max(0.0, min(a1, b1) - max(a0, b0))
+    return inter / max(1e-6, min(a1 - a0, b1 - b0))
+
+
+def _is_manual(c: dict) -> bool:
+    return bool(c.get("manual")) or bool(c.get("keep_both")) or str(c.get("reason") or "").startswith("You pressed Clip now")
+
+
 def channel_name(url: str) -> str:
     """A short readable name from a channel link (twitch.tv/name, youtube.com/@name)."""
     m = re.search(r"twitch\.tv/([\w-]+)", url) or re.search(r"kick\.com/([\w-]+)", url) or re.search(r"youtube\.com/(@[\w.-]+)", url)
@@ -270,12 +283,43 @@ class StreamWatches:
             removed += 1
         return removed
 
+    def merge_duplicates(self) -> int:
+        """Put aside the extra clips of one moment (clips of a stream that cover the same stretch, which one burst of chat can make): the best
+        one stays (a posted one first, then the highest rating, then the longest) and the others are skipped, so they leave "To post". Clips
+        you made by hand with Clip now, clips already posted, and clips being exported are never put aside. Returns how many were."""
+        n = 0
+        for p in self.store.all():
+            if not p.get("stream"):
+                continue
+            clips = p.get("clips", [])
+            order = sorted((i for i, c in enumerate(clips) if not c.get("skipped")),
+                           key=lambda i: (not clips[i].get("youtube"), not _is_manual(clips[i]), -float(clips[i].get("score") or 0),
+                                          -(float(clips[i]["end"]) - float(clips[i]["start"])), i))
+            kept, drop = [], {}
+            for i in order:
+                c = clips[i]
+                twin = next((j for j in kept if not clips[j].get("keep_both")                    # a clip you brought back on purpose is kept, and so is its twin
+                             and overlap(float(c["start"]), float(c["end"]), float(clips[j]["start"]), float(clips[j]["end"])) >= SAME_MOMENT), None)
+                if twin is not None and not c.get("youtube") and not _is_manual(c) and c.get("render") not in ("queued", "rendering"):
+                    drop[i] = twin
+                else:
+                    kept.append(i)
+            if drop:
+                def apply(q, drop=drop):
+                    for i, j in drop.items():
+                        if i < len(q["clips"]) and not q["clips"][i].get("skipped"):
+                            q["clips"][i].update(skipped=True, skipped_why=f"Same moment as clip {j + 1}")
+                self.store.update(p["id"], apply)
+                n += len(drop)
+        return n
+
     def start_export_sweeper(self, every: float = 20.0) -> None:
         """Run sweep_exports in the background for as long as the app runs."""
         def loop():
             time.sleep(5)                                                       # the first look comes soon after the app starts (a restart drops queued exports)
             while True:
                 try:
+                    self.merge_duplicates()
                     self.sweep_exports()
                     self.sweep_footage()
                 except Exception:  # noqa: BLE001 - a sweep must never take the app down
@@ -405,6 +449,7 @@ class StreamWatches:
                 "chat": {**w["chat"], "count": w["chat_count"]}, "lookback": w["lookback"], "back": dict(w["back"]), "size": w["size"], "free": w["free"]}
 
     def _log(self, w: dict, text: str) -> None:
+        w.setdefault("log", [])
         if w["log"] and w["log"][-1] == text:                 # the same problem again and again is one line, not thirty
             return
         w["log"].append(text)
@@ -482,11 +527,26 @@ class StreamWatches:
         index = {}
 
         def add(q):
+            for i, c in enumerate(q["clips"]):                                   # one burst of chat can set off two spikes: the same moment is one clip, not two
+                if plan.get("manual") or overlap(clip.start, clip.end, float(c["start"]), float(c["end"])) < SAME_MOMENT:
+                    continue
+                better = float(plan["rating"]) > float(c.get("score") or 0) + 5 and c.get("render") == "none" and not c.get("skipped") and not _is_manual(c) and not c.get("youtube")
+                if better:                                                       # a stronger look at a clip that was not exported yet: the clip becomes that
+                    start, end = min(clip.start, float(c["start"])), max(clip.end, float(c["end"]))
+                    if end - start > 60:
+                        start, end = clip.start, clip.end
+                    c.update({**clip.to_dict(), "start": start, "end": end, "title": title, "reason": reason, "hook": c.get("hook", "")})
+                index["i"], index["dupe"] = i, not better
+                return
             uid = max((c.get("uid") or 0 for c in q["clips"]), default=0) + 1
-            q["clips"].append({**clip.to_dict(), "render": "none", "pct": 0, "file": None, "layout": None, "error": "", "uid": uid, "made": time.time()})
-            index["i"] = len(q["clips"]) - 1
+            q["clips"].append({**clip.to_dict(), "render": "none", "pct": 0, "file": None, "layout": None, "error": "", "uid": uid, "made": time.time(),
+                               **({"manual": True} if plan.get("manual") else {})})
+            index["i"], index["dupe"] = len(q["clips"]) - 1, False
         self.store.update(pid, add)
         plan["clip_index"] = index["i"]
+        if index.get("dupe"):
+            self._log(w, f"Same moment as clip {index['i'] + 1}: not added again.")
+            return
         if w["auto_export"]:
             self.manager.submit_render(pid, [index["i"]])
         a, now = self._alerts, time.time()                                       # a phone message for the first clip, then one at most every 90 seconds ("+3 more")
