@@ -100,16 +100,19 @@ jobs:
           Get-Item dist\WantedClip-Setup.exe | ForEach-Object { "{0} {1:N0} MB" -f $_.Name, ($_.Length / 1MB) }
 
       - name: Install it, start it, uninstall it
+        timeout-minutes: 20
         run: |
           $dir = "$env:RUNNER_TEMP\wc-installed"
           $env:WANTEDCLIP_HOME = "$env:RUNNER_TEMP\home-installed"
-          $r = Start-Process dist\WantedClip-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir",'/TASKS=desktopicon',"/LOG=$env:RUNNER_TEMP\setup.log" -Wait -PassThru
+          $env:WANTEDCLIP_UPDATE_TEST_FILE = "$PWD\dist\WantedClip-Setup.exe"      # this installer stands in for a newer release, so the update path can be tried
+          $env:WANTEDCLIP_UPDATE_TEST_VERSION = '99.0.0'
+          # not "Start-Process -Wait": that also waits for the app the installer starts at its end, which never ends
+          $r = Start-Process dist\WantedClip-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$dir",'/TASKS=desktopicon',"/LOG=$env:RUNNER_TEMP\setup.log" -PassThru
+          if (-not $r.WaitForExit(600000)) { Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 40; throw "the installer did not finish in 10 minutes" }
           if ($r.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 40; throw "the installer failed ($($r.ExitCode))" }
           foreach ($f in 'WantedClip.exe', 'python\python.exe', 'ffmpeg\bin\ffmpeg.exe', 'Start WantedClip.bat', 'find_python.bat', 'unins000.exe') { if (-not (Test-Path "$dir\$f")) { throw "missing after install: $f" } }
           Get-Content "$dir\find_python.bat" | Select-Object -First 3
-          $env:WANTEDCLIP_UPDATE_TEST_FILE = "$PWD\dist\WantedClip-Setup.exe"      # this installer stands in for a newer release, so the update path can be tried
-          $env:WANTEDCLIP_UPDATE_TEST_VERSION = '99.0.0'
-          Start-Process "$dir\WantedClip.exe"
+          Write-Host "installed; a silent install starts the app by itself, so wait for it"
           $up = $false
           foreach ($i in 1..150) { Start-Sleep 2; try { if ((Invoke-WebRequest http://127.0.0.1:8795/ -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200) { $up = $true; break } } catch { } }
           if (-not $up) { if (Test-Path "$dir\launcher.log") { Get-Content "$dir\launcher.log" -Tail 60 }; throw "the installed app did not answer on port 8795" }
@@ -138,7 +141,8 @@ jobs:
           Write-Host "the app updated itself and came back (new process $($now.ProcessId), old one $($before.ProcessId))"
           powershell -NoProfile -ExecutionPolicy Bypass -File "$dir\stop_wantedclip.ps1" -AppDir $dir
           Start-Sleep 3
-          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          $u = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru
+          if (-not $u.WaitForExit(300000)) { throw "the uninstaller did not finish in 5 minutes" }
           foreach ($i in 1..60) { if (-not (Test-Path "$dir\python")) { break }; Start-Sleep 2 }      # the uninstaller hands over to a helper and returns at once: wait for it to finish
           if (Test-Path "$dir\python") { Get-ChildItem $dir | Select-Object -First 20 | ForEach-Object { Write-Host $_.Name }; throw "the uninstaller left the app behind" }
           Write-Host "uninstalled cleanly"
