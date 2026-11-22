@@ -240,3 +240,23 @@ def test_one_switch_puts_the_streamer_on_top_or_the_gameplay_on_top(api):
     assert face_top[bottom].mean() > game_top[bottom].mean() + 8            # and the other way round at the bottom (a dark road is not as bright as the sky)
     js = (Path(__file__).resolve().parent.parent / "wantedclip" / "gui" / "static" / "app.js").read_text(encoding="utf-8")
     assert js.count("faceSwitch(") == 4 and "'Streamer on top'" in js and "'Gameplay on top'" in js    # the switch (defined once) is in the Editor, each project's toolbar and the Streams card
+
+
+def test_the_box_title_really_is_a_white_box_with_black_words_in_the_preview(api):
+    import cv2
+    from pathlib import Path
+    from wantedclip.captions import HOOK_STYLES
+
+    def band(style):
+        code, jpg, _ = api.call("POST", "/api/editor/sample-preview", {"reframe": "facecam", "size": "large", "title_text": "Typical Gamer",
+                                                                      "design": {"hook_style": style, "title_y": 8, "caption_y": 90}, "t": 1.6}, raw=True)
+        assert code == 200
+        img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_GRAYSCALE)
+        h = img.shape[0]
+        return img[int(h * 0.04):int(h * 0.12)]
+    box, clean = band("box"), band("clean")
+    assert (box > 235).mean() > 0.12 and (box < 60).mean() > 0.02          # a lot of white (the box) with dark words on it
+    assert (box > 235).mean() > (clean > 235).mean() * 3                    # not the thin white words of the other style
+    js = (Path(__file__).resolve().parent.parent / "wantedclip" / "gui" / "static" / "app.js").read_text(encoding="utf-8")
+    for key, v in HOOK_STYLES.items():                                      # the swatches of the Editor show what each style really looks like
+        assert f"{key}: ['{v['color'].upper()}', '{v['edge'].upper()}']" in js

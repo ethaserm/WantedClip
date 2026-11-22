@@ -661,8 +661,8 @@ class Handler(BaseHTTPRequestHandler):
             from .. import watermark
             if "watermark_text" in body:
                 patch["watermark_text"] = watermark.clean_text(body["watermark_text"])
-            if body.get("watermark_pos") in watermark.POSITIONS:
-                patch["watermark_pos"] = body["watermark_pos"]
+            if watermark.clean_pos(body.get("watermark_pos")):
+                patch["watermark_pos"] = watermark.clean_pos(body["watermark_pos"])
         if "remote_access" in body or "remote_password" in body:       # open the app from your phone and other devices (needs a restart)
             if self.app.public:
                 raise ApiError(501, "This is only for the app on your own computer.")
@@ -915,6 +915,7 @@ class Handler(BaseHTTPRequestHandler):
         b = c.get("banner")
         return {"id": c["id"], "name": c.get("name", ""), "banner": {"name": b["name"], "w": b["w"], "h": b["h"], "rev": b["rev"]} if b else None,
                 "banner_pos": c.get("banner_pos", "bottom-right"), "banner_pct": c.get("banner_pct", 40), "banner_opacity": c.get("banner_opacity", 100),
+                "banner_x": c.get("banner_x"), "banner_y": c.get("banner_y"),
                 "rules": c.get("rules") or {}, "clips": used.get(c["id"], 0)}
 
     def _campaign_list(self) -> dict:
@@ -1264,8 +1265,8 @@ class Handler(BaseHTTPRequestHandler):
             mark_patch = {}
             if "watermark_text" in body:
                 mark_patch["watermark_text"] = watermark.clean_text(body["watermark_text"])
-            if body.get("watermark_pos") in watermark.POSITIONS:
-                mark_patch["watermark_pos"] = body["watermark_pos"]
+            if watermark.clean_pos(body.get("watermark_pos")):
+                mark_patch["watermark_pos"] = watermark.clean_pos(body["watermark_pos"])
             st.save_settings(mark_patch)
         pids: list[str] = []
         if target in ("streams", "all-streams"):

@@ -237,7 +237,8 @@ async function openSettings() {
     })(),
     (() => {
       const text = h('input', { type: 'text', value: s.watermark_text || '', maxlength: 24, placeholder: 'e.g. @WantedLevel', 'aria-label': 'Watermark words' });
-      const corner = h('select', { 'aria-label': 'Watermark corner' }, [['top-right', 'Top right'], ['top-left', 'Top left'], ['bottom-right', 'Bottom right'], ['bottom-left', 'Bottom left']].map(([v, t]) => h('option', { value: v }, t)));
+      const placed = /^[\d.]+,[\d.]+$/.test(s.watermark_pos || '') ? [[s.watermark_pos, 'Anywhere (set in the Editor)']] : [];
+      const corner = h('select', { 'aria-label': 'Watermark corner' }, [['top-right', 'Top right'], ['top-left', 'Top left'], ['bottom-right', 'Bottom right'], ['bottom-left', 'Bottom left'], ...placed].map(([v, t]) => h('option', { value: v }, t)));
       corner.value = s.watermark_pos || 'top-right';
       const save = h('button', { class: 'btn small primary', onclick: async () => {
         try { await api('POST', '/api/settings', { watermark_text: text.value, watermark_pos: corner.value }); toast(text.value.trim() ? 'Saved. Every clip you export from now on carries this watermark.' : 'Saved. Clips carry the app\'s own name mark.'); }
@@ -460,6 +461,7 @@ function faceSwitch(get, onPick) {
 const BACKDROPS = [['black', 'Black'], ['blur', 'Blurred picture']];
 const GRADES = [['off', 'Original colours'], ['vivid', 'Vivid'], ['punchy', 'Punchy (contrast and sharper)'], ['cinematic', 'Cinematic'], ['warm', 'Warm'], ['cool', 'Cool'], ['vintage', 'Vintage'], ['bw', 'Black and white']];
 const TITLE_MODES = [['video', 'The video\'s name, all clip (like "GTA VI Trailer 1")'], ['hook', 'A hook line, first 3 seconds']];
+const HOOK_DEFAULTS = { clean: ['#FFFFFF', '#000000'], gold: ['#FFD400', '#000000'], news: ['#FFFFFF', '#D7141A'], soft: ['#FFFFFF', '#000000'], box: ['#000000', '#FFFFFF'] };   // [words, outline or box] of each title style
 const HOOK_STYLE_LIST = [['clean', 'Clean: no background'], ['gold', 'Gold: no background'], ['news', 'Breaking news: red box'], ['soft', 'Soft: see-through dark box'], ['box', 'Box: white box, black words']];
 const SOUNDS = [['keep', 'Keep the video\'s sound'], ['low', 'Turn it down (30%)'], ['off', 'Remove it (use my own music)']];
 const ENDINGS = [['off', 'Just stop'], ['loop', 'Loop back to the start']];
@@ -2421,7 +2423,8 @@ function editorView() {
   const S = { reframe: 'facecam', format: 'vertical', backdrop: 'blur', caption_style: 'pop', title_mode: 'hook', layout: {}, design: {}, source: 'sample', t: 1.6, guides: false, mark_text: '', mark_pos: 'top-right', campaign: '' };
   const img = h('img', { alt: 'Preview of the clip', class: 'dimg' });
   const note = h('div', { class: 'dnote' });
-  const frame = h('div', { class: 'dframe edframe' }, img, h('div', { class: 'dspin' }, h('span', { class: 'spinner' })));
+  const wmHandle = h('div', { class: 'wm-handle', title: 'Drag the watermark anywhere' }, 'Watermark');
+  const frame = h('div', { class: 'dframe edframe' }, img, h('div', { class: 'dspin' }, h('span', { class: 'spinner' })), wmHandle);
   const panel = h('div', { class: 'edpanel' });
   const previewBox = h('div', { class: 'edpreview' });
   const TITLES = [['hook', 'A line from what they say, first 3 seconds'], ['video', 'The streamer\'s name, all clip'], ['none', 'No title']];
@@ -2480,9 +2483,48 @@ function editorView() {
     return h('div', { class: 'edrow' }, h('label', {}, label), h('div', { class: 'edctl' }, range, num, auto, reset), opts.hint ? h('div', { class: 'hint' }, opts.hint) : null);
   }
   const layoutRow = (key, label, hint, extra = {}) => { const L = info.limits[key]; return numberRow(S.layout, key, label, L.min, L.max, L.default, { hint, ...extra }); };
+  // where the watermark sits: a corner, or "x,y" (percent) anywhere. The marker on the preview and the sliders show and change it.
+  const MARK_SPOT = { 'top-right': [82, 20], 'top-left': [18, 20], 'bottom-right': [82, 75], 'bottom-left': [18, 75] };      // about where each corner puts the middle of the mark
+  const markFree = () => /^[\d.]+,[\d.]+$/.test(S.mark_pos || '');
+  const markXY = () => (markFree() ? S.mark_pos.split(',').map(Number) : (MARK_SPOT[S.mark_pos] || MARK_SPOT['top-right']));
+  const fmtXY = (x, y) => `${Math.round(x * 10) / 10},${Math.round(y * 10) / 10}`;
+  let markPaint = () => {};
+  function placeMark() {                                           // against the picture itself (the frame can be a little wider)
+    const [x, y] = markXY();
+    wmHandle.style.left = (img.offsetLeft + x / 100 * img.offsetWidth) + 'px'; wmHandle.style.top = (img.offsetTop + y / 100 * img.offsetHeight) + 'px';
+  }
+  img.addEventListener('load', placeMark);
+  let markDrag = null;
+  wmHandle.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    const r = wmHandle.getBoundingClientRect();
+    markDrag = { dx: e.clientX - (r.left + r.width / 2), dy: e.clientY - (r.top + r.height / 2) };
+    wmHandle.setPointerCapture(e.pointerId);
+  });
+  wmHandle.addEventListener('pointermove', (e) => {
+    if (!markDrag) return;
+    const r = img.getBoundingClientRect();
+    const x = Math.max(0, Math.min(100, (e.clientX - markDrag.dx - r.left) / r.width * 100)), y = Math.max(0, Math.min(100, (e.clientY - markDrag.dy - r.top) / r.height * 100));
+    S.mark_pos = fmtXY(x, y); markPaint();
+  });
+  const endMarkDrag = () => { if (markDrag) { markDrag = null; changed(); } };
+  wmHandle.addEventListener('pointerup', endMarkDrag); wmHandle.addEventListener('pointercancel', endMarkDrag);
+  function markRows() {
+    const sel = h('select', { 'aria-label': 'Where the watermark sits' }, [...CORNERS, ['free', 'Anywhere (drag it on the picture)']].map(([v, t]) => h('option', { value: v }, t)));
+    const xs = h('input', { type: 'range', min: 0, max: 100, step: 0.5, 'aria-label': 'Watermark, left to right' });
+    const ys = h('input', { type: 'range', min: 0, max: 100, step: 0.5, 'aria-label': 'Watermark, up and down' });
+    markPaint = () => { sel.value = markFree() ? 'free' : S.mark_pos; const [x, y] = markXY(); xs.value = x; ys.value = y; placeMark(); };
+    sel.addEventListener('input', () => { if (sel.value === 'free') { const [x, y] = markXY(); S.mark_pos = fmtXY(x, y); } else S.mark_pos = sel.value; markPaint(); changed(); });
+    [xs, ys].forEach((el) => el.addEventListener('input', () => { S.mark_pos = fmtXY(Number(xs.value), Number(ys.value)); markPaint(); changed(); }));
+    sync.push(() => markPaint()); markPaint();
+    const row = (label, ctl) => h('div', { class: 'edrow' }, h('label', {}, label), ctl);
+    return h('div', { class: 'edgroup' }, row('Where it sits', sel), row('Left to right', xs), row('Up and down', ys),
+      h('div', { class: 'hint' }, 'Or drag the "Watermark" marker on the picture on the right. The real mark plays over and over around that spot.'));
+  }
   function colorRow(key, label) {
     const input = h('input', { type: 'color', 'aria-label': label });
-    const show = () => { input.value = S.design[key] || '#ffffff'; input.classList.toggle('unset', !S.design[key]); };
+    const own = () => { const d = HOOK_DEFAULTS[S.design.hook_style || 'clean']; return d && (key === 'hook_color' ? d[0] : key === 'hook_bg' ? d[1] : null); };       // the title style's own colour, shown while you have not chosen one
+    const show = () => { input.value = (S.design[key] || own() || '#ffffff').toLowerCase(); input.classList.toggle('unset', !S.design[key]); };
     input.addEventListener('input', () => { S.design[key] = input.value.toUpperCase(); show(); changed(); });
     const reset = h('button', { class: 'btn icon ghost small', title: 'The style\'s own colour', onclick: () => { delete S.design[key]; show(); changed(); } }, '↺');
     sync.push(show); show();
@@ -2575,7 +2617,7 @@ function editorView() {
           sync.push(() => { text.value = S.mark_text; });
           return h('div', { class: 'field' }, h('label', {}, 'Words'), text, h('div', { class: 'hint' }, 'Empty = the app\'s own name mark. It plays over and over in the corner; you never place it by hand. Saved for every clip when you press Update.'));
         })(),
-        choiceRow('Corner', [['top-right', 'Top right'], ['top-left', 'Top left'], ['bottom-right', 'Bottom right'], ['bottom-left', 'Bottom left']], () => S.mark_pos, (v) => { S.mark_pos = v; })),
+        markRows()),
       section('Cropped layouts (follow the player, follow the action, face, centre)',
         layoutRow('crop_zoom', 'Zoom in'),
         layoutRow('crop_x', 'Move the picture left or right'),
@@ -2586,7 +2628,7 @@ function editorView() {
       section('Title',
         numberRow(S.design, 'title_scale', 'Size', 50, 200, 100),
         designPos('title_y', 'Position', 'hook_position', [['top', 'Top'], ['middle', 'Middle']]),
-        choiceRow('Style', HOOK_STYLE_LIST, () => S.design.hook_style || 'clean', (v) => { S.design.hook_style = v; }),
+        choiceRow('Style', HOOK_STYLE_LIST, () => S.design.hook_style || 'clean', (v) => { S.design.hook_style = v; sync.forEach((f) => f()); }),
         colorRow('hook_color', 'Words colour'), colorRow('hook_bg', 'Outline or box colour')),
       section('Captions',
         numberRow(S.design, 'caption_scale', 'Size', 50, 200, 100),
@@ -2654,8 +2696,18 @@ function openCampaignEditor(existing, done) {
   const base = h('img', { class: 'cp-base', alt: '' }), banner = h('img', { class: 'cp-banner', alt: '' });
   const stage = h('div', { class: 'cp-stage' }, base, banner);
   layoutThumb('facecam').then((url) => { base.src = url; }).catch(() => {});
-  const corner = h('select', { 'aria-label': 'Corner' }, CORNERS.map(([v, t]) => h('option', { value: v }, t)));
-  corner.value = c.banner_pos;
+  let bx = c.banner_x != null ? c.banner_x : null, by = c.banner_y != null ? c.banner_y : null, lastCorner = c.banner_pos;      // placed anywhere: where the middle of it is, in percent
+  const corner = h('select', { 'aria-label': 'Where the banner sits' }, [...CORNERS, ['free', 'Anywhere (drag it on the picture)']].map(([v, t]) => h('option', { value: v }, t)));
+  corner.value = bx != null ? 'free' : c.banner_pos;
+  const isFree = () => corner.value === 'free';
+  const xs = h('input', { type: 'range', min: 0, max: 100, step: 0.5, 'aria-label': 'Banner, left to right' });
+  const ys = h('input', { type: 'range', min: 0, max: 100, step: 0.5, 'aria-label': 'Banner, up and down' });
+  const clamp = (v) => Math.max(0, Math.min(100, Math.round(v * 10) / 10));
+  const cornerCenter = (pos) => {                                             // about where a corner puts the middle of the banner
+    const ar = banner.naturalWidth && banner.naturalHeight ? banner.naturalHeight / banner.naturalWidth : 0.25;
+    const w = Number(pct.value), hh = w * ar * (9 / 16), [v, hz] = pos.split('-');
+    return [clamp(hz === 'left' ? 4 + w / 2 : 96 - w / 2), clamp(v === 'top' ? 5 + hh / 2 : 93 - hh / 2)];
+  };
   const pct = h('input', { type: 'range', min: 8, max: 60, step: 1, value: c.banner_pct, 'aria-label': 'Banner width' });
   const pctNum = h('b', {}, c.banner_pct + '%');
   const strength = h('select', { 'aria-label': 'Strength' }, [[100, '100% (solid)'], [75, '75%'], [50, '50% (see-through)']].map(([v, t]) => h('option', { value: v }, t)));
@@ -2669,13 +2721,41 @@ function openCampaignEditor(existing, done) {
     if (src && banner.dataset.src !== src) { banner.src = src; banner.dataset.src = src; }
     banner.style.width = pct.value + '%';
     banner.style.opacity = Number(strength.value) / 100;
-    const [v, hz] = corner.value.split('-');
-    banner.style.left = hz === 'left' ? '4%' : 'auto'; banner.style.right = hz === 'right' ? '4%' : 'auto';
-    banner.style.top = v === 'top' ? '5%' : 'auto'; banner.style.bottom = v === 'bottom' ? '7%' : 'auto';
+    if (isFree()) {
+      banner.style.left = bx + '%'; banner.style.top = by + '%'; banner.style.right = 'auto'; banner.style.bottom = 'auto'; banner.style.transform = 'translate(-50%, -50%)';
+    } else {
+      const [v, hz] = corner.value.split('-');
+      banner.style.left = hz === 'left' ? '4%' : 'auto'; banner.style.right = hz === 'right' ? '4%' : 'auto';
+      banner.style.top = v === 'top' ? '5%' : 'auto'; banner.style.bottom = v === 'bottom' ? '7%' : 'auto'; banner.style.transform = '';
+    }
+    const [cx, cy] = isFree() ? [bx, by] : cornerCenter(corner.value);
+    xs.value = cx; ys.value = cy;
     pctNum.textContent = pct.value + '%';
     fileName.textContent = file ? file.name : (c.banner && !removed ? c.banner.name : 'No picture yet');
   };
-  [corner, pct, strength].forEach((el) => el.addEventListener('input', paintBanner));
+  [pct, strength].forEach((el) => el.addEventListener('input', paintBanner));
+  banner.addEventListener('load', paintBanner);
+  corner.addEventListener('input', () => {
+    if (isFree()) { [bx, by] = cornerCenter(lastCorner); } else { lastCorner = corner.value; bx = by = null; }
+    paintBanner();
+  });
+  [xs, ys].forEach((el) => el.addEventListener('input', () => {
+    if (!isFree()) { lastCorner = corner.value; corner.value = 'free'; }
+    bx = Number(xs.value); by = Number(ys.value); paintBanner();
+  }));
+  let drag = null;                                                              // drag the banner on the picture
+  banner.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    const sr = stage.getBoundingClientRect(), br = banner.getBoundingClientRect();
+    drag = { dx: e.clientX - (br.left + br.width / 2), dy: e.clientY - (br.top + br.height / 2), sr };
+    if (!isFree()) { lastCorner = corner.value; [bx, by] = cornerCenter(corner.value); corner.value = 'free'; paintBanner(); }
+    banner.setPointerCapture(e.pointerId);
+  });
+  banner.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    bx = clamp((e.clientX - drag.dx - drag.sr.left) / drag.sr.width * 100); by = clamp((e.clientY - drag.dy - drag.sr.top) / drag.sr.height * 100); paintBanner();
+  });
+  ['pointerup', 'pointercancel'].forEach((ev) => banner.addEventListener(ev, () => { drag = null; }));
   fileIn.addEventListener('change', () => {
     const f = fileIn.files[0]; fileIn.value = '';
     if (!f) return;
@@ -2693,7 +2773,7 @@ function openCampaignEditor(existing, done) {
   const save = h('button', { class: 'btn primary', onclick: async () => {
     if (!name.value.trim()) { toast('Give the campaign a name.', true); name.focus(); return; }
     save.disabled = true;
-    const body = { name: name.value, banner_pos: corner.value, banner_pct: Number(pct.value), banner_opacity: Number(strength.value),
+    const body = { name: name.value, banner_pos: isFree() ? lastCorner : corner.value, banner_x: isFree() ? bx : null, banner_y: isFree() ? by : null, banner_pct: Number(pct.value), banner_opacity: Number(strength.value),
       rules: { hashtags: tags.value, add_text: addText.value, title_words: titleWords.value, min_seconds: Number(minS.value) || 0, max_seconds: Number(maxS.value) || 0, notes: notes.value, link: link.value } };
     try {
       let id = c.id;
@@ -2720,8 +2800,9 @@ function openCampaignEditor(existing, done) {
           h('div', { class: 'wacts' }, h('button', { class: 'btn small', type: 'button', onclick: () => fileIn.click() }, icon('upload', 14), 'Choose picture'),
             h('button', { class: 'btn small ghost', type: 'button', onclick: () => { file = null; removed = true; paintBanner(); } }, 'Remove'), fileIn, fileName),
           h('div', { class: 'hint' }, 'The picture the campaign gives you (a PNG with a see-through background looks best). It is drawn on every clip of the campaign instead of your logo.')),
-        h('div', { class: 'row2' }, field('Corner', corner), field('Strength', strength)),
-        field('Width', h('div', { class: 'rangerow' }, pct, pctNum), 'How wide the banner is, as a share of the video.'),
+        h('div', { class: 'row2' }, field('Where it sits', corner), field('Strength', strength)),
+        h('div', { class: 'row2' }, field('Left to right', xs), field('Up and down', ys)),
+        field('Width', h('div', { class: 'rangerow' }, pct, pctNum), 'How wide the banner is, as a share of the video. Drag the banner on the picture to put it anywhere.'),
         h('h3', { class: 'camp-h' }, 'Rules for the post'),
         field('Hashtags the post must have', tags, 'Added to the post for you, and kept there when you edit it.'),
         field('Lines to add to the description', addText, 'For example "Clipped with ClipUp.live". Added for you.'),
@@ -2729,7 +2810,7 @@ function openCampaignEditor(existing, done) {
         h('div', { class: 'row2' }, field('Shortest clip (seconds)', minS), field('Longest clip (seconds)', maxS)),
         field('Other rules', notes, 'Rules only you can check. Each gets a tick box on the clip.'),
         field('Campaign page', link)),
-      h('div', { class: 'cp-side' }, h('div', { class: 'dhead' }, 'Preview'), stage, h('div', { class: 'hint' }, 'A made-up picture. The banner sits where it will on the real clip.'))),
+      h('div', { class: 'cp-side' }, h('div', { class: 'dhead' }, 'Preview'), stage, h('div', { class: 'hint' }, 'A made-up picture. The banner sits where it will on the real clip. Drag it to move it.'))),
     h('div', { class: 'dfoot' }, save, h('button', { class: 'btn ghost', onclick: () => m.close() }, 'Cancel'))), { wide: true });
   paintBanner();
   setTimeout(() => name.focus(), 50);

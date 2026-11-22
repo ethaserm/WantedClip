@@ -119,8 +119,8 @@ def test_the_title_sits_above_both_panels_and_captions_go_on_the_seam_when_the_g
     for mode in ("facecam", "facecam_up"):
         design, title_all = layout_look(mode, None)
         assert title_all and design["hook_position"] == "top" and "hook_bg" not in design              # plain white words, no box, in the black space
-        old = layout_look(mode, {"hook_style": "box"})[0]
-        assert old["hook_bg"] == "#000000" and old["hook_color"] == "#FFFFFF"                           # the box style keeps its white-on-black look here
+        boxed = layout_look(mode, {"hook_style": "box"})[0]
+        assert "hook_bg" not in boxed and "hook_color" not in boxed                                     # the box style is a white box with black words here too
     assert layout_look("facecam", None)[0]["position"] == "middle" and "position" not in layout_look("facecam_up", None)[0]
 
 

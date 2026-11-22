@@ -199,3 +199,25 @@ def test_the_watermark_is_saved_once_for_everything_and_makes_exported_clips_out
     assert a != render_signature(clip, export, None, "", ("@WantedLevel", "top-right")) != render_signature(clip, export, None, "", ("Other", "top-right"))
     assert render_signature(clip, export, None, "", ("", "top-right")) == render_signature(clip, export, None, "", ("", "bottom-left"))      # no words: no mark, so the corner changes nothing
     assert api.call("POST", "/api/settings", {"watermark_text": ""})[1]["watermark_text"] == ""                          # empty = back to the app's own mark
+
+
+def test_the_mark_can_sit_anywhere_in_the_picture_and_not_only_in_a_corner():
+    assert wm.clean_pos("top-left") == "top-left" and wm.clean_pos("35.55, 80") == "35.5,80" and wm.clean_pos("0,100") == "0,100"
+    assert wm.clean_pos("150,3") is None and wm.clean_pos("-1,3") is None and wm.clean_pos("middle") is None and wm.clean_pos(None) is None and wm.clean_pos("1,2,3") is None
+    assert wm.free_xy("10,90") == (10.0, 90.0) and wm.free_xy("top-left") is None and wm.free_xy("nonsense") is None
+    assert wm.effective("@Me", "25,60") == ("@Me", "25,60") and wm.effective("@Me", "nonsense") == ("@Me", "top-right")
+    corner = captions.build_ass([], 10.0, (1080, 1920), "pop", "Arial", watermark=True, mark_text="@Me", mark_pos="top-left")
+    free = captions.build_ass([], 10.0, (1080, 1920), "pop", "Arial", watermark=True, mark_text="@Me", mark_pos="25,60")
+    assert "\\pos(" not in corner and "\\an5\\pos(270,1152)" in free                              # the middle of the words goes to 25% across and 60% down
+    assert all("\\an5\\pos(270,1152)" in ln for ln in free.splitlines() if ln.startswith("Dialogue: 5,"))
+
+
+def test_a_mark_placed_anywhere_is_saved_and_makes_exported_clips_out_of_date(api):
+    from wantedclip.gui.store import render_signature
+    code, got, _ = api.call("POST", "/api/settings", {"watermark_text": "@Me", "watermark_pos": "25.25,60"})
+    assert code == 200 and got["watermark_pos"] == "25.2,60" or got["watermark_pos"] == "25.3,60"
+    assert api.call("POST", "/api/settings", {"watermark_pos": "150,3"})[1]["watermark_pos"] in ("25.2,60", "25.3,60")        # a place outside the picture is ignored
+    assert api.call("POST", "/api/settings", {"watermark_pos": "bottom-left"})[1]["watermark_pos"] == "bottom-left"           # a corner again
+    clip, export = {"start": 1.0, "end": 20.0, "hook": "x"}, {"caption_style": "pop", "reframe": "facecam", "res": "1080", "hook": True}
+    a, b = render_signature(clip, export, None, "", ("@Me", "top-right")), render_signature(clip, export, None, "", ("@Me", "25,60"))
+    assert a != b != render_signature(clip, export, None, "", ("@Me", "26,60"))

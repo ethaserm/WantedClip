@@ -36,10 +36,30 @@ def clean_text(text) -> str:
     return re.sub(r"[<>{}\\]", "", re.sub(r"\s+", " ", str(text or ""))).strip()[:MAX_TEXT]
 
 
+def clean_pos(pos) -> str | None:
+    """Where the mark sits: a corner ("top-right"...), or a place anywhere in the picture as "x,y" (percent from the left and from the top;
+    the middle of the mark goes there). None if it is neither."""
+    if pos in POSITIONS:
+        return pos
+    m = re.fullmatch(r"\s*(\d{1,3}(?:\.\d+)?)\s*,\s*(\d{1,3}(?:\.\d+)?)\s*", pos if isinstance(pos, str) else "")
+    if m and float(m[1]) <= 100 and float(m[2]) <= 100:
+        return f"{round(float(m[1]), 1):g},{round(float(m[2]), 1):g}"
+    return None
+
+
+def free_xy(pos) -> tuple[float, float] | None:
+    """(x, y) in percent when the mark is placed anywhere, None when it sits in a corner."""
+    pos = clean_pos(pos)
+    if pos is None or pos in POSITIONS:
+        return None
+    x, y = pos.split(",")
+    return float(x), float(y)
+
+
 def effective(custom_text=None, custom_pos=None) -> tuple[str, str]:
-    """(the words, the corner) the mark really has: what you typed (it shows whatever the licence says), otherwise the app's own name
-    unless the owner's licence is in, in which case no words at all."""
-    pos = custom_pos if custom_pos in POSITIONS else "top-right"
+    """(the words, the place) the mark really has: what you typed (it shows whatever the licence says), otherwise the app's own name
+    unless the owner's licence is in, in which case no words at all. The place is a corner or an "x,y" (see clean_pos)."""
+    pos = clean_pos(custom_pos) or "top-right"
     text = clean_text(custom_text)
     if text:
         return text, pos
@@ -159,6 +179,7 @@ def style_line(size: tuple[int, int], font: str = "Arial", pos: str = "top-right
     k = h / 1920.0
     fs = max(16, int(round(SIZE * k)))
     outline = max(1, int(round(3 * k)))
+    pos = pos if pos in POSITIONS else "top-right"          # (a mark placed anywhere is positioned by its events, not by this style)
     align = POSITIONS.get(pos, 9)
     # at the top: below the phone's top bar, clear of the buttons on the right edge; at the bottom: above the title and buttons of a Short
     margin_v = int(h * (0.185 if pos.startswith("top") else 0.23))
@@ -167,7 +188,7 @@ def style_line(size: tuple[int, int], font: str = "Arial", pos: str = "top-right
             f"{margin_l},{margin_r},{margin_v},1")
 
 
-def _cycle_event(start: float, length: float, text: str) -> str:
+def _cycle_event(start: float, length: float, text: str, place: tuple[int, int] | None = None) -> str:
     """One round of the animation (arrive, light, leave) as one subtitle event. All the times inside are from the event's own start."""
     letters = list(text)
     gold, white = _color(255, 214, 90), _bgr_white()
@@ -175,7 +196,8 @@ def _cycle_event(start: float, length: float, text: str) -> str:
     grow = (_segments(_OUT, 0.0, arrive, 94, 100, "fscx", lambda v: f"{v:.1f}") + _segments(_OUT, 0.0, arrive, 94, 100, "fscy", lambda v: f"{v:.1f}"))
     shrink = (_segments(_OUT, EXIT_AT, EXIT_LEN + EXIT_STAGGER * (len(letters) - 1), 100, 97, "fscx", lambda v: f"{v:.1f}", steps=4)
               + _segments(_OUT, EXIT_AT, EXIT_LEN + EXIT_STAGGER * (len(letters) - 1), 100, 97, "fscy", lambda v: f"{v:.1f}", steps=4))
-    body = [f"{{\\fscx94\\fscy94{grow}{shrink}}}"]
+    where = f"\\an5\\pos({place[0]},{place[1]})" if place else ""            # placed anywhere: the middle of the words goes to this spot
+    body = [f"{{{where}\\fscx94\\fscy94{grow}{shrink}}}"]
     for i, ch in enumerate(letters):
         tags = f"\\alpha{_alpha(255)}" + _segments(_OUT, STAGGER * i, ENTRANCE_LEN, 255, REST_ALPHA, "alpha", _alpha)
         t = SHEEN_AT + SHEEN_STAGGER * i                                 # a light passes over this letter, then it settles back
@@ -187,12 +209,14 @@ def _cycle_event(start: float, length: float, text: str) -> str:
     return f"Dialogue: 5,{_ts(start)},{_ts(start + length)},Mark,,0,0,0,,{''.join(body)}"
 
 
-def dialogue_lines(duration: float, text: str = WATERMARK_TEXT) -> list[str]:
-    """The whole clip: the animation again and again, a new round every CYCLE seconds."""
+def dialogue_lines(duration: float, text: str = WATERMARK_TEXT, pos=None, size: tuple[int, int] | None = None) -> list[str]:
+    """The whole clip: the animation again and again, a new round every CYCLE seconds. pos/size: a place anywhere in a picture of that size."""
+    xy = free_xy(pos)
+    place = (int(round(size[0] * xy[0] / 100.0)), int(round(size[1] * xy[1] / 100.0))) if xy and size else None
     lines, start = [], FIRST_AT
     round_len = EXIT_AT + EXIT_LEN + EXIT_STAGGER * (len(text) - 1) + 0.05
     while start + 1.2 < duration and len(lines) < 400:
-        lines.append(_cycle_event(start, min(round_len, duration - start), text))
+        lines.append(_cycle_event(start, min(round_len, duration - start), text, place))
         start += CYCLE
     return lines
 

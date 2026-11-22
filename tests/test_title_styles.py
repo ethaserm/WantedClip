@@ -54,14 +54,16 @@ def test_only_known_styles_are_kept():
     assert resolve_style("pop", {"hook_style": "nonsense"}).hook_style == "clean"
 
 
-def test_the_big_layouts_keep_the_old_white_on_black_only_for_the_box_style():
+def test_the_box_style_is_a_white_box_with_black_words_in_the_big_layouts_too():
     for mode in ("letterbox", "squash", "facecam", "facecam_up"):
         plain, _ = layout_look(mode, None)
         assert "hook_bg" not in plain and "hook_color" not in plain
         boxed, _ = layout_look(mode, {"hook_style": "box"})
-        assert boxed["hook_bg"] == "#000000" and boxed["hook_color"] == "#FFFFFF" and boxed["hook_style"] == "box"
+        assert "hook_bg" not in boxed and "hook_color" not in boxed and boxed["hook_style"] == "box"        # the style's own colours: a white box, black words
         mine, _ = layout_look(mode, {"hook_style": "box", "hook_bg": "#445566"})
         assert mine["hook_bg"] == "#445566"                                                       # what you chose still wins
+        look = hook_look(resolve_style("pop", boxed))
+        assert look["box"] and look["edge"] == "#FFFFFF" and look["color"] == "#000000"
 
 
 def test_the_designer_is_told_about_the_styles(tmp_path):

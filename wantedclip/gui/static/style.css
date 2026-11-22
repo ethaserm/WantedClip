@@ -459,3 +459,8 @@ html[data-disguise] .style-chip.on,html[data-disguise] .seg-b.on,html[data-disgu
 .edgroup{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
 .toolbar .faceswitch{grid-template-columns:auto auto}
 .opts .faceswitch{margin-top:6px}
+
+/* things you can drag anywhere on a preview */
+.wm-handle{position:absolute;transform:translate(-50%,-50%);padding:3px 9px;border:2px dashed #fff;background:rgba(229,96,26,.62);color:#fff;border-radius:8px;font-size:12px;font-weight:650;cursor:grab;touch-action:none;user-select:none;z-index:3;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.wm-handle:active{cursor:grabbing}
+.cp-banner{cursor:grab;touch-action:none;user-select:none}.cp-banner:active{cursor:grabbing}

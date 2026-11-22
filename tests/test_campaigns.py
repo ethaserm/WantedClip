@@ -257,3 +257,43 @@ def test_the_page_is_a_sidebar_with_every_page_in_it():
     assert "href: '#/' }" not in js and "location.hash = '#/'" not in js                                                         # "back to the projects" goes to the projects list, not the dashboard
     css = (static / "style.css").read_text(encoding="utf-8")
     assert ".side{" in css and ".shell.open .side" in css and "max-width:860px" in css                                           # a drawer on a phone
+
+
+def test_the_banner_can_sit_anywhere_in_the_picture_and_not_only_in_a_corner(api):
+    img = np.zeros((50, 200, 4), np.uint8)
+    img[:] = (0, 0, 255, 255)
+    import os, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "b.png")
+        cv2.imwrite(path, img)
+        free = brand.prepare_logo(path, (1080, 1920), {"logo": True, "logo_pct": 20, "logo_x": 50, "logo_y": 50})
+        edge = brand.prepare_logo(path, (1080, 1920), {"logo": True, "logo_pct": 20, "logo_x": 100, "logo_y": 100})
+    tw, th = free.inv_alpha.shape[1], free.inv_alpha.shape[0]
+    assert (free.x, free.y) == (540 - tw // 2, 960 - th // 2)                                        # the middle of the banner is in the middle of the picture
+    assert edge.x == 1080 - tw and edge.y == 1920 - th                                                # asked for the edge: kept inside the picture
+    assert brand.clean_brand({"logo_x": 150, "logo_y": -4}) == {"logo_x": 100.0, "logo_y": 0.0} and brand.clean_brand({"logo_x": 20}) == {}      # both or neither
+    assert brand.render_relevant({"logo": True, "logo_x": 30, "logo_y": 40})["logo_x"] == 30.0
+    # in a campaign
+    a, _ = make(api, "A", banner_pct=30)
+    code, body, _ = api.call("POST", f"/api/campaigns/{a}", {"banner_x": 33.33, "banner_y": 71})
+    one = body["campaigns"][0]
+    assert code == 200 and (one["banner_x"], one["banner_y"]) == (33.3, 71.0)
+    assert camp_mod.banner_brand(api.app.store.campaigns()[0])["logo_x"] == 33.3
+    assert api.call("POST", f"/api/campaigns/{a}", {"name": "A2"})[1]["campaigns"][0]["banner_x"] == 33.3        # what is not sent stays
+    code, body, _ = api.call("POST", f"/api/campaigns/{a}", {"banner_pos": "top-left", "banner_x": None, "banner_y": None})   # back to a corner
+    assert body["campaigns"][0]["banner_x"] is None and body["campaigns"][0]["banner_pos"] == "top-left"
+    sig_corner = camp_mod.signature({"id": a, "banner": {"file": "x.png", "rev": 1}, "banner_pos": "top-left", "banner_pct": 30, "banner_opacity": 100})
+    assert sig_corner != camp_mod.signature({"id": a, "banner": {"file": "x.png", "rev": 1}, "banner_pos": "top-left", "banner_pct": 30, "banner_opacity": 100, "banner_x": 10, "banner_y": 10})
+    # and in the picture
+    api.call("POST", f"/api/campaigns/{a}/banner?name=b.png", png_bytes((0, 0, 255, 255)))
+    api.call("POST", f"/api/campaigns/{a}", {"banner_x": 50, "banner_y": 50, "banner_pct": 50})
+
+    def shot(**more):
+        code, jpg, _ = api.call("POST", "/api/editor/sample-preview", {"size": "large", **more}, raw=True)
+        return cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+    plain, withb = shot(), shot(campaign=a)
+    h, w = plain.shape[:2]
+    middle = (slice(int(h * 0.47), int(h * 0.53)), slice(int(w * 0.30), int(w * 0.70)))
+    assert np.abs(withb[middle].astype(int) - plain[middle].astype(int)).sum(axis=2).mean() > 100         # a red banner sits in the middle of the picture
+    corner = (slice(int(h * 0.85), int(h * 0.95)), slice(int(w * 0.6), int(w * 0.95)))
+    assert np.abs(withb[corner].astype(int) - plain[corner].astype(int)).mean() < 2                    # and not in the bottom right corner any more

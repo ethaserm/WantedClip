@@ -75,6 +75,9 @@ def clean_campaign(raw, old: dict | None = None) -> dict:
     out["name"] = name
     pos = raw.get("banner_pos") if raw.get("banner_pos") in LOGO_POSITIONS else old.get("banner_pos", "bottom-right")
     out["banner_pos"] = pos
+    xy = [raw.get("banner_x", old.get("banner_x")), raw.get("banner_y", old.get("banner_y"))]       # placed anywhere (percent from the left and from the top of the middle of it); None = in the corner
+    if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in xy):
+        out["banner_x"], out["banner_y"] = (round(float(max(0, min(100, v))), 1) for v in xy)
     for key, lo, hi, default in (("banner_pct", PCT_MIN, PCT_MAX, 40), ("banner_opacity", 20, 100, 100)):
         v = raw.get(key, old.get(key, default))
         out[key] = int(max(lo, min(hi, v))) if isinstance(v, (int, float)) and not isinstance(v, bool) else default
@@ -109,15 +112,21 @@ def banner_file(c: dict | None) -> str | None:
 
 def banner_brand(c: dict) -> dict:
     """The logo settings that put this campaign's banner on a clip (used instead of the brand logo)."""
-    return {"logo": True, "logo_pos": c.get("banner_pos", "bottom-right"), "logo_pct": int(c.get("banner_pct", 40)),
+    look = {"logo": True, "logo_pos": c.get("banner_pos", "bottom-right"), "logo_pct": int(c.get("banner_pct", 40)),
             "logo_opacity": int(c.get("banner_opacity", 100))}
+    if c.get("banner_x") is not None and c.get("banner_y") is not None:
+        look.update(logo_x=c["banner_x"], logo_y=c["banner_y"])
+    return look
 
 
 def signature(c: dict | None):
     """What a campaign changes in the video: the banner picture, its corner, size and strength. None when it changes nothing."""
     if not c or not banner_file(c):
         return None
-    return [c["id"], c["banner"].get("rev"), c.get("banner_pos"), c.get("banner_pct"), c.get("banner_opacity")]
+    sig = [c["id"], c["banner"].get("rev"), c.get("banner_pos"), c.get("banner_pct"), c.get("banner_opacity")]
+    if c.get("banner_x") is not None and c.get("banner_y") is not None:
+        sig += [c["banner_x"], c["banner_y"]]
+    return sig
 
 
 # ------------------------------------------------------------------------------------------------ the posting rules

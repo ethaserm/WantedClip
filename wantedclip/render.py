@@ -343,15 +343,14 @@ def _compose_letterbox(frame: np.ndarray, out_w: int, out_h: int, backdrop: str 
 
 
 def layout_look(mode: str, design: dict | None) -> tuple[dict | None, bool]:
-    """The whole-screen, squeezed and facecam layouts show the hook as a white title in the black space above the picture, for the
-    whole clip. In the squeezed layout and in "game on top, face below" the captions sit in the middle of the frame (over the picture,
-    or on the seam between the two panels). Anything the user set in the designer still wins. Returns (design, title_all_clip)."""
+    """The whole-screen, squeezed and facecam layouts show the title above the picture for the whole clip. In the squeezed layout and in
+    "game on top, face below" the captions sit in the middle of the frame (over the picture, or on the seam between the two panels).
+    The title style is always what its name says (the Box style is a white box with black words here too). Anything the user set in the
+    designer still wins. Returns (design, title_all_clip)."""
     if mode not in ("letterbox", "squash", "facecam", "facecam_up"):
         return design, False
     middle = {"position": "middle"} if mode in ("squash", "facecam") else {}
-    boxed = (design or {}).get("hook_style", DEFAULT_HOOK_STYLE) == "box"
-    white_on_black = {"hook_bg": "#000000", "hook_color": "#FFFFFF"} if boxed else {}      # the old white-box title is black space with white words here
-    look = {**white_on_black, "hook_position": "top", **middle, **(design or {})}
+    look = {"hook_position": "top", **middle, **(design or {})}
     return look, True
 
 

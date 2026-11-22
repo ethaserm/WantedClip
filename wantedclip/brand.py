@@ -33,6 +33,9 @@ def clean_brand(raw) -> dict:
     for key, allowed in enums.items():
         if raw.get(key) in allowed:
             out[key] = raw[key]
+    xy = [raw.get("logo_x"), raw.get("logo_y")]             # placed anywhere: where the middle of the logo goes, in percent from the left and from the top
+    if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in xy):
+        out["logo_x"], out["logo_y"] = (round(float(max(0, min(100, v))), 1) for v in xy)
     v = raw.get("logo_pct")                                 # a campaign banner: its own width, as a share of the video's width
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         out["logo_pct"] = int(max(5, min(60, v)))
@@ -81,6 +84,8 @@ def prepare_logo(path, out_size: tuple[int, int], brand: dict) -> PreparedLogo |
     mx = int(out_w * 0.04)
     x = mx if pos.endswith("left") else out_w - tw - mx
     y = int(out_h * 0.05) if pos.startswith("top") else out_h - th - int(out_h * 0.07)
+    if b.get("logo_x") is not None and b.get("logo_y") is not None:           # anywhere: the middle of the logo at that spot (kept inside the picture)
+        x, y = int(round(out_w * b["logo_x"] / 100.0 - tw / 2)), int(round(out_h * b["logo_y"] / 100.0 - th / 2))
     x, y = max(0, min(out_w - tw, x)), max(0, min(out_h - th, y))
     alpha = (small[:, :, 3:4].astype(np.float32) / 255.0) * (b["logo_opacity"] / 100.0)
     return PreparedLogo(x, y, 1.0 - alpha, small[:, :, :3].astype(np.float32) * alpha)
@@ -119,6 +124,8 @@ def render_relevant(raw) -> dict:
         out.update(logo=True, logo_pos=b["logo_pos"], logo_size=b["logo_size"], logo_opacity=b["logo_opacity"])
         if b.get("logo_pct"):
             out["logo_pct"] = b["logo_pct"]
+        if b.get("logo_x") is not None and b.get("logo_y") is not None:
+            out.update(logo_x=b["logo_x"], logo_y=b["logo_y"])
     if b["bar"]:
         out.update(bar=True, bar_color=b["bar_color"], bar_pos=b["bar_pos"], bar_size=b["bar_size"])
     return out
