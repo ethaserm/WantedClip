@@ -970,7 +970,7 @@ function projectView(pid) {
         try { await api('DELETE', '/api/projects/' + pid); location.hash = '#/projects'; } catch (e) { toast(e.message, true); }
       } }, icon('trash', 16), 'Delete'));
     if (document.activeElement !== titleBox) titleBox.value = p.title;
-    meta.textContent = [p.source_name, p.duration ? fmtDur(p.duration) + ' long' : null, p.clips.length ? `${p.clips.length} clips found` : null].filter(Boolean).join(' · ');
+    meta.textContent = [p.source_name, p.duration ? fmtDur(p.duration) + ' long' : null, p.clips.length ? `${p.clips.length} clips found` : null, p.footage_deleted ? 'The recording was deleted when the stream ended. The exported clips are kept.' : null].filter(Boolean).join(' · ');
   }
 
   function stepsFor() {
@@ -2132,6 +2132,12 @@ function formatCard() {
         make('Background', 'backdrop', [['blur', 'A blurred copy of the picture'], ['black', 'Black']], true),
         campSlot,
         make('Recording quality', 'quality', [[720, '720p (smaller files)'], [1080, '1080p (sharper face, about 1.7x the disk space)'], [2160, 'Best available (biggest files)']], false, 1080),
+        (() => {
+          const f = selectField('When a stream is done', [['', 'Keep the recording'], ['delete', 'Delete the recording, keep the clips']], cur().after || '', save,
+            'Every clip is exported first, then the raw recording is deleted and only the clips stay. Moments that were only flagged (not clipped) cannot be clipped after that, and clips cannot be cut again or exported in another look.');
+          fields.after = f.querySelector('select');
+          return f;
+        })(),
         make('Footage with no clips is deleted after', 'keep_minutes', [[60, '1 hour'], [120, '2 hours'], [240, '4 hours'], [480, '8 hours'], [0, 'Never (keep everything)']], false, 120))),
   };
 }

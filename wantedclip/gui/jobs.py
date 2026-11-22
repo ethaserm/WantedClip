@@ -589,6 +589,8 @@ class Manager:
         p = self.store.get(pid)
         out, exp, src = self.store.dir(pid), p["export"], p.get("source")
         if not (src and Path(src).is_file()):
+            if p.get("footage_deleted"):
+                raise SystemExit("The recording of this stream was deleted when it ended (you chose that), so this clip can't be exported again. The clips already exported are kept.")
             raise SystemExit("The video file isn't there any more. It may have been moved or deleted.")
         info = probe(src)
         if p.get("stream") and exp.get("caption_style", "none") != "none":      # clips of a stream have no transcript yet: listen to just these clips

@@ -314,6 +314,8 @@ def clean_stream_format(d) -> dict:
         out["campaign"] = d["campaign"]
     if isinstance(d.get("look"), str) and 0 < len(d["look"].strip()) <= 40:                                 # a saved look (Design, Looks) the clips of streams use
         out["look"] = d["look"].strip()
+    if d.get("after") == "delete":                                                                          # when a stream is done: delete the recording (after every clip is exported), keep the clips
+        out["after"] = "delete"
     if not isinstance(d.get("quality"), bool) and d.get("quality") in (720, 1080, 2160):       # how sharp the recording is (not part of how a clip looks)
         out["quality"] = int(d["quality"])
     if not isinstance(d.get("keep_minutes"), bool) and d.get("keep_minutes") in (0, 60, 120, 240, 480):     # how long a recording file grows before a new one starts
@@ -335,7 +337,7 @@ def _preview_pixels(body: dict) -> int:
 
 def stream_options(fmt: dict) -> dict:
     """The stream format as export settings: "no title" is the title line switched off."""
-    o = {k: v for k, v in fmt.items() if k not in ("quality", "keep_minutes", "layout", "design", "editor", "look")}
+    o = {k: v for k, v in fmt.items() if k not in ("quality", "keep_minutes", "layout", "design", "editor", "look", "after")}
     o["campaign"] = fmt.get("campaign", "")
     if o.get("title_mode") == "none":
         o["title_mode"], o["hook"] = "hook", False
@@ -1332,7 +1334,7 @@ class Handler(BaseHTTPRequestHandler):
         if target in ("streams", "all-streams"):
             if streams is None:
                 raise ApiError(400, "Streams aren't available here.")
-            new = clean_stream_format({**{k: v for k, v in current.items() if k in ("quality", "keep_minutes", "campaign")}, **wanted,
+            new = clean_stream_format({**{k: v for k, v in current.items() if k in ("quality", "keep_minutes", "campaign", "after")}, **wanted,
                                        "layout": body.get("layout"), "design": body.get("design"), "editor": True})
             st.save_settings({"stream_format": new})
             self.app._status = None

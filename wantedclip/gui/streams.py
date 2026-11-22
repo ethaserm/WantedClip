@@ -238,6 +238,38 @@ class StreamWatches:
                 queued += len(todo)
         return queued
 
+    def sweep_footage(self) -> int:
+        """With "When a stream is done: delete the recording, keep the clips" on: once a recording is closed (the stream is over, or the file was
+        rolled over to a new one) and every clip made from it has been exported (or skipped), delete the recording and keep the project with its
+        exported clips. A recording still being written, a project that is exporting, a look-back still working, and a clip that is not exported
+        (yet, or because it failed) keep the footage. Returns how many recordings were deleted."""
+        from .server import clean_stream_format
+        if clean_stream_format(self.store.settings().get("stream_format")).get("after") != "delete":
+            return 0
+        with self._lock:
+            keep = set()
+            for w in self._watches.values():
+                cur = w.get("cur")
+                if w["status"] in ACTIVE and cur and cur.get("project"):
+                    keep.add(cur["project"])                                                # still being recorded
+                if w["back"].get("state") in ("rewinding", "scanning", "merging") and w["back"].get("project"):
+                    keep.add(w["back"]["project"])                                          # a look-back is still working on it
+        removed = 0
+        for p in self.store.all():
+            pid = p["id"]
+            if not p.get("stream") or pid in keep or self.manager.busy(pid):
+                continue
+            src = p.get("source")
+            clips = p.get("clips", [])
+            if not (src and Path(src).is_file()) or not clips:
+                continue
+            if any(c.get("render") != "done" and not c.get("skipped") for c in clips):
+                continue                                                                    # a clip still needs the recording
+            self.store._drop_recording(src)
+            self.store.update(pid, lambda q: q.update(source=None, footage_deleted=True))
+            removed += 1
+        return removed
+
     def start_export_sweeper(self, every: float = 20.0) -> None:
         """Run sweep_exports in the background for as long as the app runs."""
         def loop():
@@ -245,6 +277,7 @@ class StreamWatches:
             while True:
                 try:
                     self.sweep_exports()
+                    self.sweep_footage()
                 except Exception:  # noqa: BLE001 - a sweep must never take the app down
                     pass
                 time.sleep(every)
@@ -924,6 +957,9 @@ class StreamWatches:
         src = p.get("source")
         if not src or not Path(src).is_file() or Path(src).suffix.lower() == ".mp4":
             return
+        from .server import clean_stream_format
+        if clean_stream_format(self.store.settings().get("stream_format")).get("after") == "delete":
+            return                                                                          # it is going to be deleted once the clips are exported: no second copy
         out = Path(src).with_suffix(".mp4")
         try:
             r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", src, "-c", "copy", "-movflags", "+faststart", str(out)],
