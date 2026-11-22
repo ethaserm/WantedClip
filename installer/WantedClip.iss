@@ -48,6 +48,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\WantedClip.exe"; Description: "Start WantedClip now"; Flags: nowait postinstall skipifsilent
+; an update runs this installer silently: the app that started it was stopped, so it starts again here
+Filename: "{app}\WantedClip.exe"; Flags: nowait skipifnotsilent
 
 [UninstallDelete]
 ; the app writes files of its own (updates of the downloader, caches): they go too. Your projects, clips and settings live in your WantedClip folder (in your user folder), not here, and stay.

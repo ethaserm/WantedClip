@@ -460,6 +460,12 @@ html[data-disguise] .style-chip.on,html[data-disguise] .seg-b.on,html[data-disgu
 .toolbar .faceswitch{grid-template-columns:auto auto}
 .opts .faceswitch{margin-top:6px}
 
+/* a new version is ready */
+.update-card{display:grid;gap:8px;padding:10px 12px;background:var(--accent-soft);border:1px solid #f4c9ad;border-radius:var(--radius);font-size:13.5px}
+.update-card[hidden]{display:none}
+.update-card b{font-weight:650;color:var(--accent2)}
+.upbar{height:8px;border-radius:99px;background:var(--bg2);overflow:hidden;margin:10px 0}
+.upbar i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
 /* things you can drag anywhere on a preview */
 .wm-handle{position:absolute;transform:translate(-50%,-50%);padding:3px 9px;border:2px dashed #fff;background:rgba(229,96,26,.62);color:#fff;border-radius:8px;font-size:12px;font-weight:650;cursor:grab;touch-action:none;user-select:none;z-index:3;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.35)}
 .wm-handle:active{cursor:grabbing}

@@ -42,6 +42,7 @@ from ..presets import output_size
 from ..preview import render_preview
 from .. import preview as preview_mod
 from .. import notes, ytupload
+from .. import updater as updater_mod
 from ..posttext import PLATFORMS, clean_description, clean_hashtags, clean_tags, clean_title, rule_based_post, write_post_text_with_fallbacks, FALLBACK_MODELS
 from ..titles import clip_text, make_hook, make_title, polish_text
 from ..transcript_edit import in_range, merge_override, retime_words, words_text
@@ -108,6 +109,7 @@ class App:
         if self.streams is not None and self.radar is not None:
             self.streams.alert = self.radar.alert          # clips and problems reach your phone through the radar's phone name (ntfy)
         self.keepawake = KeepAwake(self._needs_awake)           # started by main(): keeps the computer awake while streams are watched
+        self.updater = None if public else updater_mod.Updater(self.store)      # looks for a newer version on GitHub and installs it (the installed app only)
         self.youtube = ytupload.Account(self.store.root / "youtube")          # your channel's login: your own computer only, never in a zip
         self.uploads = ytupload.UploadQueue(self.youtube, on_done=self._youtube_saved)
         self.extensions: list[dict] = []          # filled in by make_server
@@ -179,6 +181,8 @@ class App:
             "autoclip_folder": self.store.settings().get("autoclip_folder", ""), "autoclip_keep": self.store.settings().get("autoclip_keep", 8),
             "ignore_certs": bool(self.store.settings().get("ignore_certs")),
             "stream_format": clean_stream_format(self.store.settings().get("stream_format")),
+            "update": {"available": bool(self.updater and self.updater.available()), "version": (self.updater.public()["version"] if self.updater else ""),
+                       "phase": self.updater.state["phase"] if self.updater else "idle"},
             "remote": self.remote,
             "home": "" if self.public else str(self.store.root), "public": self.public, "tools": self.tools, "streams": self.streams is not None,
             "chat_helper": importlib.util.find_spec("chat_downloader") is not None,
@@ -273,7 +277,7 @@ class App:
 
 def clean_options(o: dict, base: dict) -> dict:
     """Validate what the browser sent; anything odd falls back to the saved default."""
-    s = {k: v for k, v in base.items() if k not in ("groq_key", "remote_pw")}
+    s = {k: v for k, v in base.items() if k not in ("groq_key", "remote_pw", "update_token")}
     for key, allowed in (("whisper", WHISPER), ("llm", LLMS), ("caption_style", CAPTION_STYLES),
                          ("reframe", REFRAMES), ("length", LENGTHS), ("res", RESOLUTIONS), ("format", FORMATS),
                          ("tighten", TIGHTEN), ("zoom", ZOOMS), ("pick", PICKS), ("backdrop", BACKDROPS), ("grade", GRADES), ("fade", FADES), ("ending", ENDINGS), ("title_mode", TITLE_MODES), ("sound", SOUNDS), ("auto_music", AUTO_MUSICS)):
@@ -641,10 +645,32 @@ class Handler(BaseHTTPRequestHandler):
     def h_status(self, qs):
         self._json(self.app.status())
 
+    # -- api: updates (the installed app replaces itself with the newest version from GitHub)
+    def _updater(self):
+        if self.app.updater is None:
+            raise ApiError(501, "Updates are only for the app on your own computer.")
+        return self.app.updater
+
+    def h_update_get(self, qs):
+        self._json(self._updater().public())
+
+    def h_update_check(self, qs):
+        self._json(self._updater().check())
+        self.app._status = None
+
+    def h_update_install(self, qs):
+        try:
+            self._updater().install()
+        except updater_mod.UpdateError as e:
+            raise ApiError(400, str(e))
+        self.app._status = None
+        self._json(self._updater().public())
+
     def h_settings_get(self, qs):
         s = dict(self.app.store.settings())
         s["groq_key_set"] = bool(s.pop("groq_key", ""))
         s["remote_password_set"] = bool(s.pop("remote_pw", ""))          # the saved hash is never sent anywhere
+        s["update_token_set"] = bool(s.pop("update_token", ""))          # nor is the token for updates
         s["remote_running"] = self.app.remote
         s["remote_addresses"] = my_addresses(self.app.port or 8795) if s.get("remote_access") and not self.app.public else []
         s["drive_suggestion"] = "" if self.app.public else drive_folder_suggestion()
@@ -655,6 +681,10 @@ class Handler(BaseHTTPRequestHandler):
         patch = {}
         if isinstance(body.get("groq_key"), str):
             patch["groq_key"] = body["groq_key"].strip()[:200]
+        if isinstance(body.get("update_token"), str):             # the free GitHub token that lets the app see its private project (an empty one removes it)
+            patch["update_token"] = re.sub(r"[^\w\-]", "", body["update_token"])[:255]
+        if isinstance(body.get("update_auto"), bool):
+            patch["update_auto"] = body["update_auto"]
         if isinstance(body.get("export_folder"), str):
             folder = body["export_folder"].strip().strip('"')[:400]
             if folder:
@@ -685,7 +715,7 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(body.get("options"), dict):           # the start screen's choices: remembered the moment they change
             kept = {**self.app.store.settings(), **patch}
             s = clean_options(body["options"], kept)
-            own = ("groq_key", "export_folder", "export_subfolder", "export_day_start", "cookies_browser", "autoclip_folder", "autoclip_keep", "ignore_certs", "remote_access", "remote_pw", "watermark_text", "watermark_pos")      # the Settings window's own boxes
+            own = ("groq_key", "update_token", "update_auto", "export_folder", "export_subfolder", "export_day_start", "cookies_browser", "autoclip_folder", "autoclip_keep", "ignore_certs", "remote_access", "remote_pw", "watermark_text", "watermark_pos")      # the Settings window's own boxes
             patch.update({k: v for k, v in s.items() if k in DEFAULTS and k not in own})
         now = self.app.store.settings()
         if patch.get("export_subfolder", now.get("export_subfolder")) == "day" and not patch.get("export_day_start", now.get("export_day_start")):
@@ -2411,6 +2441,9 @@ ROUTES = [
     ("GET", re.compile(r"/api/brand"), Handler.h_brand_get),
     ("POST", re.compile(r"/api/music"), Handler.h_music_post),
     ("DELETE", re.compile(r"/api/music"), Handler.h_music_delete),
+    ("GET", re.compile(r"/api/update"), Handler.h_update_get),
+    ("POST", re.compile(r"/api/update/check"), Handler.h_update_check),
+    ("POST", re.compile(r"/api/update/install"), Handler.h_update_install),
     ("GET", re.compile(r"/api/campaigns"), Handler.h_campaigns_get),
     ("POST", re.compile(r"/api/campaigns"), Handler.h_campaign_create),
     ("POST", re.compile(r"/api/campaigns/stream"), Handler.h_campaign_stream),
@@ -2731,6 +2764,8 @@ def main(argv: list[str] | None = None) -> None:
         print(f"\n  (Port {args.port} is used by another program, so WantedClip is using {port} instead.)")
     if local:
         app.keepawake.start()                       # the computer is kept awake while streams are watched
+        if app.updater is not None:
+            app.updater.run_forever()               # looks for a newer version now and then (Settings can switch that off)
     if app.streams is not None:
         app.streams.start_export_sweeper()          # every stream clip gets exported, even ones a restart or a failure left behind
         picked = app.streams.resume()               # the streams that were being watched when the app was closed are watched again

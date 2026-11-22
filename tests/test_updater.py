@@ -1,0 +1,217 @@
+"""The app updates itself from GitHub Releases: look, download, run the installer (checked here against a small fake GitHub on this computer)."""
+import http.server
+import json
+import threading
+from pathlib import Path
+
+import pytest
+from test_gui import api  # noqa: F401  (the app fixtures live in test_gui.py)
+
+from wantedclip import updater as up
+
+ROOT = Path(__file__).resolve().parent.parent
+BIG = b"x" * 1_200_000                                                       # the installer is big; this is big enough to count as one
+
+
+class FakeGitHub(http.server.BaseHTTPRequestHandler):
+    seen: list = []
+    release: dict = {}
+
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, body=b"", headers=None, ctype="application/json"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        FakeGitHub.seen.append((self.path, self.headers.get("Authorization"), self.headers.get("Accept")))
+        if self.path == "/repos/me/proj/releases/latest":
+            if self.headers.get("Authorization") != "Bearer goodtoken":
+                return self._send(404 if not self.headers.get("Authorization") else 401, b"{}")
+            return self._send(200, json.dumps(FakeGitHub.release).encode())
+        if self.path == "/assets/1":                                           # the API answers with a redirect to a signed address
+            return self._send(302, b"", {"Location": f"http://127.0.0.1:{self.server.server_address[1]}/blob/abc"})
+        if self.path == "/blob/abc":
+            return self._send(200, BIG, ctype="application/octet-stream")
+        if self.path == "/blob/short":
+            return self._send(200, BIG[:500_000], ctype="application/octet-stream")
+        self._send(404, b"{}")
+
+
+@pytest.fixture
+def github():
+    FakeGitHub.seen = []
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeGitHub)
+    port = server.server_address[1]
+    FakeGitHub.release = {"tag_name": "v0.3.0", "body": "What is new\n- a thing", "assets": [
+        {"name": "other.txt", "state": "uploaded", "size": 5, "url": f"http://127.0.0.1:{port}/assets/9"},
+        {"name": "WantedClip-Setup.exe", "state": "uploaded", "size": len(BIG), "url": f"http://127.0.0.1:{port}/assets/1"}]}
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{port}"
+    server.shutdown()
+
+
+def test_versions_are_compared_by_their_numbers_not_their_letters():
+    assert up.parse_version("v0.2.10") == (0, 2, 10) and up.parse_version("1.0") == (1, 0) and up.parse_version("nonsense") == ()
+    assert up.is_newer("v0.2.10", "0.2.9") and up.is_newer("0.3.0", "0.2.99") and up.is_newer("1.0", "0.9.9")
+    assert not up.is_newer("0.2.0", "0.2.0") and not up.is_newer("0.1.9", "0.2.0") and not up.is_newer("junk", "0.1.0") and not up.is_newer("1.0.0.0", "1.0")
+
+
+def test_the_newest_release_is_found_with_the_token_and_the_installer_is_picked_out(github):
+    rel = up.latest_release("goodtoken", "me/proj", github)
+    assert rel["version"] == "0.3.0" and rel["tag"] == "v0.3.0" and rel["asset"]["name"] == "WantedClip-Setup.exe" and rel["asset"]["size"] == len(BIG)
+    assert "a thing" in rel["notes"] and rel["asset"]["url"].endswith("/assets/1")
+    assert FakeGitHub.seen[0][1] == "Bearer goodtoken"
+    with pytest.raises(up.UpdateError, match="private.*token"):                                          # a private project and no token
+        up.latest_release("", "me/proj", github)
+    with pytest.raises(up.UpdateError, match="did not accept the token"):
+        up.latest_release("wrong", "me/proj", github)
+    FakeGitHub.release["assets"] = [{"name": "other.txt", "state": "uploaded", "size": 5, "url": "x"}]
+    with pytest.raises(up.UpdateError, match="no installer"):                                            # a release whose build has not finished attaching it
+        up.latest_release("goodtoken", "me/proj", github)
+    with pytest.raises(up.UpdateError, match="Could not reach GitHub"):
+        up.latest_release("goodtoken", "me/proj", "http://127.0.0.1:1")
+
+
+def test_the_download_follows_the_redirect_without_the_token_and_checks_the_size(github, tmp_path):
+    rel = up.latest_release("goodtoken", "me/proj", github)
+    seen_progress = []
+    path = up.download(rel["asset"], "goodtoken", tmp_path / "WantedClip-Setup.exe", lambda d, t: seen_progress.append((d, t)))
+    assert path.read_bytes() == BIG and not list(tmp_path.glob("*.part")) and seen_progress[-1][0] == len(BIG)
+    asked = {p: (auth, acc) for p, auth, acc in FakeGitHub.seen}
+    assert asked["/assets/1"] == ("Bearer goodtoken", "application/octet-stream")                         # GitHub gets the token ...
+    assert asked["/blob/abc"][0] is None                                                                 # ... the signed address it redirects to must not
+    short = {"url": f"{github}/blob/short", "size": len(BIG)}
+    with pytest.raises(up.UpdateError, match="not complete"):                                            # half a download is never installed
+        up.download(short, "", tmp_path / "bad.exe")
+    assert not (tmp_path / "bad.exe").exists() and not list(tmp_path.glob("*.part"))
+    with pytest.raises(up.UpdateError, match="bigger than expected"):
+        up.download({"url": github + "/blob/abc", "size": up.MAX_SIZE + 1}, "", tmp_path / "huge.exe")
+
+
+def test_the_updater_checks_installs_and_says_when_the_installer_did_not_take_over(tmp_path):
+    from wantedclip.gui.store import Store
+    store = Store(tmp_path / "home")
+    store.save_settings({"update_token": "tok"})
+    calls = []
+    rel = {"version": "0.3.0", "tag": "v0.3.0", "notes": "n", "asset": {"name": "WantedClip-Setup.exe", "size": len(BIG), "url": "x"}}
+
+    def fetch(token):
+        calls.append(("fetch", token))
+        return rel
+
+    def fetch_file(asset, token, dest, progress):
+        calls.append(("download", token))
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(BIG)
+        progress(1, 2)
+        return dest
+    launched = []
+    u = up.Updater(store, "0.2.0", fetch=fetch, fetch_file=fetch_file, launch=launched.append, can_install=lambda: True, folder=tmp_path / "dl",
+                   sleep=lambda s: None, wait_for_installer=0)
+    assert u.public()["available"] is False and u.public()["token_set"] is True and u.auto() is True
+    state = u.check()
+    assert state["available"] is True and state["version"] == "0.3.0" and state["notes"] == "n" and state["error"] == "" and calls[0] == ("fetch", "tok")
+    u2 = up.Updater(store, "0.3.0", fetch=fetch, can_install=lambda: True)
+    assert u2.check()["available"] is False                                                              # already the newest
+    with pytest.raises(up.UpdateError, match="nothing newer|no newer"):
+        u2.install()
+    u.install()
+    for _ in range(100):                                                                                 # it runs in the background
+        if u.state["phase"] == "idle" and u.state["error"]:
+            break
+        import time
+        time.sleep(0.05)
+    assert ("download", "tok") in calls and launched == [tmp_path / "dl" / "WantedClip-Setup.exe"]
+    assert "did not start the update" in u.state["error"] and u.state["phase"] == "idle"                  # the installer would have ended this app: it did not
+    assert u._busy is False
+    cannot = up.Updater(store, "0.2.0", fetch=fetch, can_install=lambda: False)
+    cannot.check()
+    with pytest.raises(up.UpdateError, match="installed with WantedClip-Setup.exe"):
+        cannot.install()
+    bad = up.Updater(store, "0.2.0", fetch=lambda t: (_ for _ in ()).throw(up.UpdateError("GitHub is down")), can_install=lambda: True)
+    assert bad.check()["error"] == "GitHub is down" and bad.public()["available"] is False
+
+
+def test_only_the_installed_app_can_replace_itself(tmp_path):
+    root = tmp_path / "WantedClip"
+    (root / "python").mkdir(parents=True)
+    (root / "WantedClip.exe").write_bytes(b"MZ")
+    (root / "python" / "python.exe").write_bytes(b"MZ")
+    assert up.can_self_update(root, str(root / "python" / "python.exe"), "win32") is True
+    assert up.can_self_update(root, str(tmp_path / "other" / "python.exe"), "win32") is False             # the zip version runs another Python
+    assert up.can_self_update(root, str(root / "python" / "python.exe"), "linux") is False
+    (root / "WantedClip.exe").unlink()
+    assert up.can_self_update(root, str(root / "python" / "python.exe"), "win32") is False
+
+
+def test_the_installer_is_started_on_its_own_silently_and_out_of_the_apps_job(monkeypatch, tmp_path):
+    got = []
+    monkeypatch.setattr(up.subprocess, "Popen", lambda args, **k: got.append((args, k)))
+    up.launch_installer(tmp_path / "WantedClip-Setup.exe")
+    args, kw = got[0]
+    assert args[1:5] == ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"] and args[5] == f"/LOG={tmp_path / 'setup.log'}"
+    assert kw["creationflags"] == 0x00000008 | 0x00000200 | 0x01000000                                    # detached, its own group, out of the app's job
+    tries = []
+
+    def popen(args, **k):
+        tries.append(k["creationflags"])
+        if k["creationflags"] & 0x01000000:
+            raise OSError("access denied")                                                              # a job that does not allow leaving
+    monkeypatch.setattr(up.subprocess, "Popen", popen)
+    up.launch_installer(tmp_path / "x.exe")
+    assert tries == [0x01000208, 0x00000208]                                                              # then it is tried without
+    from wantedclip import winjob
+    assert winjob.JOB_OBJECT_LIMIT_BREAKAWAY_OK == 0x800 and winjob.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE == 0x2000
+
+
+def test_the_build_can_stand_in_a_newer_release_with_a_local_installer(monkeypatch, tmp_path):
+    exe = tmp_path / "WantedClip-Setup.exe"
+    exe.write_bytes(BIG)
+    assert up.test_release() is None
+    monkeypatch.setenv("WANTEDCLIP_UPDATE_TEST_FILE", str(exe))
+    monkeypatch.setenv("WANTEDCLIP_UPDATE_TEST_VERSION", "99.0.0")
+    rel = up.latest_release("")
+    assert rel["version"] == "99.0.0" and rel["asset"]["size"] == len(BIG) and rel["asset"]["url"].startswith("file:")
+    got = up.download(rel["asset"], "", tmp_path / "dl" / "WantedClip-Setup.exe")
+    assert got.read_bytes() == BIG
+
+
+def test_the_update_endpoints_the_status_and_the_secret_token(api):
+    store = api.app.store
+    api.app.updater.fetch = lambda token: {"version": "9.0.0", "tag": "v9.0.0", "notes": "n", "asset": {"name": "WantedClip-Setup.exe", "size": 5, "url": "x"}}
+    code, st, _ = api.call("GET", "/api/update")
+    assert code == 200 and st["available"] is False and st["current"] and st["can_install"] is False                  # (not the installed app here)
+    code, st, _ = api.call("POST", "/api/update/check", {})
+    assert code == 200 and st["available"] is True and st["version"] == "9.0.0"
+    assert api.call("GET", "/api/status")[1]["update"] == {"available": True, "version": "9.0.0", "phase": "idle"}
+    code, err, _ = api.call("POST", "/api/update/install", {})
+    assert code == 400 and "installed with WantedClip-Setup.exe" in err["error"]
+    # the token: kept, never sent back, never copied into a project
+    assert api.call("POST", "/api/settings", {"update_token": "github_pat_ABC-123 <x>"})[1]["update_token_set"] is True
+    assert store.settings()["update_token"] == "github_pat_ABC-123x"
+    assert "update_token" not in api.call("GET", "/api/settings")[1]
+    from wantedclip.gui.server import clean_options
+    assert "update_token" not in clean_options({}, store.settings())
+    assert api.call("POST", "/api/settings", {"update_auto": False})[1]["update_auto"] is False and api.app.updater.auto() is False
+    assert api.call("POST", "/api/settings", {"update_token": ""})[1]["update_token_set"] is False
+
+
+def test_the_website_version_does_not_update_itself(tmp_path):
+    from wantedclip.gui import server as srv
+    from wantedclip.gui.store import Store
+    assert srv.App(Store(tmp_path / "home"), public=True).updater is None
+
+
+def test_the_installer_restarts_the_app_after_a_silent_update_and_the_page_offers_the_button():
+    iss = (ROOT / "installer" / "WantedClip.iss").read_text(encoding="utf-8")
+    assert 'Flags: nowait skipifnotsilent' in iss and 'Flags: nowait postinstall skipifsilent' in iss
+    js = (ROOT / "wantedclip" / "gui" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "'/api/update/install'" in js and "Update now" in js and "paintUpdate" in js and "GitHub token for updates" in js
+    assert 'id="update-card"' in (ROOT / "wantedclip" / "gui" / "static" / "index.html").read_text(encoding="utf-8")

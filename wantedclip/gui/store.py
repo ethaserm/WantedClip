@@ -24,7 +24,7 @@ DEFAULTS = {
     "autoclip_folder": "", "autoclip_keep": 8, "ignore_certs": False,
     "remote_access": False, "remote_pw": "", "watermark_text": "", "watermark_pos": "top-right",
     "stream_format": {"reframe": "facecam", "title_mode": "hook", "backdrop": "blur"},
-    "groq_key": "",
+    "groq_key": "", "update_token": "", "update_auto": True,
 }
 
 

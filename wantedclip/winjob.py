@@ -11,6 +11,7 @@ import sys
 
 JobObjectExtendedLimitInformation = 9
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x0800            # a program started with CREATE_BREAKAWAY_FROM_JOB may leave the job (the updater's installer must outlive the app)
 _JOBS: list = []                                   # keeps the job alive for as long as the app runs
 
 
@@ -49,7 +50,7 @@ def kill_children_on_exit(kernel32=None, platform: str | None = None) -> bool:
         if not job:
             return False
         info = _Extended()
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK
         if not k.SetInformationJobObject(job, JobObjectExtendedLimitInformation, ctypes.byref(info), ctypes.sizeof(info)):
             return False
         if not k.AssignProcessToJobObject(job, k.GetCurrentProcess()):

@@ -159,6 +159,52 @@ async function refreshStatus() {
   else if (s.groq_key) { dot = 'good'; text = 'Online AI ready (Groq)'; }
   statusChip.replaceChildren(h('span', { class: 'dot ' + dot }), text);
   statusChip.style.cursor = 'pointer';
+  paintUpdate();
+}
+const updateCard = document.getElementById('update-card');
+function paintUpdate() {
+  const u = lastStatus && lastStatus.update;
+  if (!u || !u.available) { updateCard.hidden = true; return; }
+  updateCard.hidden = false;
+  fill(updateCard, h('b', {}, `Version ${u.version} is ready`), h('button', { class: 'btn small primary', onclick: openUpdate }, icon('download', 15), 'Update now'));
+}
+async function openUpdate() {
+  let u;
+  try { u = await api('GET', '/api/update'); } catch (e) { return toast(e.message, true); }
+  let watching = 0;
+  try { watching = ((await api('GET', '/api/streams')).watches || []).filter((w) => ['waiting', 'recording', 'retrying'].includes(w.status)).length; } catch (e) { /* no streams here */ }
+  const body = h('div', {});
+  const m = openModal(body);
+  const close = h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'));
+  const head = (text) => h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'Update WantedClip'), h('div', { class: 'hint' }, text)), close);
+  const showProgress = () => {
+    const bar = h('i'), line = h('div', { class: 'hint' }, 'Starting ...');
+    fill(body, head(`Updating to version ${u.version}`), h('div', { class: 'upbar' }, bar), line,
+      h('div', { class: 'hint' }, 'Keep this page open. WantedClip closes for about a minute while it swaps its files, then opens again by itself. Your projects and clips are not touched.'));
+    let seen = false;
+    const tick = async () => {
+      try {
+        const st = await api('GET', '/api/update');
+        if (st.error) { fill(body, head('The update did not finish'), h('p', {}, st.error), h('button', { class: 'btn', onclick: () => m.close() }, 'Close')); return; }
+        bar.style.width = (st.phase === 'installing' ? 100 : st.pct) + '%';
+        line.textContent = st.phase === 'installing' ? 'Installing ... WantedClip restarts in a moment.' : `Downloading ${st.pct}%`;
+        if (st.phase === 'idle' && st.current === u.version) { location.reload(); return; }
+        seen = true;
+      } catch (e) { line.textContent = seen ? 'Restarting ...' : line.textContent; }       // the app is gone for a moment while it updates
+      try { const s2 = await fetch('/api/status', { headers: { 'X-Token': TOKEN } }); const d = await s2.json(); if (d.version === u.version) { location.reload(); return; } } catch (e) { /* not back yet */ }
+      setTimeout(tick, 2000);
+    };
+    setTimeout(tick, 1500);
+  };
+  const go = h('button', { class: 'btn primary', onclick: async () => {
+    go.disabled = true;
+    try { await api('POST', '/api/update/install', {}); showProgress(); } catch (e) { toast(e.message, true); go.disabled = false; }
+  } }, icon('download', 16), 'Update now');
+  fill(body, head(`Version ${u.version} is ready (you have ${u.current})`),
+    u.notes ? h('p', { class: 'hint', style: { whiteSpace: 'pre-wrap' } }, u.notes.slice(0, 600)) : null,
+    !u.can_install ? h('div', { class: 'err' }, 'This copy cannot update itself because it was not installed with WantedClip-Setup.exe. Download the new installer instead.') : null,
+    watching ? h('div', { class: 'hint', style: { color: 'var(--warn)' } }, `${watching} stream${watching === 1 ? ' is' : 's are'} being recorded. They pause for about a minute and carry on by themselves afterwards (looking back over what they missed, up to about 15 minutes).`) : null,
+    h('div', { class: 'dfoot' }, u.can_install ? go : null, h('button', { class: 'btn ghost', onclick: () => m.close() }, 'Not now')));
 }
 statusChip.addEventListener('click', openSettings);
 settingsBtn.addEventListener('click', openSettings);
@@ -247,6 +293,31 @@ async function openSettings() {
       return h('div', { style: { marginTop: '14px' } }, h('div', { class: 'label' }, 'Watermark: type what it should say'),
         h('div', { class: 'linkrow' }, text, corner, save),
         h('div', { class: 'hint' }, 'It is added to every clip by itself and plays over and over in the corner, so you never place it by hand. Clips you already exported show "Re-export" until you export them again. You can see it in the Editor before you save.'));
+    })(),
+    s.public ? null : (() => {
+      const line = h('div', { class: 'hint' }, `WantedClip version ${s.version || ''}`);
+      const token = h('input', { type: 'password', placeholder: s.update_token_set ? 'Token saved (paste a new one to replace it)' : 'Paste the GitHub token here', autocomplete: 'off', 'aria-label': 'GitHub token for updates' });
+      const saveTok = h('button', { class: 'btn small', onclick: async () => {
+        try { await api('POST', '/api/settings', { update_token: token.value }); token.value = ''; toast('Saved. Press Check now.'); } catch (e) { toast(e.message, true); }
+      } }, 'Save token');
+      const check = h('button', { class: 'btn small primary', onclick: async (e) => {
+        e.target.disabled = true; line.textContent = 'Looking ...';
+        try {
+          const u = await api('POST', '/api/update/check', {});
+          line.textContent = u.error ? u.error : u.available ? `Version ${u.version} is ready: press Update now (bottom left).` : `You have the newest version (${u.current}).`;
+          await refreshStatus();
+        } catch (err) { line.textContent = err.message; }
+        e.target.disabled = false;
+      } }, 'Check now');
+      const auto = toggle('Look for new versions by myself (about every 6 hours)', s.update_auto !== false, (v) => api('POST', '/api/settings', { update_auto: v }).catch((err) => toast(err.message, true)));
+      return h('div', { style: { marginTop: '14px' } }, h('div', { class: 'label' }, 'Updates'), line, h('div', { class: 'linkrow' }, check), auto,
+        h('details', { class: 'more' }, h('summary', {}, 'The project is private, so the app needs a free GitHub token to see new versions'),
+          h('ol', { class: 'hint' },
+            h('li', {}, 'On github.com click your picture (top right), Settings, Developer settings, Personal access tokens, Fine-grained tokens, Generate new token.'),
+            h('li', {}, 'Name it "WantedClip updates". Expiration: 1 year (when it runs out, make a new one). Repository access: Only select repositories, then choose ethaserm/FreeOpusClip.'),
+            h('li', {}, 'Under Permissions, Repository permissions, set Contents to Read-only. Nothing else is needed.'),
+            h('li', {}, 'Press Generate token, copy it (you only see it once) and paste it below.')),
+          h('div', { class: 'linkrow' }, token, saveTok)));
     })(),
     s.public ? null : row('Network certificate problem?', 'If YouTube fails with "CERTIFICATE_VERIFY_FAILED" (some school, work and antivirus networks do this), turn this on: the app then allows YouTube even if this network\'s security certificate can\'t be checked. Only on a network you trust. Restart the app after changing it.',
       toggle('', !!s.ignore_certs, async (v) => { try { await api('POST', '/api/settings', { ignore_certs: v }); toast(v ? 'On. Close the app and start it again.' : 'Off. Close the app and start it again.'); } catch (e) { toast(e.message, true); } })),
