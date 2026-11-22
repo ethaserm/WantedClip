@@ -2,6 +2,8 @@
 import importlib.util
 from pathlib import Path
 
+from test_gui import api  # noqa: F401  (the app fixtures live in test_gui.py)
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -64,3 +66,20 @@ def test_the_build_checks_the_installed_app_and_the_uninstall_on_a_clean_windows
         assert part in steps, part
     text = (ROOT / ".github" / "workflows" / "windows-installer.yml").read_text(encoding="utf-8")
     assert "runs-on: windows-latest" in text and "WantedClip-Setup.exe" in text and "8795" in text and "unins000.exe" in text
+
+
+def test_the_file_picker_uses_the_windows_dialog_first_and_does_not_need_tkinter(api, monkeypatch):
+    import sys
+    from wantedclip.gui import server as srv
+    monkeypatch.setattr(srv.os, "name", "nt")
+    cmds = srv.browse_commands()
+    monkeypatch.undo()
+    assert cmds[0][0] == "powershell.exe" and "-STA" in cmds[0] and cmds[-1][0] == sys.executable                  # PowerShell's dialog first, tkinter after
+    script = cmds[0][-1]
+    assert "OpenFileDialog" in script and "*.mp4;*.mov;*.mkv" in script and "'Choose a video'" in script
+    # the first program that fails gives way to the next; what the first one that works prints is the path
+    monkeypatch.setattr(srv, "browse_commands", lambda: [[sys.executable, "-c", "import sys; sys.exit(3)"], [sys.executable, "-c", "print('C:/Videos/my clip.mp4')"]])
+    code, body, _ = api.call("POST", "/api/browse", {})
+    assert code == 200 and body == {"path": "C:/Videos/my clip.mp4"}
+    monkeypatch.setattr(srv, "browse_commands", lambda: [[sys.executable, "-c", "import sys; sys.exit(3)"]])
+    assert api.call("POST", "/api/browse", {})[0] == 501                                                          # nothing could open: it says to drag the video in

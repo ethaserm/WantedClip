@@ -330,6 +330,32 @@ def clean_stream_format(d) -> dict:
     return out
 
 
+VIDEO_TYPES = "mp4 mov mkv avi webm m4v flv wmv mpg mpeg".split()
+_WINDOWS_PICKER = (
+    "Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+    "$o = New-Object System.Windows.Forms.Form; $o.TopMost = $true; $o.Opacity = 0; $o.ShowInTaskbar = $false; $o.Show(); $o.Activate(); "
+    "$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Choose a video'; "
+    "$d.Filter = 'Videos|" + ";".join("*." + t for t in VIDEO_TYPES) + "|All files|*.*'; "
+    "if ($d.ShowDialog($o) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.FileName }; $o.Close()"
+)
+_TK_PICKER = (
+    "import tkinter as tk\n"
+    "from tkinter import filedialog\n"
+    "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True)\n"
+    "print(filedialog.askopenfilename(title='Choose a video', filetypes=[('Videos', '" + " ".join("*." + t for t in VIDEO_TYPES) + "'), ('All files', '*.*')]))\n"
+)
+
+
+def browse_commands() -> list[list[str]]:
+    """The programs that can show a "choose a video" window here, best first: on Windows its own dialog (through PowerShell, so the app does not
+    depend on Python's tkinter, which a bundled Python may not have), then tkinter."""
+    cmds = []
+    if os.name == "nt":
+        cmds.append(["powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", _WINDOWS_PICKER])
+    cmds.append([sys.executable, "-c", _TK_PICKER])
+    return cmds
+
+
 def _preview_pixels(body: dict) -> int:
     """How tall a preview picture is: small (the gallery), normal, or large (the Editor)."""
     return {"small": 400, "large": 960}.get(body.get("size"), 640)
@@ -714,18 +740,19 @@ class Handler(BaseHTTPRequestHandler):
     def h_browse(self, qs):
         if self.app.public:  # a file picker on the server would be useless to someone on the website
             raise ApiError(501, "No file picker on the website version. Drag your video into the box instead.")
-        code = (
-            "import tkinter as tk\n"
-            "from tkinter import filedialog\n"
-            "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True)\n"
-            "print(filedialog.askopenfilename(title='Choose a video', filetypes=["
-            "('Videos', '*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.flv *.wmv *.mpg *.mpeg'), ('All files', '*.*')]))\n"
-        )
-        try:
-            r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=900,
-                               encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
-        except subprocess.TimeoutExpired:
-            raise ApiError(408, "The file picker was left open too long.")
+        r = None
+        for cmd in browse_commands():
+            try:
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=900, encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+            except subprocess.TimeoutExpired:
+                raise ApiError(408, "The file picker was left open too long.")
+            except OSError:
+                r = None
+                continue
+            if r.returncode == 0 or [ln for ln in r.stdout.splitlines() if ln.strip()]:
+                break
+        if r is None:
+            raise ApiError(501, "Couldn't open the file picker on this computer. Drag your video into the box instead.")
         lines = [ln for ln in r.stdout.splitlines() if ln.strip()]
         if r.returncode != 0 and not lines:
             raise ApiError(501, "Couldn't open the file picker on this computer. Drag your video into the box instead.")

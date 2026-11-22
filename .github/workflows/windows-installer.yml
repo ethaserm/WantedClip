@@ -78,7 +78,7 @@ jobs:
         run: |
           $env:WANTEDCLIP_HOME = "$env:RUNNER_TEMP\home-staged"
           Push-Location stage
-          & .\python\python.exe -c "import cv2, numpy, faster_whisper, yt_dlp, yt_dlp_ejs, tkinter; print('imports ok')"
+          & .\python\python.exe -c "import cv2, numpy, faster_whisper, yt_dlp, yt_dlp_ejs; print('imports ok')"
           if ($LASTEXITCODE -ne 0) { throw "a package is missing" }
           & .\python\python.exe -c "import shutil; from wantedclip import media; print('ffmpeg:', shutil.which('ffmpeg')); assert shutil.which('ffmpeg'), 'ffmpeg not found'; assert media.ffmpeg_has_filter('ass'), 'ffmpeg cannot draw captions'; from wantedclip.gui.ytauth import have_js_runtime; print('js runtime:', have_js_runtime())"
           if ($LASTEXITCODE -ne 0) { throw "the app cannot find ffmpeg" }
