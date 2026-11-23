@@ -232,7 +232,7 @@ jobs:
           Pop-Location
           $started = $false
           foreach ($i in 1..20) { Start-Sleep 1; if (Test-Path "$dir\started.txt") { $started = $true; break } }
-          if (-not $started) { throw "the restart did not run the start script" }
+          if (-not $started) { Get-ChildItem $dir | Out-String | Write-Host; Get-Process | Where-Object { $_.ProcessName -match 'cmd|conhost' } | Out-String | Write-Host; throw "the restart did not run the start script" }
           $said = (Get-Content "$dir\started.txt" -Raw).Trim()
           if ($said -ne "ran with startup") { throw "the start script was run with: $said" }
           $now = Get-Content "$dir\wantedclip\__init__.py" -Raw

@@ -255,11 +255,17 @@ def apply_zip(zip_path: Path, root: Path, run=subprocess.run, python: str | None
 def restart_from_zip(root: Path | None = None) -> None:
     """Start the app again from this folder, in a minimised window of its own, apart from this app: the new copy closes this old one."""
     root = root or Path(__file__).resolve().parent.parent
-    args = ["cmd.exe", "/c", "start", "WantedClip", "/min", str(root / "Start WantedClip.bat"), "startup"]
-    base = 0x00000200                                                      # CREATE_NEW_PROCESS_GROUP
+    args = ["cmd.exe", "/c", str(root / "Start WantedClip.bat"), "startup"]
+    extra = {}
+    if hasattr(subprocess, "STARTUPINFO"):                                 # Windows: a console window of its own, minimised and not stealing focus
+        info = subprocess.STARTUPINFO()
+        info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        info.wShowWindow = 7                                               # SW_SHOWMINNOACTIVE
+        extra["startupinfo"] = info
+    base = 0x00000010 | 0x00000200                                         # CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP
     for flags in (base | 0x01000000, base):                                # first out of the app's job (see winjob.py), then plainly
         try:
-            subprocess.Popen(args, cwd=str(root), creationflags=flags, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.Popen(args, cwd=str(root), creationflags=flags, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **extra)
             return
         except (OSError, ValueError):
             continue

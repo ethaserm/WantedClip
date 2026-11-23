@@ -301,8 +301,8 @@ def test_the_zip_copy_restarts_itself_in_a_window_of_its_own(tmp_path, monkeypat
     monkeypatch.setattr(up.subprocess, "Popen", lambda args, **k: seen.append((args, k)))
     up.restart_from_zip(tmp_path)
     args, kw = seen[0]
-    assert args[:5] == ["cmd.exe", "/c", "start", "WantedClip", "/min"] and args[-2:] == [str(tmp_path / "Start WantedClip.bat"), "startup"] and kw["cwd"] == str(tmp_path)
-    assert kw["creationflags"] & 0x01000000                                                              # out of the app's job, so the new copy is not closed with this one
+    assert args == ["cmd.exe", "/c", str(tmp_path / "Start WantedClip.bat"), "startup"] and kw["cwd"] == str(tmp_path)
+    assert kw["creationflags"] & 0x01000000 and kw["creationflags"] & 0x10                                # out of the app's job (not closed with this one), in a console of its own
 
 
 def test_the_updater_updates_a_copy_from_the_zip_end_to_end(tmp_path):
