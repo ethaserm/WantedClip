@@ -2590,6 +2590,51 @@ def _already_running(port: int) -> bool:
         return False
 
 
+def _running_version(port: int) -> str | None:
+    """The version the WantedClip on this port says it is (its page carries it), "0" for one too old to say, None when nothing answers."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=2) as r:
+            page = r.read(300_000).decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001
+        return None
+    m = re.search(r'data-version="([^"_][^"]*)"', page)
+    return m.group(1) if m else "0"
+
+
+def _stop_running(port: int, wait: float = 12.0) -> bool:
+    """Close the WantedClip that holds this port (Windows). True when nothing answers on the port afterwards."""
+    if os.name != "nt":
+        return False
+    script = (f"Get-NetTCPConnection -LocalPort {int(port)} -State Listen -ErrorAction SilentlyContinue | "
+              "ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }")
+    try:
+        subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    end = time.time() + wait
+    while time.time() < end:
+        if not _already_running(port):
+            return True
+        time.sleep(0.4)
+    return False
+
+
+def _take_over(port: int, log=print) -> bool:
+    """After an update the old copy is easy to forget: it keeps the port, and starting the new one only opens the old one again.
+    A newer WantedClip closes an older one that is still running. True when it did (the port is free), False to keep the old behaviour."""
+    old = _running_version(port)
+    if old is None:
+        return False
+    if not updater_mod.is_newer(__version__, old):
+        return False
+    log(f"An older WantedClip (version {old if old != '0' else 'unknown'}) is still running. Closing it so version {__version__} can start...")
+    if _stop_running(port):
+        time.sleep(1.0)
+        return True
+    log("Could not close it by itself. Close its window (or restart the computer) and start WantedClip again.")
+    return False
+
+
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
@@ -2790,7 +2835,7 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit("Refusing to start on a public address without a password.\n"
                  "Set the APP_PASSWORD environment variable (on Hugging Face: Settings > Secrets), then try again.")
 
-    if local and _already_running(args.port):
+    if local and _already_running(args.port) and not _take_over(args.port):
         print("WantedClip is already running; opening it in your browser.")
         if not args.no_browser:
             webbrowser.open(f"http://127.0.0.1:{args.port}/")

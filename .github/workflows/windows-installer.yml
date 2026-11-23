@@ -90,6 +90,44 @@ jobs:
           if (-not $up) { throw "the staged app did not answer on port 8795" }
           Write-Host "the staged app answers"
 
+      - name: A newer copy closes an older one that is still running
+        timeout-minutes: 5
+        run: |
+          $env:WANTEDCLIP_HOME = "$env:RUNNER_TEMP\home-takeover"
+          Push-Location stage
+          # a stand-in for an old copy that was left running: it answers like WantedClip on port 8795 and says it is version 0.0.1
+          $fake = @'
+          import http.server
+          class H(http.server.BaseHTTPRequestHandler):
+              def do_GET(self):
+                  body = b"wantedclip" if self.path == "/ping" else b'<body data-token="x" data-version="0.0.1">'
+                  self.send_response(200)
+                  self.end_headers()
+                  self.wfile.write(body)
+              def log_message(self, *a):
+                  pass
+          http.server.ThreadingHTTPServer(("127.0.0.1", 8795), H).serve_forever()
+          '@
+          Set-Content -Path "$env:RUNNER_TEMP\old_copy.py" -Value $fake
+          $old = Start-Process -FilePath .\python\python.exe -ArgumentList "$env:RUNNER_TEMP\old_copy.py" -PassThru -WindowStyle Hidden
+          $ready = $false
+          foreach ($i in 1..20) { Start-Sleep 1; try { if ((Invoke-WebRequest http://127.0.0.1:8795/ping -UseBasicParsing -TimeoutSec 3).Content -eq 'wantedclip') { $ready = $true; break } } catch { } }
+          if (-not $ready) { Stop-Process -Id $old.Id -Force -ErrorAction SilentlyContinue; throw "the stand-in for the old copy did not start" }
+          $version = (& .\python\python.exe -c "from wantedclip import __version__; print(__version__)").Trim()
+          $new = Start-Process -FilePath .\python\python.exe -ArgumentList '-m','wantedclip.gui','--no-browser','--port','8795' -PassThru -WindowStyle Hidden
+          $took = $false
+          foreach ($i in 1..60) {
+            Start-Sleep 1
+            try { if ((Invoke-WebRequest http://127.0.0.1:8795/ -UseBasicParsing -TimeoutSec 3).Content -match "data-version=`"$([regex]::Escape($version))`"") { $took = $true; break } } catch { }
+          }
+          $oldGone = $old.HasExited
+          Stop-Process -Id $new.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $old.Id -Force -ErrorAction SilentlyContinue
+          Pop-Location
+          if (-not $took) { throw "the new copy did not take over from the old one" }
+          if (-not $oldGone) { throw "the old copy is still running" }
+          Write-Host "the new copy (version $version) closed the old one and took its place"
+
       - name: Make the installer
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"

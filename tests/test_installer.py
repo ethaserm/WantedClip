@@ -66,7 +66,7 @@ def test_the_build_checks_the_installed_app_and_the_uninstall_on_a_clean_windows
     import yaml
     wf = yaml.safe_load((ROOT / ".github" / "workflows" / "windows-installer.yml").read_text(encoding="utf-8"))
     steps = " ".join(s.get("name", "") for s in wf["jobs"]["build"]["steps"])
-    for part in ("Python", "ffmpeg", "launcher", "installer", "Install it, start it, uninstall it", "Check the staged app runs"):
+    for part in ("Python", "ffmpeg", "launcher", "installer", "Install it, start it, uninstall it", "Check the staged app runs", "closes an older one that is still running"):
         assert part in steps, part
     text = (ROOT / ".github" / "workflows" / "windows-installer.yml").read_text(encoding="utf-8")
     assert "runs-on: windows-latest" in text and "WantedClip-Setup.exe" in text and "8795" in text and "unins000.exe" in text
@@ -108,3 +108,71 @@ def test_the_app_leaves_the_browser_to_the_launcher_when_it_is_told_to(monkeypat
     monkeypatch.setenv("WANTEDCLIP_NO_BROWSER", "1")                  # run by WantedClip.exe: that opens the page
     srv.main(["--port", "8795"])
     assert opened == []
+
+
+def test_a_newer_copy_closes_an_older_one_that_is_still_running(monkeypatch):
+    from wantedclip import __version__
+    from wantedclip.gui import server as srv
+    said, stopped = [], []
+    monkeypatch.setattr(srv, "_stop_running", lambda port: stopped.append(port) or True)
+    monkeypatch.setattr(srv.time, "sleep", lambda s: None)
+    monkeypatch.setattr(srv, "_running_version", lambda port: "0.1.0")
+    assert srv._take_over(8795, said.append) is True and stopped == [8795] and "0.1.0" in said[0] and __version__ in said[0]    # older: closed
+    stopped.clear()
+    for same_or_newer in (__version__, "99.0.0"):
+        monkeypatch.setattr(srv, "_running_version", lambda port, v=same_or_newer: v)
+        assert srv._take_over(8795, said.append) is False and stopped == []                                                  # same or newer: left alone
+    monkeypatch.setattr(srv, "_running_version", lambda port: "0")                                                           # too old to say what it is
+    assert srv._take_over(8795, said.append) is True
+    monkeypatch.setattr(srv, "_running_version", lambda port: None)                                                          # nothing answers
+    assert srv._take_over(8795, said.append) is False
+    monkeypatch.setattr(srv, "_running_version", lambda port: "0.1.0")
+    monkeypatch.setattr(srv, "_stop_running", lambda port: False)                                                            # it would not close
+    assert srv._take_over(8795, said.append) is False and "Close its window" in said[-1]
+
+
+def test_the_version_of_the_running_copy_is_read_from_its_page(monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from wantedclip.gui import server as srv
+
+    class Page(BaseHTTPRequestHandler):
+        body = b'<body data-token="abc" data-version="0.2.0">'
+
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(self.body)
+
+        def log_message(self, *a):
+            pass
+    httpd = HTTPServer(("127.0.0.1", 0), Page)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    port = httpd.server_address[1]
+    assert srv._running_version(port) == "0.2.0"
+    Page.body = b"<html>an old page that says nothing about its version</html>"
+    assert srv._running_version(port) == "0"                                                                                 # older than versions that say
+    httpd.shutdown()
+    assert srv._running_version(port) is None                                                                                # nothing there
+
+
+def test_starting_when_an_older_copy_runs_replaces_it_instead_of_opening_it(monkeypatch, tmp_path):
+    from wantedclip.gui import server as srv
+    opened = []
+    monkeypatch.setenv("WANTEDCLIP_HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("WANTEDCLIP_NO_BROWSER", raising=False)
+    monkeypatch.setattr(srv.webbrowser, "open", lambda url: opened.append(url) or True)
+    monkeypatch.setattr(srv, "_already_running", lambda port: True)
+    monkeypatch.setattr(srv, "_take_over", lambda port, log=print: True)                     # the old one was closed
+
+    class Started(Exception):
+        pass
+
+    def fake_server(*a, **k):
+        raise Started()
+    monkeypatch.setattr(srv, "make_server", fake_server)
+    try:
+        srv.main(["--port", "8795"])
+    except (Started, SystemExit):
+        pass
+    assert opened == []                                                                      # it went on to start its own server, it did not open the old one
