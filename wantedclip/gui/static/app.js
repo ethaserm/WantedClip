@@ -139,6 +139,26 @@ function sendSong(file, onProgress) {                 // an upload that reports 
     x.send(file);
   });
 }
+/* Songs or videos from this computer, chosen in Windows' own window (the browser's picker can freeze on a long list of file types, and nothing needs to be uploaded:
+   the app reads the files where they are). `fallback` is used when there is no such window here. */
+async function addSongsFromComputer(say, fallback) {
+  const tell = say || ((text, state) => { if (state !== 'busy' && state !== 'idle') toast(text, state === 'bad'); });
+  let r;
+  try { tell('Choose the songs or videos in the window that opens (it may be behind this one)...', 'busy', 0); r = await api('POST', '/api/browse?kind=music', {}); }
+  catch (e) {
+    if (fallback && /file picker/i.test(e.message)) { tell('', 'idle'); fallback(); return { brand: null, added: [], failed: 0 }; }
+    tell(e.message, 'bad'); return { brand: null, added: [], failed: 1 };
+  }
+  const paths = (r && r.paths) || [];
+  if (!paths.length) { tell('', 'idle'); return { brand: null, added: [], failed: 0 }; }
+  tell(`Adding ${paths.length === 1 ? 'the song' : paths.length + ' songs'}... (the sound of a long video takes a minute)`, 'busy', 1);
+  try {
+    const d = await api('POST', '/api/music/from-paths', { paths });
+    const ids = d.added_ids || [], bad = d.problems || [];
+    tell(`${ids.length === 1 ? 'Song added' : ids.length + ' songs added'}. ${bad.length ? 'Not added: ' + bad.join(' ') : 'They are in the list below.'}`, bad.length ? 'bad' : 'done');
+    return { brand: d, added: ids, failed: bad.length };
+  } catch (e) { tell(e.message, 'bad'); return { brand: null, added: [], failed: 1 }; }
+}
 /* `say(text, state, fraction)` shows what is happening (state: busy, done, bad); without it, pop-up messages are used */
 async function uploadSongFiles(files, say) {
   const tell = say || ((text, state, frac) => { if (state !== 'busy' || !frac || frac >= 1) toast(text, state === 'bad'); });      // pop-ups: not on every step of the progress
@@ -235,7 +255,7 @@ async function openUpdate() {
   } }, icon('download', 16), 'Update now');
   fill(body, head(`Version ${u.version} is ready (you have ${u.current})`),
     u.notes ? h('p', { class: 'hint', style: { whiteSpace: 'pre-wrap' } }, u.notes.slice(0, 600)) : null,
-    !u.can_install ? h('div', { class: 'err' }, 'This copy cannot update itself because it was not installed with WantedClip-Setup.exe. Download the new installer instead.') : null,
+    !u.can_install ? h('div', { class: 'err' }, 'This copy cannot update itself here (it needs Windows, and to be installed with WantedClip-Setup.exe or unpacked from the WantedClip zip). Download the new version instead.') : null,
     watching ? h('div', { class: 'hint', style: { color: 'var(--warn)' } }, `${watching} stream${watching === 1 ? ' is' : 's are'} being recorded. They pause for about a minute and carry on by themselves afterwards (looking back over what they missed, up to about 15 minutes).`) : null,
     h('div', { class: 'dfoot' }, u.can_install ? go : null, h('button', { class: 'btn ghost', onclick: () => m.close() }, 'Not now')));
 }
@@ -349,8 +369,8 @@ async function openSettings() {
           h('ol', { class: 'hint' },
             h('li', {}, 'On github.com click your picture (top right), Settings, Developer settings, Personal access tokens, Fine-grained tokens, Generate new token.'),
             h('li', {}, 'Name it "WantedClip updates". Expiration: 1 year (when it runs out, make a new one). Repository access: Only select repositories, then choose ethaserm/FreeOpusClip.'),
-            h('li', {}, 'Under Permissions, Repository permissions, set Contents to Read-only. Nothing else is needed.'),
-            h('li', {}, 'Press Generate token, copy it (you only see it once) and paste it below.')),
+            h('li', {}, 'Under Permissions press the + Add permissions button, tick Contents, and make sure it says Read-only. Nothing else is needed.'),
+            h('li', {}, 'Press Generate token, copy it (you only see it once) and paste it below. For a friend, make another token the same way (name it after them) and give them that one, never yours: you can cancel it on GitHub any time.')),
           h('div', { class: 'linkrow' }, token, saveTok)));
     })(),
     s.public ? null : row('Network certificate problem?', 'If YouTube fails with "CERTIFICATE_VERIFY_FAILED" (some school, work and antivirus networks do this), turn this on: the app then allows YouTube even if this network\'s security certificate can\'t be checked. Only on a network you trust. Restart the app after changing it.',
@@ -618,7 +638,7 @@ function homeView() {
       h('p', {}, isPublic() ? 'Drop in a video and get short, captioned clips ready to post.' : 'Free and private. Everything runs on your own computer.')),
     createSlot, projSlot);
   let timer = null, dead = false;
-  const fileInput = h('input', { type: 'file', accept: 'video/*,.mkv,.avi,.mov', hidden: true });
+  const fileInput = h('input', { type: 'file', accept: '.mp4,.mov,.mkv,.avi,.webm,.m4v', hidden: true });
   root.append(fileInput);  // must be in the page for some browsers to open it
 
   async function pickFile(file) {
@@ -1208,7 +1228,7 @@ function projectView(pid) {
           picker('Ending', ENDINGS, endingOf(e.ending), 'ending'),
           picker('Original sound', SOUNDS, e.sound || 'keep', 'sound'))),
         h('div', { class: 'trow' }, (() => {
-          const file = h('input', { type: 'file', multiple: true, accept: 'audio/*,video/*,.mp3,.m4a,.wav,.ogg,.flac,.aac,.mp4,.mkv,.mov,.webm', style: { display: 'none' } });
+          const file = h('input', { type: 'file', multiple: true, accept: '.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus,.mp4,.mkv,.mov,.webm', style: { display: 'none' } });
           file.addEventListener('change', async () => {
             const files = [...file.files]; file.value = '';
             if (!files.length) return;
@@ -1244,7 +1264,13 @@ function projectView(pid) {
           autoSel.addEventListener('change', () => post({ auto_music: autoSel.value }));
           audio.auto = autoSel;
           return h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Audio'), normTog, musTog, audio.song, audio.play, audio.def, audio.remove, audio.none,
-            h('button', { class: 'btn small', title: 'Add songs from your computer: sound files, or videos (their whole sound is taken out). Pick as many as you like.', onclick: () => file.click() }, icon('upload', 14), 'Add songs'),
+            h('button', { class: 'btn small', title: 'Add songs from your computer: sound files, or videos (their whole sound is taken out). Pick as many as you like.', onclick: async () => {
+              if (isPublic()) { file.click(); return; }
+              const r = await addSongsFromComputer(null, () => file.click());
+              if (!r.brand) return;
+              brand = r.brand; stopSong(); syncAudio();
+              await post({ music_track: r.added[r.added.length - 1], music: true });
+            } }, icon('upload', 14), 'Add songs'),
             file, volSel, autoSel);
         })()),
         h('div', { class: 'trow end' },
@@ -1668,7 +1694,7 @@ function projectView(pid) {
       fill(sfxSel, sfxInfo.library.map((x) => h('option', { value: x.name }, x.label)), sfxInfo.custom.map((f) => h('option', { value: 'custom:' + f }, 'Mine: ' + f)));
       if (keep) sfxSel.value = keep;
     };
-    const sfxFile = h('input', { type: 'file', accept: 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac', style: { display: 'none' } });
+    const sfxFile = h('input', { type: 'file', accept: '.mp3,.wav,.m4a,.aac,.ogg,.flac', style: { display: 'none' } });
     sfxFile.addEventListener('change', async () => {
       const f = sfxFile.files[0]; sfxFile.value = '';
       if (!f) return;
@@ -3078,10 +3104,11 @@ function musicView() {
   const root = h('div', { class: 'page' });
   const mine = h('div', { class: 'songgrid' }), built = h('div', { class: 'songgrid' });
   let dead = false, info = { songs: [] };
-  const file = h('input', { type: 'file', multiple: true, accept: 'audio/*,video/*,.mp3,.m4a,.wav,.ogg,.flac,.aac,.mp4,.mkv,.mov,.webm', style: { display: 'none' } });
+  const file = h('input', { type: 'file', multiple: true, accept: '.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus,.mp4,.mkv,.mov,.webm', style: { display: 'none' } });
   const bar = h('i'), statusText = h('span'), status = h('div', { class: 'upstatus', hidden: true, role: 'status' }, statusText, h('div', { class: 'upbar2' }, bar));
   const say = (text, state, frac) => {
     if (dead) return;
+    if (state === 'idle') { status.hidden = true; return; }
     status.hidden = false; status.className = 'upstatus ' + (state || '');
     statusText.textContent = text; bar.style.width = state === 'busy' ? Math.round((frac || 0) * 100) + '%' : '0';
     status.querySelector('.upbar2').style.display = state === 'busy' ? '' : 'none';
@@ -3092,6 +3119,44 @@ function musicView() {
     if (r.brand && !dead) { info = r.brand; paint(); }
   };
   file.addEventListener('change', () => { const files = [...file.files]; file.value = ''; take(files); });
+  const choose = async () => {
+    if (isPublic()) { file.click(); return; }
+    const r = await addSongsFromComputer(say, () => file.click());
+    if (r.brand && !dead) { info = r.brand; paint(); }
+  };
+  const SONG_LINKS = ['https://www.youtube.com/watch?v=9wCfNFmpL1s', 'https://www.youtube.com/watch?v=9E6b3swbnWg'];
+  const yt = (() => {                                       // songs from YouTube: only the sound is taken, on this computer
+    const input = h('input', { type: 'text', placeholder: 'Paste a YouTube link, or type a song name', 'aria-label': 'YouTube link or song name' });
+    const results = h('div', { class: 'ytresults' });
+    const addLink = async (url, label) => {
+      say(`Getting ${label} from YouTube... (a few seconds)`, 'busy', 1);
+      try { info = await api('POST', '/api/music/from-link', { url }); paint(); say(`Added ${label}. It is in My songs.`, 'done'); }
+      catch (e) { say(e.message, 'bad'); }
+    };
+    const find = async (q) => {
+      const text = String(q === undefined ? input.value : q).trim();
+      if (!text) return;
+      input.value = text; fill(results, h('div', { class: 'hint' }, 'Looking...'));
+      try {
+        const r = await api('POST', '/api/music/search', { q: text });
+        fill(results, r.results.length ? r.results.map((x) => h('div', { class: 'ytrow' },
+          h('div', { class: 'ytinfo' }, h('b', {}, x.title), h('small', {}, [x.channel, x.seconds ? fmtDur(x.seconds) : ''].filter(Boolean).join(' · '))),
+          h('a', { class: 'btn small ghost', href: x.url, target: '_blank', rel: 'noopener', title: 'Listen to it on YouTube first' }, 'Listen'),
+          h('button', { class: 'btn small primary', onclick: () => addLink(x.url, x.title) }, 'Add')))
+          : h('div', { class: 'hint' }, 'Nothing found. Try other words.'));
+      } catch (e) { fill(results, h('div', { class: 'hint warn' }, e.message)); }
+    };
+    input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') find(); });
+    const chip = (label, fn) => h('button', { type: 'button', class: 'chip-b', onclick: fn }, label);
+    return h('div', { class: 'card ytcard' },
+      h('h3', { class: 'cardh' }, 'Add from YouTube'),
+      h('div', { class: 'hint' }, 'The app takes just the sound, on your computer.'),
+      h('div', { class: 'ytbar' }, input, h('button', { class: 'btn primary', onclick: () => find() }, icon('search', 16), 'Find')),
+      h('div', { class: 'chips ytchips' },
+        chip('Add QKThr', () => addLink(SONG_LINKS[0], 'QKThr')), chip('Add my second song', () => addLink(SONG_LINKS[1], 'your second song')),
+        ...['gta 6 edit sound', 'phonk', 'viral sound'].map((q) => chip('Find: ' + q, () => find(q)))),
+      results);
+  })();
   root.addEventListener('dragover', (e) => { e.preventDefault(); root.classList.add('dropping'); });
   root.addEventListener('dragleave', (e) => { if (e.target === root) root.classList.remove('dropping'); });
   root.addEventListener('drop', (e) => { e.preventDefault(); root.classList.remove('dropping'); take([...(e.dataTransfer ? e.dataTransfer.files : [])]); });
@@ -3115,8 +3180,8 @@ function musicView() {
   root.addEventListener('play', (ev) => { root.querySelectorAll('audio').forEach((a) => { if (a !== ev.target) a.pause(); }); }, true);
   root.append(
     h('div', { class: 'dash-head' }, h('div', {}, h('h1', {}, 'Music'), h('p', { class: 'hint' }, 'Play a song to hear it. Pick one for each project in the Editor. Add sound files or videos (or drop them on this page): a video\'s sound is taken out.')),
-      h('button', { class: 'btn primary', onclick: () => file.click() }, icon('upload', 16), 'Add songs'), file),
-    status,
+      h('button', { class: 'btn primary', onclick: choose }, icon('upload', 16), 'Add songs'), file),
+    status, yt,
     h('h2', { class: 'sechead' }, 'My songs'), mine,
     h('h2', { class: 'sechead' }, 'Built-in music'), h('p', { class: 'hint songnote' }, 'Made by the app, so nobody can claim it.'), built,
     h('p', { class: 'hint songnote' }, 'Songs by other artists can get a video muted or claimed on YouTube. Free ones: YouTube Studio, Audio library.'));

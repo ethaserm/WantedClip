@@ -19,6 +19,7 @@ import socket
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -42,6 +43,7 @@ from ..presets import output_size
 from ..preview import render_preview
 from .. import preview as preview_mod
 from .. import notes, ytupload
+from . import musicfetch
 from .. import updater as updater_mod
 from ..posttext import PLATFORMS, clean_description, clean_hashtags, clean_tags, clean_title, rule_based_post, write_post_text_with_fallbacks, FALLBACK_MODELS
 from ..titles import clip_text, make_hook, make_title, polish_text
@@ -356,13 +358,32 @@ _TK_PICKER = (
 )
 
 
-def browse_commands() -> list[list[str]]:
-    """The programs that can show a "choose a video" window here, best first: on Windows its own dialog (through PowerShell, so the app does not
-    depend on Python's tkinter, which a bundled Python may not have), then tkinter."""
+MUSIC_PICK_TYPES = "mp3 m4a aac wav ogg flac opus mp4 mkv mov webm m4v avi".split()
+_WINDOWS_MUSIC_PICKER = (
+    "Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+    "$o = New-Object System.Windows.Forms.Form; $o.TopMost = $true; $o.Opacity = 0; $o.ShowInTaskbar = $false; $o.Show(); $o.Activate(); "
+    "$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Choose songs or videos'; $d.Multiselect = $true; "
+    "$d.Filter = 'Songs and videos|" + ";".join("*." + t for t in MUSIC_PICK_TYPES) + "|All files|*.*'; "
+    "if ($d.ShowDialog($o) -eq [System.Windows.Forms.DialogResult]::OK) { $d.FileNames | ForEach-Object { Write-Output $_ } }; $o.Close()"
+)
+_TK_MUSIC_PICKER = (
+    "import tkinter as tk\n"
+    "from tkinter import filedialog\n"
+    "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True)\n"
+    "for f in filedialog.askopenfilenames(title='Choose songs or videos', filetypes=[('Songs and videos', '" + " ".join("*." + t for t in MUSIC_PICK_TYPES) + "'), ('All files', '*.*')]):\n"
+    "    print(f)\n"
+)
+
+
+def browse_commands(kind: str = "video") -> list[list[str]]:
+    """The programs that can show a "choose a video" (or "choose songs") window here, best first: on Windows its own dialog (through
+    PowerShell, so the app does not depend on Python's tkinter, which a bundled Python may not have, and the browser's own picker, which can
+    freeze on a long list of file types, is not needed), then tkinter."""
+    music = kind == "music"
     cmds = []
     if os.name == "nt":
-        cmds.append(["powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", _WINDOWS_PICKER])
-    cmds.append([sys.executable, "-c", _TK_PICKER])
+        cmds.append(["powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", _WINDOWS_MUSIC_PICKER if music else _WINDOWS_PICKER])
+    cmds.append([sys.executable, "-c", _TK_MUSIC_PICKER if music else _TK_PICKER])
     return cmds
 
 
@@ -778,7 +799,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.app.public:  # a file picker on the server would be useless to someone on the website
             raise ApiError(501, "No file picker on the website version. Drag your video into the box instead.")
         r = None
-        for cmd in browse_commands():
+        kind = (qs.get("kind") or ["video"])[0]
+        for cmd in browse_commands("music" if kind == "music" else "video"):
             try:
                 r = subprocess.run(cmd, capture_output=True, text=True, timeout=900, encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
             except subprocess.TimeoutExpired:
@@ -793,6 +815,9 @@ class Handler(BaseHTTPRequestHandler):
         lines = [ln for ln in r.stdout.splitlines() if ln.strip()]
         if r.returncode != 0 and not lines:
             raise ApiError(501, "Couldn't open the file picker on this computer. Drag your video into the box instead.")
+        if kind == "music":
+            self._json({"paths": [ln.strip() for ln in lines if ln.strip()]})
+            return
         self._json({"path": lines[-1].strip() if lines else ""})
 
     def h_upload(self, qs):
@@ -988,6 +1013,53 @@ class Handler(BaseHTTPRequestHandler):
             tmp.unlink(missing_ok=True)
             raise ApiError(400, "The upload was cut off. Try again.")
         entry = self._new_song(tmp, name, video=video)
+        self._json({**self._brand_info(), "added": entry["id"]}, 201)
+
+    def h_music_from_paths(self, qs):
+        """Add songs (or the sound of videos) straight from files on this computer: nothing is uploaded, the app reads them where they are."""
+        self._local_only()
+        if self.app.public:
+            raise ApiError(501, "Adding from a folder is only available in the version on your own computer.")
+        added, problems = [], []
+        for raw in (self._body().get("paths") or [])[:40]:
+            f = Path(str(raw).strip().strip('"'))
+            ext = f.suffix.lower()
+            if not f.is_absolute() or not f.is_file():
+                problems.append(f"{f.name or raw}: the file was not found.")
+            elif ext not in MUSIC_TYPES and ext not in SOUND_FROM_VIDEO:
+                problems.append(f"{f.name}: use a sound file (mp3, m4a, wav, ogg, flac, aac) or a video (mp4, mkv, mov, webm).")
+            else:
+                try:
+                    added.append(self._new_song(f, f.name, video=ext in SOUND_FROM_VIDEO, keep_source=True)["id"])
+                except ApiError as e:
+                    problems.append(f"{f.name}: {e}")
+        if not added:
+            raise ApiError(400, " ".join(problems) or "Nothing was added.")
+        self._json({**self._brand_info(), "added": added[-1], "added_ids": added, "problems": problems}, 201)
+
+    def h_music_search(self, qs):
+        """Look for a song on YouTube by its name (or look up a pasted link): the results are listed, nothing is downloaded yet."""
+        self._local_only()
+        try:
+            self._json({"results": musicfetch.search(self.app.store, str(self._body().get("q") or ""))})
+        except musicfetch.MusicFetchError as e:
+            raise ApiError(400, str(e))
+
+    def h_music_from_link(self, qs):
+        """Take the sound of a YouTube video into the music library (downloaded here, on this computer)."""
+        self._local_only()
+        url = str(self._body().get("url") or "").strip()
+        store = self.app.store
+        store.brand_dir.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix="yt_", dir=store.brand_dir))
+        try:
+            try:
+                f, title = musicfetch.fetch_audio(store, url, work)
+            except musicfetch.MusicFetchError as e:
+                raise ApiError(400, str(e))
+            entry = self._new_song(f, (re.sub(r"\s+", " ", re.sub(r"[^\w.\-\[\] ]+", " ", title)).strip() or "song") + ".mp3", video=False)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
         self._json({**self._brand_info(), "added": entry["id"]}, 201)
 
     def h_download_music(self, qs, did):
@@ -2539,6 +2611,9 @@ ROUTES = [
     ("POST", re.compile(r"/api/editor/apply"), Handler.h_editor_apply),
     ("GET", re.compile(r"/api/brand"), Handler.h_brand_get),
     ("POST", re.compile(rf"/api/downloads/{PID}/music"), Handler.h_download_music),
+    ("POST", re.compile(r"/api/music/from-paths"), Handler.h_music_from_paths),
+    ("POST", re.compile(r"/api/music/search"), Handler.h_music_search),
+    ("POST", re.compile(r"/api/music/from-link"), Handler.h_music_from_link),
     ("POST", re.compile(r"/api/music/default"), Handler.h_music_default),
     ("POST", re.compile(r"/api/music"), Handler.h_music_post),
     ("DELETE", re.compile(r"/api/music"), Handler.h_music_delete),

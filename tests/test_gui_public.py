@@ -218,7 +218,7 @@ def test_default_export_size_can_be_set_by_the_environment(tmp_path, monkeypatch
 # ---------------------------------------------------------------- the newer features are locked down too
 
 NEW_ROUTES = [
-    ("GET", "/api/brand"), ("GET", "/api/brand/logo"), ("POST", "/api/music?name=a.mp3"), ("DELETE", "/api/music"), ("POST", "/api/music/default?id=s1"), ("GET", "/media/music/s1"),
+    ("GET", "/api/brand"), ("GET", "/api/brand/logo"), ("POST", "/api/music?name=a.mp3"), ("DELETE", "/api/music"), ("POST", "/api/music/default?id=s1"), ("POST", "/api/music/from-paths"), ("POST", "/api/music/search"), ("POST", "/api/music/from-link"), ("GET", "/media/music/s1"),
     ("POST", "/api/logo?name=a.png"), ("DELETE", "/api/logo"), ("POST", "/api/looks"), ("DELETE", "/api/looks?name=x"),
     ("POST", "/api/projects/0123456789/apply-look"), ("POST", "/api/projects/0123456789/search"),
     ("POST", "/api/projects/0123456789/find-more"), ("POST", "/api/projects/0123456789/post-text"),

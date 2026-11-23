@@ -1,5 +1,6 @@
 """The song library: add several songs, pick one per project, a default for the rest, remove, and play a preview."""
 import subprocess
+from pathlib import Path
 
 from test_gui import api, create, video  # noqa: F401  (the fixtures live in test_gui.py)
 
@@ -211,3 +212,96 @@ def test_a_finished_download_can_become_a_song_and_stays_a_download(api, tmp_pat
     assert code == 201 and mine(body)[0]["name"] == "T.mp3"
     assert (folder / f.name).is_file()                                                                  # the download itself is still there
     assert api.call("POST", "/api/downloads/bbbbbbbbbb/music", {})[0] == 404
+
+
+def test_songs_can_be_added_straight_from_files_on_this_computer(api, tmp_path):
+    song = tmp_path / "mine.mp3"
+    song.write_bytes(tone(tmp_path, "mine.mp3", secs=8, hz=300))
+    video = video_with_sound(tmp_path, "Clip [abc123xyz].mp4")
+    (tmp_path / "notes.docx").write_bytes(b"hello")
+    code, body, _ = api.call("POST", "/api/music/from-paths", {"paths": [str(song), str(video), str(tmp_path / "gone.mp3"), str(tmp_path / "notes.docx"), "relative.mp3"]})
+    assert code == 201 and [x["name"] for x in mine(body)] == ["mine.mp3", "Clip.mp3"]
+    assert len(body["added_ids"]) == 2 and len(body["problems"]) == 3 and "was not found" in body["problems"][0] and "use a sound file" in body["problems"][1]
+    assert song.is_file() and video.is_file()                                                       # nothing was moved or deleted: the app only reads them
+    code, body, _ = api.call("POST", "/api/music/from-paths", {"paths": [str(tmp_path / "gone.mp3")]})
+    assert code == 400 and "was not found" in body["error"]
+    assert api.call("POST", "/api/music/from-paths", {})[0] == 400
+
+
+def test_the_song_window_lists_several_files_and_is_not_the_browsers_picker(api, monkeypatch):
+    import sys
+    from wantedclip.gui import server as srv
+    monkeypatch.setattr(srv.os, "name", "nt")
+    cmds = srv.browse_commands("music")
+    monkeypatch.undo()
+    script = cmds[0][-1]
+    assert cmds[0][0] == "powershell.exe" and "Multiselect = $true" in script and "Songs and videos" in script and "*.mp3" in script and "*.mp4" in script
+    assert "Choose a video" not in script and cmds[-1][0] == sys.executable and "askopenfilenames" in cmds[-1][-1]
+    assert "Choose a video" in srv.browse_commands("video")[0][-1] or sys.platform != "win32"
+    monkeypatch.setattr(srv, "browse_commands", lambda kind="video": [[sys.executable, "-c", "print('C:/a/one.mp3'); print('C:/a/two.mp4')"]])
+    assert api.call("POST", "/api/browse?kind=music", {})[1] == {"paths": ["C:/a/one.mp3", "C:/a/two.mp4"]}
+
+
+class FakeTube:
+    """A stand-in for yt-dlp: a search, a lookup, and a download that writes a real mp3."""
+    seen = []
+
+    def __init__(self, opts):
+        self.opts = opts
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def extract_info(self, url, download=True):
+        FakeTube.seen.append((url, download, (self.opts.get("extractor_args") or {}).get("youtube", {}).get("player_client")))
+        if url.startswith("ytsearch"):
+            return {"entries": [{"id": "aaaaaaaaaaa", "title": "Viral Phonk", "channel": "Some Channel", "duration": 150}, None, {"id": "bbbbbbbbbbb", "title": "Second", "uploader": "Other", "duration": None}]}
+        if "toolong" in url:
+            return {"id": "toolong", "title": "Ten hours", "duration": 36000}
+        info = {"id": "9wCfNFmpL1s", "title": "QKThr (official)", "duration": 90}
+        if download:
+            if FakeTube.fail403 and not (self.opts.get("extractor_args") or {}).get("youtube"):
+                raise RuntimeError("unable to download video data: HTTP Error 403: Forbidden")
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=500:duration=8", str(Path(self.opts["outtmpl"]).parent / "9wCfNFmpL1s.mp3")], check=True)
+        return info
+    fail403 = False
+
+
+def fake_tube(monkeypatch):
+    import sys
+    import types
+    FakeTube.seen, FakeTube.fail403 = [], False
+    module = types.ModuleType("yt_dlp")
+    module.YoutubeDL = FakeTube
+    module.utils = types.SimpleNamespace(DownloadError=RuntimeError)
+    monkeypatch.setitem(sys.modules, "yt_dlp", module)
+
+
+def test_a_song_can_be_found_on_youtube_by_name_or_link_and_added(api, monkeypatch):
+    fake_tube(monkeypatch)
+    code, body, _ = api.call("POST", "/api/music/search", {"q": "viral phonk"})
+    assert code == 200 and [r["title"] for r in body["results"]] == ["Viral Phonk", "Second"]
+    assert body["results"][0] == {"id": "aaaaaaaaaaa", "url": "https://www.youtube.com/watch?v=aaaaaaaaaaa", "title": "Viral Phonk", "channel": "Some Channel", "seconds": 150}
+    assert body["results"][1]["channel"] == "Other" and body["results"][1]["seconds"] is None
+    assert FakeTube.seen[0][0] == "ytsearch8:viral phonk"
+    code, body, _ = api.call("POST", "/api/music/search", {"q": "https://www.youtube.com/watch?v=9wCfNFmpL1s"})
+    assert code == 200 and body["results"][0]["id"] == "9wCfNFmpL1s"                                 # a pasted link is looked up, not searched
+    assert api.call("POST", "/api/music/search", {"q": "  "})[0] == 400
+
+    code, body, _ = api.call("POST", "/api/music/from-link", {"url": "https://www.youtube.com/watch?v=9wCfNFmpL1s"})
+    assert code == 201 and mine(body)[0]["name"] == "QKThr official.mp3" and 7 < mine(body)[0]["duration"] < 9
+    assert not list(api.app.store.brand_dir.glob("yt_*"))                                            # the working folder is gone; only the song stays
+    assert api.call("POST", "/api/music/from-link", {"url": "https://example.com/song"})[0] == 400  # only YouTube
+    code, body, _ = api.call("POST", "/api/music/from-link", {"url": "https://www.youtube.com/watch?v=toolong"})
+    assert code == 400 and "too long for a song" in body["error"] and len(mine(api.call("GET", "/api/brand")[1])) == 1
+
+
+def test_a_403_while_getting_a_song_is_asked_again_another_way(api, monkeypatch):
+    fake_tube(monkeypatch)
+    FakeTube.fail403 = True
+    code, body, _ = api.call("POST", "/api/music/from-link", {"url": "https://www.youtube.com/watch?v=9wCfNFmpL1s"})
+    assert code == 201 and mine(body)[0]["name"] == "QKThr official.mp3"
+    assert [c for _, d, c in FakeTube.seen if d] == [None, ["web_safari"]]                           # the normal way was refused; the next one worked

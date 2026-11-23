@@ -215,3 +215,126 @@ def test_the_installer_restarts_the_app_after_a_silent_update_and_the_page_offer
     js = (ROOT / "wantedclip" / "gui" / "static" / "app.js").read_text(encoding="utf-8")
     assert "'/api/update/install'" in js and "Update now" in js and "paintUpdate" in js and "GitHub token for updates" in js
     assert 'id="update-card"' in (ROOT / "wantedclip" / "gui" / "static" / "index.html").read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- a copy unpacked from the zip updates itself too
+
+def make_update_zip(path, version="0.3.0", requirements="requests\n", extra=None, top="WantedClip"):
+    import zipfile
+    files = {f"{top}/wantedclip/__init__.py": f'__version__ = "{version}"\n', f"{top}/Start WantedClip.bat": "@echo off\r\necho NEW\r\n",
+             f"{top}/requirements.txt": requirements, f"{top}/README.md": "new readme", f"{top}/wantedclip/newthing.py": "x = 1\n", **(extra or {})}
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, text in files.items():
+            zf.writestr(name, text)
+    return path
+
+
+def an_old_folder(root):
+    (root / "wantedclip").mkdir(parents=True)
+    (root / "wantedclip" / "__init__.py").write_text('__version__ = "0.2.0"\n')
+    (root / "Start WantedClip.bat").write_text("@echo off\r\necho OLD\r\n")
+    (root / "requirements.txt").write_text("requests\n")
+    (root / "extras" / "today").mkdir(parents=True)
+    (root / "extras" / "today" / "mine.py").write_text("private = True\n")                # not in the zip: must be left alone
+    return root
+
+
+def test_a_release_can_hold_the_installer_the_zip_or_both(github):
+    port = github.rsplit(":", 1)[1]
+    rel = up.latest_release("goodtoken", "me/proj", github)
+    assert rel["zip"] is None and rel["asset"]["name"] == "WantedClip-Setup.exe"                       # only the installer is attached
+    FakeGitHub.release["assets"].append({"name": "WantedClip.zip", "state": "uploaded", "size": 99, "url": f"http://127.0.0.1:{port}/assets/2"})
+    rel = up.latest_release("goodtoken", "me/proj", github)
+    assert rel["zip"]["name"] == "WantedClip.zip" and rel["zip"]["size"] == 99 and rel["asset"]["name"] == "WantedClip-Setup.exe"
+    FakeGitHub.release["assets"] = [a for a in FakeGitHub.release["assets"] if a["name"] != "WantedClip-Setup.exe"]
+    rel = up.latest_release("goodtoken", "me/proj", github)
+    assert rel["asset"] is None and rel["zip"]["name"] == "WantedClip.zip"                              # only the zip: enough for a copy from the zip
+
+
+def test_a_copy_from_the_zip_is_recognised_and_the_installed_one_is_not(tmp_path):
+    root = an_old_folder(tmp_path / "app")
+    assert up.can_zip_update(root, "win32") is True and up.can_zip_update(root, "linux") is False        # Windows only
+    (root / "WantedClip.exe").write_bytes(b"x")                                                          # the installed layout: it updates with the installer
+    assert up.can_zip_update(root, "win32") is False
+    assert up.can_zip_update(tmp_path / "empty", "win32") is False
+
+
+def test_the_update_zip_is_put_over_the_folder_and_nothing_else_is_touched(tmp_path):
+    root = an_old_folder(tmp_path / "app")
+    calls = []
+    count = up.apply_zip(make_update_zip(tmp_path / "u.zip", requirements="requests\nnewpart\n"), root, run=lambda *a, **k: calls.append(a[0]) or __import__("types").SimpleNamespace(returncode=0), python="py")
+    assert count >= 4 and '0.3.0' in (root / "wantedclip" / "__init__.py").read_text() and (root / "wantedclip" / "newthing.py").is_file() and (root / "README.md").read_text() == "new readme"
+    assert (root / "extras" / "today" / "mine.py").read_text() == "private = True\n"                      # what the zip does not hold stays
+    assert "OLD" in (root / "Start WantedClip.bat").read_text()                                         # the start script is never replaced while it may be running
+    assert calls and calls[0][:4] == ["py", "-m", "pip", "install"] and calls[0][-1].endswith("requirements.txt")        # the new requirement was installed first
+    again = []
+    up.apply_zip(make_update_zip(tmp_path / "u2.zip", requirements="requests\nnewpart\n"), root, run=lambda *a, **k: again.append(a) or __import__("types").SimpleNamespace(returncode=0))
+    assert again == []                                                                                    # the same requirements: nothing to install
+
+
+def test_a_failed_install_of_new_parts_changes_nothing_and_a_bad_zip_is_refused(tmp_path):
+    import types
+    import zipfile
+    root = an_old_folder(tmp_path / "app")
+    failing = lambda *a, **k: types.SimpleNamespace(returncode=1)
+    with pytest.raises(up.UpdateError, match="could not be installed"):
+        up.apply_zip(make_update_zip(tmp_path / "u.zip", requirements="a\nb\n"), root, run=failing)
+    assert '0.2.0' in (root / "wantedclip" / "__init__.py").read_text() and not (root / "wantedclip" / "newthing.py").exists()
+    bad = tmp_path / "bad.zip"
+    with zipfile.ZipFile(bad, "w") as zf:
+        zf.writestr("WantedClip/wantedclip/__init__.py", "x")                                              # parts missing
+        zf.writestr("WantedClip/../escape.txt", "x")
+    with pytest.raises(up.UpdateError, match="not what it should be"):
+        up.apply_zip(bad, root)
+    with zipfile.ZipFile(bad, "w") as zf:
+        zf.writestr("WantedClip/wantedclip/__init__.py", "x")
+    with pytest.raises(up.UpdateError, match="missing parts"):
+        up.apply_zip(bad, root)
+    (tmp_path / "junk.zip").write_bytes(b"not a zip at all")
+    with pytest.raises(up.UpdateError, match="could not be opened"):
+        up.apply_zip(tmp_path / "junk.zip", root)
+    assert not (tmp_path / "escape.txt").exists()
+
+
+def test_the_zip_copy_restarts_itself_in_a_window_of_its_own(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(up.subprocess, "Popen", lambda args, **k: seen.append((args, k)))
+    up.restart_from_zip(tmp_path)
+    args, kw = seen[0]
+    assert args[:5] == ["cmd.exe", "/c", "start", "WantedClip", "/min"] and args[-2:] == [str(tmp_path / "Start WantedClip.bat"), "startup"] and kw["cwd"] == str(tmp_path)
+    assert kw["creationflags"] & 0x01000000                                                              # out of the app's job, so the new copy is not closed with this one
+
+
+def test_the_updater_updates_a_copy_from_the_zip_end_to_end(tmp_path):
+    from wantedclip.gui.store import Store
+    store = Store(tmp_path / "home")
+    store.save_settings({"update_token": "tok"})
+    rel = {"version": "0.3.0", "tag": "v0.3.0", "notes": "n", "asset": None, "zip": {"name": "WantedClip.zip", "size": 9, "url": "x"}}
+    steps = []
+
+    def fetch_file(asset, token, dest, progress, min_size=0):
+        steps.append(("download", asset["name"], token, min_size))
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"zip")
+        return dest
+    u = up.Updater(store, "0.2.0", fetch=lambda t: rel, fetch_file=fetch_file, kind=lambda: "zip", can_install=lambda: True,
+                   apply=lambda path, root: steps.append(("apply", path.name)) or 7, restart=lambda: steps.append(("restart",)),
+                   folder=tmp_path / "dl", sleep=lambda s: None, wait_for_installer=0)
+    assert u.check()["kind"] == "zip" and u.public()["can_install"] is True
+    u.install()
+    for _ in range(100):
+        if u.state["phase"] == "idle" and u.state["error"]:
+            break
+        import time
+        time.sleep(0.05)
+    assert steps == [("download", "WantedClip.zip", "tok", 50_000), ("apply", "WantedClip.zip"), ("restart",)]
+    assert "did not start by itself" in u.state["error"]                                                  # it would have been closed by the new copy: it was not
+    no_zip = up.Updater(store, "0.2.0", fetch=lambda t: {**rel, "zip": None, "asset": {"name": "WantedClip-Setup.exe", "size": 1, "url": "x"}},
+                        fetch_file=fetch_file, kind=lambda: "zip", can_install=lambda: True, folder=tmp_path / "dl", sleep=lambda s: None, wait_for_installer=0)
+    no_zip.check()
+    no_zip.install()
+    for _ in range(100):
+        if no_zip.state["error"]:
+            break
+        time.sleep(0.05)
+    assert "no update file for copies from the zip" in no_zip.state["error"]

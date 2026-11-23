@@ -82,10 +82,10 @@ def test_the_file_picker_uses_the_windows_dialog_first_and_does_not_need_tkinter
     script = cmds[0][-1]
     assert "OpenFileDialog" in script and "*.mp4;*.mov;*.mkv" in script and "'Choose a video'" in script
     # the first program that fails gives way to the next; what the first one that works prints is the path
-    monkeypatch.setattr(srv, "browse_commands", lambda: [[sys.executable, "-c", "import sys; sys.exit(3)"], [sys.executable, "-c", "print('C:/Videos/my clip.mp4')"]])
+    monkeypatch.setattr(srv, "browse_commands", lambda kind="video": [[sys.executable, "-c", "import sys; sys.exit(3)"], [sys.executable, "-c", "print('C:/Videos/my clip.mp4')"]])
     code, body, _ = api.call("POST", "/api/browse", {})
     assert code == 200 and body == {"path": "C:/Videos/my clip.mp4"}
-    monkeypatch.setattr(srv, "browse_commands", lambda: [[sys.executable, "-c", "import sys; sys.exit(3)"]])
+    monkeypatch.setattr(srv, "browse_commands", lambda kind="video": [[sys.executable, "-c", "import sys; sys.exit(3)"]])
     assert api.call("POST", "/api/browse", {})[0] == 501                                                          # nothing could open: it says to drag the video in
 
 

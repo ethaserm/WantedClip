@@ -187,10 +187,43 @@ jobs:
           if (Test-Path "$dir\python") { Get-ChildItem $dir | Select-Object -First 20 | ForEach-Object { Write-Host $_.Name }; throw "the uninstaller left the app behind" }
           Write-Host "uninstalled cleanly"
 
+      - name: Make the zip of the app's files (what a copy from the zip updates itself with)
+        run: |
+          git archive --format=zip --prefix=WantedClip/ -o dist\WantedClip.zip HEAD
+          if ($LASTEXITCODE -ne 0) { throw "the zip could not be made" }
+          Get-Item dist\WantedClip.zip | ForEach-Object { "{0} {1:N0} KB" -f $_.Name, ($_.Length / 1KB) }
+
+      - name: A copy from the zip can put an update in place and restart itself
+        timeout-minutes: 5
+        run: |
+          $zip = (Resolve-Path dist\WantedClip.zip).Path
+          $req = (Resolve-Path requirements.txt).Path
+          $dir = "$env:RUNNER_TEMP\a zip copy"
+          New-Item -ItemType Directory -Force "$dir\wantedclip" | Out-Null
+          Set-Content -Path "$dir\wantedclip\__init__.py" -Value '__version__ = "0.0.1"'
+          Copy-Item $req "$dir\requirements.txt"
+          Set-Content -Path "$dir\Start WantedClip.bat" -Value "@echo off`r`necho ran with %1 > `"%~dp0started.txt`"`r`n" -NoNewline
+          Push-Location stage
+          & .\python\python.exe -c "from pathlib import Path; from wantedclip import updater; root = Path(r'$dir'); print('can update:', updater.can_zip_update(root)); print('files put in place:', updater.apply_zip(Path(r'$zip'), root)); updater.restart_from_zip(root)"
+          if ($LASTEXITCODE -ne 0) { Pop-Location; throw "the zip update failed" }
+          Pop-Location
+          $started = $false
+          foreach ($i in 1..20) { Start-Sleep 1; if (Test-Path "$dir\started.txt") { $started = $true; break } }
+          if (-not $started) { throw "the restart did not run the start script" }
+          $said = (Get-Content "$dir\started.txt" -Raw).Trim()
+          if ($said -ne "ran with startup") { throw "the start script was run with: $said" }
+          $now = Get-Content "$dir\wantedclip\__init__.py" -Raw
+          if ($now -match '0\.0\.1') { throw "the files were not replaced" }
+          if (-not (Test-Path "$dir\wantedclip\updater.py")) { throw "the new files are not there" }
+          if ((Get-Content "$dir\Start WantedClip.bat" -Raw) -notmatch 'ran with') { throw "the running start script was overwritten" }
+          Write-Host "the zip copy took the update, kept its start script, and restarted"
+
       - uses: actions/upload-artifact@v4
         with:
           name: WantedClip-Setup
-          path: dist/WantedClip-Setup.exe
+          path: |
+            dist/WantedClip-Setup.exe
+            dist/WantedClip.zip
           if-no-files-found: error
           compression-level: 0
 
@@ -198,5 +231,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/WantedClip-Setup.exe
+          files: |
+            dist/WantedClip-Setup.exe
+            dist/WantedClip.zip
           generate_release_notes: true

@@ -1,11 +1,15 @@
-"""Keeping the installed app up to date: look for a newer version on GitHub, download its installer and run it.
+"""Keeping the app up to date: look for a newer version on GitHub, download it and put it in place.
 
-The installer (WantedClip-Setup.exe) is built by the "Windows installer" workflow and attached to a GitHub release (a tag such as v0.2.1).
-The app only ever asks about the newest release of its own project and only downloads the file called WantedClip-Setup.exe from it. If the
-project is private, GitHub needs a token (a free "fine-grained" one that may only read the project's contents), pasted once in Settings.
+The "Windows installer" workflow attaches two files to every GitHub release (a tag such as v0.2.1): WantedClip-Setup.exe (the installer) and
+WantedClip.zip (the app's own files). The app only ever asks about the newest release of its own project and only downloads those two files. If
+the project is private, GitHub needs a token (a free "fine-grained" one that may only read the project's contents), pasted once in Settings.
 
-Updating runs the installer silently: it stops the running app, replaces the program files (your projects, clips and settings live in your
-WantedClip folder and are not touched), and starts the app again.
+* The installed app (WantedClip-Setup.exe) runs the new installer silently: it stops the running app, replaces the program files and starts the
+  app again.
+* A copy unpacked from the zip downloads WantedClip.zip, installs any new parts the new version needs, copies the new files over its own folder
+  and starts itself again (the new copy closes the old one: see server._take_over).
+
+Your projects, clips and settings live in your WantedClip folder (in your user folder) and are not touched by either.
 """
 from __future__ import annotations
 
@@ -18,6 +22,7 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -27,6 +32,8 @@ from . import __version__
 
 REPO = "ethaserm/FreeOpusClip"
 ASSET = "WantedClip-Setup.exe"
+ZIP_ASSET = "WantedClip.zip"
+KEEP_AS_IS = {"Start WantedClip.bat"}         # a batch file that is running must not be overwritten: the black window would read the new text at the old place
 API = "https://api.github.com"
 CHECK_EVERY = 6 * 3600.0                      # how often the app looks for a newer version by itself
 MAX_SIZE = 1_500_000_000                      # an installer bigger than this is not ours
@@ -77,8 +84,14 @@ def test_release():
     return {"version": version, "tag": "v" + version, "notes": "Test release.", "asset": {"name": ASSET, "size": Path(path).stat().st_size, "url": Path(path).as_uri()}}
 
 
+def _asset(data: dict, name: str) -> dict | None:
+    a = next((a for a in data.get("assets") or [] if a.get("name") == name and a.get("state", "uploaded") == "uploaded" and a.get("url")), None)
+    return {"name": name, "size": int(a.get("size") or 0), "url": str(a["url"])} if a else None
+
+
 def latest_release(token: str = "", repo: str = REPO, api: str = API, opener=None) -> dict:
-    """The newest published release that has the installer attached: {"version", "tag", "notes", "asset": {"name", "size", "url"}}."""
+    """The newest published release that has something to install attached:
+    {"version", "tag", "notes", "asset": the installer or None, "zip": the zip of the app's files or None}, each {"name", "size", "url"}."""
     fake = test_release()
     if fake:
         return fake
@@ -91,11 +104,10 @@ def latest_release(token: str = "", repo: str = REPO, api: str = API, opener=Non
     except (urllib.error.URLError, OSError, ValueError) as e:
         raise UpdateError(f"Could not reach GitHub ({getattr(e, 'reason', e)}).") from None
     tag = str(data.get("tag_name") or "")
-    asset = next((a for a in data.get("assets") or [] if a.get("name") == ASSET and a.get("state", "uploaded") == "uploaded"), None)
-    if not parse_version(tag) or asset is None or not asset.get("url"):
+    installer, zipped = _asset(data, ASSET), _asset(data, ZIP_ASSET)
+    if not parse_version(tag) or (installer is None and zipped is None):
         raise UpdateError("The newest release has no installer attached yet. Try again in a few minutes.")
-    return {"version": ".".join(str(x) for x in parse_version(tag)), "tag": tag, "notes": str(data.get("body") or "")[:1500],
-            "asset": {"name": ASSET, "size": int(asset.get("size") or 0), "url": str(asset["url"])}}
+    return {"version": ".".join(str(x) for x in parse_version(tag)), "tag": tag, "notes": str(data.get("body") or "")[:1500], "asset": installer, "zip": zipped}
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -103,7 +115,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def download(asset: dict, token: str, dest: Path, progress=None) -> Path:
+def download(asset: dict, token: str, dest: Path, progress=None, min_size: int = 1_000_000) -> Path:
     """Fetch the installer into `dest`. GitHub answers the first request with a redirect to a signed address; that second request must not carry the token."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_suffix(dest.suffix + ".part")
@@ -144,8 +156,8 @@ def download(asset: dict, token: str, dest: Path, progress=None) -> Path:
                         progress(done, total)
         if want and part.stat().st_size != want:
             raise UpdateError("The download is not complete (the size is wrong). Try again.")
-        if part.stat().st_size < 1_000_000:
-            raise UpdateError("The download is too small to be the installer. Try again.")
+        if part.stat().st_size < min_size:
+            raise UpdateError("The download is too small to be the update. Try again.")
         os.replace(part, dest)
     except UpdateError:
         part.unlink(missing_ok=True)
@@ -170,6 +182,90 @@ def can_self_update(root: Path | None = None, executable: str | None = None, pla
         return False
 
 
+def can_zip_update(root: Path | None = None, platform: str | None = None) -> bool:
+    """True in a copy unpacked from the zip on Windows (the start script and the app's files are in this folder, and the folder can be written to)."""
+    if not (platform or sys.platform).startswith("win"):
+        return False
+    root = root or Path(__file__).resolve().parent.parent
+    try:
+        return ((root / "Start WantedClip.bat").is_file() and (root / "requirements.txt").is_file() and (root / "wantedclip" / "__init__.py").is_file()
+                and not (root / "WantedClip.exe").is_file() and os.access(root, os.W_OK))
+    except OSError:
+        return False
+
+
+def install_kind() -> str:
+    """"installer" (installed with WantedClip-Setup.exe), "zip" (unpacked from the zip, Windows) or "" (this copy cannot update itself)."""
+    return "installer" if can_self_update() else "zip" if can_zip_update() else ""
+
+
+def _safe_members(zf: zipfile.ZipFile) -> str:
+    """The one folder every file of the update zip sits in ("WantedClip/"), or an UpdateError when the zip is not what the build makes."""
+    names = [n for n in zf.namelist() if not n.endswith("/")]
+    tops = {n.split("/", 1)[0] for n in names}
+    if len(tops) != 1 or any(n.startswith(("/", "\\")) or ".." in n.split("/") or ":" in n.split("/")[0] for n in names):
+        raise UpdateError("The update file is not what it should be, so it was not used.")
+    top = tops.pop()
+    for need in ("wantedclip/__init__.py", "Start WantedClip.bat", "requirements.txt"):
+        if f"{top}/{need}" not in names:
+            raise UpdateError("The update file is missing parts of the app, so it was not used.")
+    if sum(i.file_size for i in zf.infolist()) > 300_000_000:
+        raise UpdateError("The update file is much bigger than expected, so it was not used.")
+    return top
+
+
+def apply_zip(zip_path: Path, root: Path, run=subprocess.run, python: str | None = None) -> int:
+    """Put the files of an update zip over the app's folder (only what the zip holds: nothing else in the folder is touched, nothing is
+    deleted). New parts the new version needs (requirements.txt changed) are installed first, so a failure leaves the old version whole.
+    Returns how many files were put in place."""
+    root = Path(root)
+    work = Path(tempfile.mkdtemp(prefix="wc-update-"))
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            top = _safe_members(zf)
+            zf.extractall(work)
+        src = work / top
+        new_req, old_req = src / "requirements.txt", root / "requirements.txt"
+        if not old_req.is_file() or old_req.read_bytes().strip() != new_req.read_bytes().strip():
+            try:
+                r = run([python or sys.executable, "-m", "pip", "install", "-q", "-r", str(new_req)], capture_output=True, text=True, timeout=1800, errors="replace")
+            except (OSError, subprocess.SubprocessError) as e:
+                raise UpdateError(f"The new version needs some parts that could not be installed ({e}). Nothing was changed.") from None
+            if getattr(r, "returncode", 0) != 0:
+                raise UpdateError("The new version needs some parts that could not be installed (check the internet connection). Nothing was changed.")
+        count = 0
+        for f in sorted(p for p in src.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
+            rel = f.relative_to(src)
+            if rel.as_posix() in KEEP_AS_IS:
+                continue
+            dest = root / rel
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(f, dest)
+            except OSError as e:
+                raise UpdateError(f"A file could not be replaced ({rel}: {e}). Close other windows of the app and try again.") from None
+            count += 1
+        return count
+    except zipfile.BadZipFile:
+        raise UpdateError("The update file could not be opened. Try again.") from None
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def restart_from_zip(root: Path | None = None) -> None:
+    """Start the app again from this folder, in a minimised window of its own, apart from this app: the new copy closes this old one."""
+    root = root or Path(__file__).resolve().parent.parent
+    args = ["cmd.exe", "/c", "start", "WantedClip", "/min", str(root / "Start WantedClip.bat"), "startup"]
+    base = 0x00000200                                                      # CREATE_NEW_PROCESS_GROUP
+    for flags in (base | 0x01000000, base):                                # first out of the app's job (see winjob.py), then plainly
+        try:
+            subprocess.Popen(args, cwd=str(root), creationflags=flags, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        except (OSError, ValueError):
+            continue
+    raise UpdateError("Windows would not start the new version.")
+
+
 def launch_installer(path: Path) -> None:
     """Start the installer silently, on its own: it must outlive the app, which it stops and starts again."""
     args = [str(path), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", f"/LOG={path.with_name('setup.log')}"]      # the log says what happened if it fails
@@ -187,9 +283,11 @@ class Updater:
     """What the app knows about updates, and the work of checking and installing (the pieces it uses can be swapped, for tests)."""
 
     def __init__(self, store, current: str = __version__, *, fetch=latest_release, fetch_file=download, launch=launch_installer,
-                 can_install=can_self_update, folder: Path | None = None, clock=time.time, sleep=time.sleep, wait_for_installer: float = 180.0):
+                 can_install=lambda: bool(install_kind()), kind=install_kind, apply=apply_zip, restart=restart_from_zip, folder: Path | None = None,
+                 clock=time.time, sleep=time.sleep, wait_for_installer: float = 180.0):
         self.store, self.current = store, current
         self.fetch, self.fetch_file, self.launch, self.can_install = fetch, fetch_file, launch, can_install
+        self.kind, self.apply, self.restart = kind, apply, restart
         self.folder = folder or Path(tempfile.gettempdir()) / "WantedClip-update"
         self.clock, self.sleep, self.wait_for_installer = clock, sleep, wait_for_installer
         self._lock = threading.RLock()
@@ -222,7 +320,8 @@ class Updater:
         with self._lock:
             latest = self.state.get("latest") or {}
             return {"current": self.current, "available": self.available(), "version": latest.get("version", "") if self.available() else "",
-                    "notes": latest.get("notes", "") if self.available() else "", "can_install": bool(self.can_install()), "token_set": bool(self._token()),
+                    "notes": latest.get("notes", "") if self.available() else "", "can_install": bool(self.can_install()), "kind": self.kind() if self.can_install() else "",
+                    "token_set": bool(self._token()),
                     "auto": self.auto(), "checked": self.state["checked"], "error": self.state["error"], "phase": self.state["phase"], "pct": self.state["pct"], "repo": REPO}
 
     def run_forever(self, first_delay: float = 90.0) -> None:
@@ -241,7 +340,7 @@ class Updater:
     # -- installing
     def install(self) -> None:
         if not self.can_install():
-            raise UpdateError("The app can only update itself when it was installed with WantedClip-Setup.exe.")
+            raise UpdateError("The app can only update itself when it was installed with WantedClip-Setup.exe, or unpacked from the WantedClip zip on Windows.")
         with self._lock:
             if self._busy:
                 raise UpdateError("An update is already on its way.")
@@ -257,6 +356,18 @@ class Updater:
     def _run(self) -> None:
         try:
             latest = self.state["latest"]
+            if self.kind() == "zip":
+                if not latest.get("zip"):
+                    raise UpdateError("This release has no update file for copies from the zip yet. Try again in a few minutes.")
+                path = self.fetch_file(latest["zip"], self._token(), self.folder / ZIP_ASSET, self._progress, min_size=50_000)
+                with self._lock:
+                    self.state.update(phase="installing", pct=100)
+                self.apply(path, Path(__file__).resolve().parent.parent)        # the new files go over this folder (and any new parts are installed first)
+                self.restart()                                                  # the new copy starts, closes this old one and takes its place
+                self.sleep(self.wait_for_installer)                             # still here after this long: it did not take over
+                raise UpdateError("The new version was put in place, but it did not start by itself. Close this window and start WantedClip again.")
+            if not latest.get("asset"):
+                raise UpdateError("This release has no installer attached yet. Try again in a few minutes.")
             path = self.fetch_file(latest["asset"], self._token(), self.folder / ASSET, self._progress)
             with self._lock:
                 self.state.update(phase="installing", pct=100)
