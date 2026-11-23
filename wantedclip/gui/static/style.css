@@ -507,14 +507,14 @@ html[data-disguise] .style-chip.on,html[data-disguise] .seg-b.on,html[data-disgu
 .upbar2 i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
 .dropping{outline:2px dashed var(--accent);outline-offset:-8px;border-radius:var(--radius)}
 .verline{font-size:12px;color:var(--muted);padding:6px 10px 0}
-.ytcard{padding:16px 18px;margin:0 0 18px;display:grid;gap:10px}
-.ytcard .cardh{margin:0}
-.ytcard .hint{margin:0}
-.ytbar{display:flex;gap:10px;flex-wrap:wrap}
-.ytbar input{flex:1 1 280px;min-width:0}
-.ytchips{margin-top:2px}
-.ytresults{display:grid;gap:8px}
-.ytrow{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border)}
-.ytinfo{flex:1;min-width:0;display:grid}
-.ytinfo b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ytinfo small{color:var(--muted)}
+.sfcard{padding:16px 18px;margin:0 0 18px;display:grid;gap:10px}
+.sfcard .cardh{margin:0}
+.sfcard .hint{margin:0}
+.sfbar{display:flex;gap:10px;flex-wrap:wrap}
+.sfbar input{flex:1 1 280px;min-width:0}
+.sfchips{margin-top:2px}
+.sfresults{display:grid;gap:8px}
+.sfrow{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border)}
+.sfinfo{flex:1;min-width:0;display:grid}
+.sfinfo b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sfinfo small{color:var(--muted)}

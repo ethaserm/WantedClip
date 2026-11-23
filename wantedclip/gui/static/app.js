@@ -3127,7 +3127,7 @@ function musicView() {
   const SONG_LINKS = ['https://www.youtube.com/watch?v=9wCfNFmpL1s', 'https://www.youtube.com/watch?v=9E6b3swbnWg'];
   const yt = (() => {                                       // songs from YouTube: only the sound is taken, on this computer
     const input = h('input', { type: 'text', placeholder: 'Paste a YouTube link, or type a song name', 'aria-label': 'YouTube link or song name' });
-    const results = h('div', { class: 'ytresults' });
+    const results = h('div', { class: 'sfresults' });
     const addLink = async (url, label) => {
       say(`Getting ${label} from YouTube... (a few seconds)`, 'busy', 1);
       try { info = await api('POST', '/api/music/from-link', { url }); paint(); say(`Added ${label}. It is in My songs.`, 'done'); }
@@ -3139,8 +3139,8 @@ function musicView() {
       input.value = text; fill(results, h('div', { class: 'hint' }, 'Looking...'));
       try {
         const r = await api('POST', '/api/music/search', { q: text });
-        fill(results, r.results.length ? r.results.map((x) => h('div', { class: 'ytrow' },
-          h('div', { class: 'ytinfo' }, h('b', {}, x.title), h('small', {}, [x.channel, x.seconds ? fmtDur(x.seconds) : ''].filter(Boolean).join(' · '))),
+        fill(results, r.results.length ? r.results.map((x) => h('div', { class: 'sfrow' },
+          h('div', { class: 'sfinfo' }, h('b', {}, x.title), h('small', {}, [x.channel, x.seconds ? fmtDur(x.seconds) : ''].filter(Boolean).join(' · '))),
           h('a', { class: 'btn small ghost', href: x.url, target: '_blank', rel: 'noopener', title: 'Listen to it on YouTube first' }, 'Listen'),
           h('button', { class: 'btn small primary', onclick: () => addLink(x.url, x.title) }, 'Add')))
           : h('div', { class: 'hint' }, 'Nothing found. Try other words.'));
@@ -3148,11 +3148,11 @@ function musicView() {
     };
     input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') find(); });
     const chip = (label, fn) => h('button', { type: 'button', class: 'chip-b', onclick: fn }, label);
-    return h('div', { class: 'card ytcard' },
+    return h('div', { class: 'card sfcard' },
       h('h3', { class: 'cardh' }, 'Add from YouTube'),
       h('div', { class: 'hint' }, 'The app takes just the sound, on your computer.'),
-      h('div', { class: 'ytbar' }, input, h('button', { class: 'btn primary', onclick: () => find() }, icon('search', 16), 'Find')),
-      h('div', { class: 'chips ytchips' },
+      h('div', { class: 'sfbar' }, input, h('button', { class: 'btn primary', onclick: () => find() }, icon('search', 16), 'Find')),
+      h('div', { class: 'chips sfchips' },
         chip('Add QKThr', () => addLink(SONG_LINKS[0], 'QKThr')), chip('Add my second song', () => addLink(SONG_LINKS[1], 'your second song')),
         ...['gta 6 edit sound', 'phonk', 'viral sound'].map((q) => chip('Find: ' + q, () => find(q)))),
       results);
