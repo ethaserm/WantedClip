@@ -182,6 +182,7 @@ class App:
             "autoclip_folder": self.store.settings().get("autoclip_folder", ""), "autoclip_keep": self.store.settings().get("autoclip_keep", 8),
             "ignore_certs": bool(self.store.settings().get("ignore_certs")),
             "stream_format": clean_stream_format(self.store.settings().get("stream_format")),
+            "translate": bool(self.store.settings().get("translate", True)),
             "update": {"available": bool(self.updater and self.updater.available()), "version": (self.updater.public()["version"] if self.updater else ""),
                        "phase": self.updater.state["phase"] if self.updater else "idle"},
             "remote": self.remote,
@@ -288,7 +289,7 @@ def clean_options(o: dict, base: dict) -> dict:
         s["n"] = int(max(1, min(20, o["n"])))
     if isinstance(o.get("music_volume"), (int, float)) and not isinstance(o.get("music_volume"), bool):
         s["music_volume"] = int(max(5, min(60, o["music_volume"])))
-    for key in ("hook", "auto_render", "normalize", "music"):
+    for key in ("hook", "auto_render", "normalize", "music", "translate"):
         if isinstance(o.get(key), bool):
             s[key] = o[key]
     if isinstance(o.get("music_track"), str) and (o["music_track"] == "" or SONG_ID.fullmatch(o["music_track"])):
@@ -687,6 +688,8 @@ class Handler(BaseHTTPRequestHandler):
             patch["update_token"] = re.sub(r"[^\w\-]", "", body["update_token"])[:255]
         if isinstance(body.get("update_auto"), bool):
             patch["update_auto"] = body["update_auto"]
+        if isinstance(body.get("translate"), bool):                 # captions in English, whatever language is spoken
+            patch["translate"] = body["translate"]
         if isinstance(body.get("export_folder"), str):
             folder = body["export_folder"].strip().strip('"')[:400]
             if folder:

@@ -36,6 +36,9 @@ def test_a_clip_is_only_listened_to_once_unless_it_was_stretched():
     assert clipasr.needs_words({"start": 99.5, "end": 130.5, "asr": [100, 130]}) is False           # a small trim is fine
     assert clipasr.needs_words({"start": 90, "end": 130, "asr": [100, 130]}) is True                # stretched earlier: new words needed
     assert clipasr.needs_words({"start": 100, "end": 140, "asr": [100, 130]}) is True
+    assert clipasr.needs_words({"start": 100, "end": 130, "asr": [100, 130]}, translate=True) is True               # listened to as spoken, English wanted now: again
+    assert clipasr.needs_words({"start": 100, "end": 130, "asr": [100, 130], "asr_en": True}, translate=True) is False
+    assert clipasr.needs_words({"start": 100, "end": 130, "asr": [100, 130], "asr_en": True}) is True              # and the other way round
 
 
 @needs_ffmpeg
@@ -97,3 +100,48 @@ def test_exporting_a_stream_clip_makes_its_captions_first_and_never_blocks_the_e
     api.call("POST", f"/api/projects/{pid}/export", {"indexes": [0]})
     api.wait(pid, lambda q: q["clips"][0].get("render") == "done" and q["status"] == "ready", timeout=120)
     assert len(calls) == 1
+
+
+def test_the_english_choice_reaches_the_speech_model_only_when_it_is_on(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(clipasr, "extract_audio", lambda src, start, end, wav: wav.write_bytes(b"x" * 2000))
+
+    def fake(path, model, language, device, log, hints="", **kw):
+        seen.append(kw)
+        return {"words": [w("hello", 1.0, 1.4)]}
+    clipasr.words_for_range("x.mp4", 10.0, 20.0, tmp_path, transcribe_fn=fake, log=lambda *_: None)
+    clipasr.words_for_range("x.mp4", 10.0, 20.0, tmp_path, transcribe_fn=fake, log=lambda *_: None, translate=True)
+    assert seen == [{}, {"translate": True}]                                                         # a model that does not know the word is never given it
+
+
+def test_stream_clips_follow_the_english_setting_they_were_exported_under(api, tmp_path, monkeypatch):
+    from wantedclip.gui.server import clean_options, export_from
+    src = tmp_path / "stream.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=40", "-f", "lavfi", "-i", "sine=frequency=300:duration=40",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(src)], check=True)
+    s = clean_options({"reframe": "action", "length": "short", "caption_style": "pop"}, api.app.store.settings())
+    p = api.app.store.create(title="gamer", source=str(src), url=None, settings=s, export=export_from(s))
+    pid = p["id"]
+    (api.app.store.dir(pid) / "transcript.json").write_text(json.dumps({"language": "", "duration": 0, "model": "", "words": []}), encoding="utf-8")
+    clip = {"start": 5.0, "end": 25.0, "score": 60.0, "title": "chat moment", "hook": "", "reason": "", "scores": {"chat": 60}, "scorer": "chat",
+            "render": "none", "pct": 0, "file": None, "layout": None, "error": "", "uid": 1}
+    api.app.store.update(pid, lambda q: q.update(status="ready", stage="done", progress=1.0, duration=40.0, stream=True, clips=[dict(clip)]))
+    calls = []
+
+    def fake_words(src_, start, end, work, **kw):
+        calls.append(bool(kw.get("translate")))
+        return [w("that", start + 2, start + 2.3), w("was", start + 2.3, start + 2.5), w("insane", start + 2.5, start + 3.1)]
+    monkeypatch.setattr(clipasr, "words_for_range", fake_words)
+    assert api.call("GET", "/api/status")[1]["translate"] is True                                    # English captions are the default
+    api.call("POST", f"/api/projects/{pid}/export", {"indexes": [0]})
+    api.wait(pid, lambda q: q["clips"][0].get("render") == "done" and q["status"] == "ready", timeout=120)
+    assert calls == [True]
+    api.call("POST", f"/api/projects/{pid}/export", {"indexes": [0]})                               # the same again: not listened to twice
+    api.wait(pid, lambda q: q["clips"][0].get("render") == "done" and q["status"] == "ready", timeout=120)
+    assert calls == [True]
+    code, body, _ = api.call("POST", "/api/settings", {"translate": False})                          # now "as spoken": the clip is listened to again, the other way
+    assert code == 200 and api.call("GET", "/api/status")[1]["translate"] is False
+    api.call("POST", f"/api/projects/{pid}/export", {"indexes": [0]})
+    api.wait(pid, lambda q: q["clips"][0].get("render") == "done" and q["status"] == "ready", timeout=120)
+    assert calls == [True, False]
+    assert api.call("POST", "/api/settings", {"translate": "no"})[0] == 200 and api.call("GET", "/api/status")[1]["translate"] is False     # junk changes nothing

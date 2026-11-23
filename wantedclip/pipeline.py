@@ -42,7 +42,7 @@ def analyze(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
             find: str = "", whisper_model: str = "small", language: str | None = None,
             device: str = "auto", llm_provider: str = "ollama", llm_model: str | None = None,
             llm_base_url: str | None = None, llm_api_key: str | None = None,
-            redo: bool = False, pick: str = "auto", vocabulary: str = "", log=print, progress=None):
+            redo: bool = False, pick: str = "auto", vocabulary: str = "", log=print, progress=None, translate: bool = False):
     """Transcribe the video and pick the best clips. Returns (video_info, words, clips).
 
     progress(stage, fraction, message) is called with stage 'transcribe' or 'highlights'.
@@ -62,7 +62,7 @@ def analyze(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
     t_path = out / "transcript.json"
     cached = None if redo else _load_json(t_path)
     if cached and cached.get("source") == source_key and cached.get("model") == whisper_model \
-            and cached.get("requested_language") == language and cached.get("vocabulary", "") == typed:
+            and cached.get("requested_language") == language and cached.get("vocabulary", "") == typed and bool(cached.get("translate")) == bool(translate):
         log("Using cached transcript.json")
         _emit(progress, "transcribe", 1.0, "Using the saved transcript")
         transcript = cached
@@ -70,8 +70,8 @@ def analyze(video: str, out_dir: str, *, n: int = 5, min_s: float = 20, max_s: f
         _emit(progress, "transcribe", 0.0, "Listening to the video (first run downloads the speech model)")
         transcript = transcribe(
             video, whisper_model, language, device, log, hints=hints,
-            on_progress=lambda f: _emit(progress, "transcribe", f, "Turning speech into text"))
-        transcript.update(source=source_key, requested_language=language, vocabulary=typed)
+            on_progress=lambda f: _emit(progress, "transcribe", f, "Turning speech into text"), **({"translate": True} if translate else {}))
+        transcript.update(source=source_key, requested_language=language, vocabulary=typed, translate=bool(translate))
         t_path.write_text(json.dumps(transcript, ensure_ascii=False), encoding="utf-8")
     words = transcript["words"]
     if not words and pick == "text":

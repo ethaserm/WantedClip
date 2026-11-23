@@ -355,7 +355,7 @@ class Manager:
 
         _, _, clips = pipeline.analyze(
             src, str(out), n=s["n"], min_s=s["min_s"], max_s=s["max_s"], find=s.get("find", ""),
-            whisper_model=s["whisper"], language=s.get("language") or None,
+            whisper_model=s["whisper"], language=s.get("language") or None, translate=bool(s.get("translate")),
             device=os.environ.get("WANTEDCLIP_DEVICE", "auto"), llm_provider=provider,
             llm_api_key=key, pick=s.get("pick", "auto"), vocabulary=s.get("vocabulary", ""), log=log, progress=progress)
         self._ai_titles(pid, clips, s, log)
@@ -502,11 +502,12 @@ class Manager:
         """Turn the speech in each clip of a stream recording into words (only the clips being exported, only once each)."""
         from . import clipasr
         out, s = self.store.dir(pid), p["settings"]
+        translate = bool(self.store.settings().get("translate", True))        # captions in English: what Settings says now, not when the stream was added
         for k, idx in enumerate(indexes):
             if ev.is_set():
                 raise Cancelled()
             c = (self.store.get(pid) or {}).get("clips", [])[idx]
-            if not clipasr.needs_words(c):
+            if not clipasr.needs_words(c, translate):
                 continue
             self._set(pid, True, status="rendering", stage="render", progress=k / max(1, len(indexes)),
                       message=f"Listening to clip {k + 1} of {len(indexes)} for captions (first time takes a little longer)...")
@@ -515,11 +516,11 @@ class Manager:
                 model = s.get("whisper", "base")
                 if model not in WHISPER or WHISPER.index(model) < WHISPER.index("small"):
                     model = "small"                                # game sound and a shouting streamer: the "base" model hears far too much wrong
-                words = clipasr.words_for_range(src, start, end, out, model=model, language=s.get("language") or None,
+                words = clipasr.words_for_range(src, start, end, out, model=model, language=s.get("language") or None, translate=translate,
                                                 device=os.environ.get("WANTEDCLIP_DEVICE", "auto"), hints=speech_hints(s.get("vocabulary", ""), video_label(p.get("title", ""))), log=log)
                 with self.store.lock:
                     clipasr.save_transcript(out / "transcript.json", words, start, end)
-                self.store.update(pid, lambda q, idx=idx, a=start, b=end: q["clips"][idx].update(asr=[a, b]))
+                self.store.update(pid, lambda q, idx=idx, a=start, b=end: q["clips"][idx].update(asr=[a, b], asr_en=translate))
                 log(f"  captions: {len(words)} words in clip {k + 1}")
             except (SystemExit, Exception) as e:  # noqa: BLE001 - no captions is better than no clip
                 log(f"! Could not make captions for clip {k + 1}: {e}. It is exported without them.")

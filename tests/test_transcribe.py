@@ -128,3 +128,54 @@ def test_on_windows_missing_nvidia_libraries_mean_no_gpu_attempt(monkeypatch):
     assert tr._cuda_usable() is False
     monkeypatch.setattr(ctypes, "WinDLL", lambda name: object(), raising=False)
     assert tr._cuda_usable() is True
+
+
+class TranslatingModel:
+    """A stand-in speech model that says what language it hears and records how it was asked to transcribe."""
+    heard, prob, asked = "pt", 0.93, []
+
+    def __init__(self, *a, **k):
+        pass
+
+    def detect_language(self, audio):
+        if TranslatingModel.heard == "boom":
+            raise RuntimeError("no language detection here")
+        return TranslatingModel.heard, TranslatingModel.prob, []
+
+    def transcribe(self, audio, **kw):
+        TranslatingModel.asked.append(kw)
+        word = types.SimpleNamespace(word=" hello", start=0.1, end=0.5)
+        seg = types.SimpleNamespace(words=[word], start=0.0, end=1.0, text="hello")
+        return iter([seg]), types.SimpleNamespace(language=TranslatingModel.heard if TranslatingModel.heard != "boom" else "pt", duration=4.0)
+
+
+def test_other_languages_are_written_in_english_and_english_is_left_alone(tone_video, monkeypatch):
+    import faster_whisper
+    monkeypatch.setattr(faster_whisper, "WhisperModel", TranslatingModel)
+    run = lambda **k: tr._run(str(tone_video), "small", k.get("language"), "cpu", "int8", lambda *_: None, translate=k.get("translate", False))
+
+    TranslatingModel.asked.clear()
+    out = run(translate=True)                                                          # Portuguese heard: translate it
+    assert TranslatingModel.asked[-1]["task"] == "translate" and TranslatingModel.asked[-1]["language"] == "pt"
+    assert out["language"] == "en" and out["spoken"] == "pt"                          # the words are English now: the rest of the app must see "en"
+
+    TranslatingModel.heard = "en"                                                      # English heard: nothing to translate
+    out = run(translate=True)
+    assert "task" not in TranslatingModel.asked[-1] and TranslatingModel.asked[-1]["language"] == "en" and out["language"] == "en" and "spoken" not in out
+
+    TranslatingModel.heard, TranslatingModel.prob = "es", 0.3                          # not sure what it is: let the model translate what it hears
+    run(translate=True)
+    assert TranslatingModel.asked[-1]["task"] == "translate" and TranslatingModel.asked[-1]["language"] is None
+
+    TranslatingModel.heard = "boom"                                                    # a model that cannot say: the same
+    run(translate=True)
+    assert TranslatingModel.asked[-1]["task"] == "translate" and TranslatingModel.asked[-1]["language"] is None
+
+    TranslatingModel.heard, TranslatingModel.prob = "pt", 0.93                         # you said the language yourself: nothing to detect
+    run(translate=True, language="pt")
+    assert TranslatingModel.asked[-1]["task"] == "translate" and TranslatingModel.asked[-1]["language"] == "pt"
+    run(translate=True, language="en")
+    assert "task" not in TranslatingModel.asked[-1]
+
+    out = run(translate=False)                                                         # off: as spoken, exactly as before
+    assert "task" not in TranslatingModel.asked[-1] and out["language"] == "pt" and "spoken" not in out

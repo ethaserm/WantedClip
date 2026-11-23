@@ -726,6 +726,7 @@ function homeView() {
       h('div', { class: 'field wide' }, h('label', {}, 'Tags to always add (YouTube)'),
         (() => { const i = h('input', { type: 'text', maxlength: 200, value: o.base_tags || '', placeholder: 'e.g. gta 6, gta vi, rockstar games', 'aria-label': 'Tags to always add' }); i.addEventListener('input', () => { o.base_tags = i.value; }); return i; })(),
         h('div', { class: 'hint' }, 'Added to every YouTube Shorts post, with "shorts" and tags made for each clip (about 12 in all).')),
+      selectField('Captions', [['1', 'In English (translated)'], ['0', 'In the language spoken']], o.translate === false ? '0' : '1', (v) => { o.translate = v === '1'; }),
       selectField('Spoken language', [['', 'Auto-detect'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['pt', 'Portuguese'], ['it', 'Italian'], ['nl', 'Dutch'], ['pl', 'Polish'], ['ru', 'Russian'], ['tr', 'Turkish'], ['ar', 'Arabic'], ['hi', 'Hindi'], ['ja', 'Japanese'], ['ko', 'Korean'], ['zh', 'Chinese']], o.language, (v) => { o.language = v; }),
       h('div', { class: 'field wide', style: { display: 'flex', gap: '28px', flexWrap: 'wrap' } },
         toggle('Show a hook title at the start', o.hook, (v) => { o.hook = v; }),
@@ -2270,9 +2271,19 @@ function formatCard() {
   const titleOptions = [['hook', 'A line they say'], ['video', 'Streamer name'], ['none', 'No title']];
   const captionOptions = CAPTION_DEFS.map(([v, t]) => [v, t]);
   const shapeOptions = [['vertical', 'Tall 9:16'], ['square', 'Square'], ['portrait', 'Tall 4:5'], ['wide', 'Wide 16:9']];
+  const words = (() => {                                           // English captions, whatever the streamer speaks: a setting of the whole app, not of this card
+    const f = selectField('', [['1', 'In English'], ['0', 'As spoken']], lastStatus && lastStatus.translate === false ? '0' : '1', async (v) => {
+      try { await api('POST', '/api/settings', { translate: v === '1' }); if (lastStatus) lastStatus.translate = v === '1'; toast(v === '1' ? 'Captions will be in English, even when the streamer speaks another language.' : 'Captions will be in the language they speak.'); }
+      catch (e) { toast(e.message, true); }
+    });
+    const sel = f.querySelector('select');
+    const c = chipPick('Caption words', sel, [['1', 'In English'], ['0', 'As spoken']]);
+    c.el.querySelectorAll('.chip-b')[0].title = 'The speech engine in this app translates other languages into English by itself. Free, on your computer.';
+    return c.el;
+  })();
   const rows = [
     lookSlot, layout.el,
-    held('Captions', 'caption_style', captionOptions, true), held('Title', 'title_mode', titleOptions, true), held('Shape', 'format', shapeOptions, true)];
+    held('Captions', 'caption_style', captionOptions, true), words, held('Title', 'title_mode', titleOptions, true), held('Shape', 'format', shapeOptions, true)];
   const more = [
     (() => { const f = layout.f; f.classList.add('cfield'); const l = f.querySelector('label'); if (l) l.className = 'clabel'; return f; })(),
     held('Background', 'backdrop', [['blur', 'Blurred'], ['black', 'Black']], true),

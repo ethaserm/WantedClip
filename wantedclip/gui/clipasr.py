@@ -43,14 +43,14 @@ def tidy(words: list[dict], duration: float) -> list[dict]:
 
 
 def words_for_range(src: str, start: float, end: float, work: Path, *, model: str = "base", language: str | None = None, device: str = "auto",
-                    hints: str = "", log=print, transcribe_fn=None) -> list[dict]:
+                    hints: str = "", log=print, transcribe_fn=None, translate: bool = False) -> list[dict]:
     """The words spoken between start and end of src, timed on the source's own time line."""
     wav = Path(work) / f"asr_{int(start * 10)}_{int(end * 10)}.wav"
     try:
         extract_audio(src, start, end, wav)
         if transcribe_fn is None:
             from ..transcribe import transcribe as transcribe_fn
-        result = transcribe_fn(str(wav), model, language, device, log, hints=hints)
+        result = transcribe_fn(str(wav), model, language, device, log, hints=hints, **({"translate": True} if translate else {}))
     finally:
         wav.unlink(missing_ok=True)
     return [{**w, "s": round(w["s"] + start, 3), "e": round(w["e"] + start, 3)} for w in tidy(result.get("words", []), end - start)]
@@ -63,10 +63,10 @@ def merge_words(transcript: dict, words: list[dict], start: float, end: float) -
     return transcript
 
 
-def needs_words(clip: dict) -> bool:
-    """True if this clip's words were never made, or the clip has been stretched past the part that was listened to."""
+def needs_words(clip: dict, translate: bool = False) -> bool:
+    """True if this clip's words were never made, were made the other way (spoken language / English), or the clip has been stretched past the part that was listened to."""
     got = clip.get("asr")
-    if not got:
+    if not got or bool(clip.get("asr_en")) != bool(translate):
         return True
     return float(clip["start"]) < got[0] - TOLERANCE or float(clip["end"]) > got[1] + TOLERANCE
 

@@ -67,8 +67,18 @@ def speech_hints(vocabulary: str = "", title: str = "") -> str:
     return " ".join(parts)[:400]
 
 
+def _spoken_language(model, audio) -> str | None:
+    """The language of the first half minute of sound (a code like "pt"), or None when the model is not sure or cannot say."""
+    try:
+        found = model.detect_language(audio)
+        lang, prob = found[0], float(found[1])
+    except Exception:  # noqa: BLE001 - an older model without this, or sound with nothing to hear: translate by what it hears
+        return None
+    return lang if lang and prob >= 0.5 else None
+
+
 def _run(path: str, model_size: str, language: str | None, device: str, compute_type: str, log,
-         on_progress=None, hints: str = ""):
+         on_progress=None, hints: str = "", translate: bool = False):
     from faster_whisper import WhisperModel
 
     audio = decode_audio(path)
@@ -76,7 +86,16 @@ def _run(path: str, model_size: str, language: str | None, device: str, compute_
         from .cuda import preload_pip_cuda_libs
         preload_pip_cuda_libs()
     model = WhisperModel(model_size, device=device, compute_type=compute_type)
+    task, translated = "transcribe", False
+    if translate:                                                      # captions in English, whatever is spoken
+        spoken = language or _spoken_language(model, audio)
+        if spoken != "en":
+            task, translated = "translate", True
+            log(f"  speech is {spoken or 'not English'}: writing the captions in English")
+        language = spoken or language
     args = dict(word_timestamps=True, vad_filter=True, language=language, beam_size=5)
+    if translated:
+        args["task"] = task
     if hints:
         args["initial_prompt"] = hints                                # steers spelling toward these names
         try:
@@ -108,12 +127,12 @@ def _run(path: str, model_size: str, language: str | None, device: str, compute_
             if pct // 10 != last_pct // 10:
                 log(f"  transcribing... {pct}%")
                 last_pct = pct
-    return {"language": info.language, "duration": total, "model": model_size, "words": words}
+    return {"language": "en" if translated else info.language, "duration": total, "model": model_size, "words": words, **({"spoken": info.language} if translated else {})}
 
 
 def transcribe(path: str, model_size: str = "small", language: str | None = None,
-               device: str = "auto", log=print, on_progress=None, hints: str = "") -> dict:
-    """Return {"language", "duration", "model", "words": [{"w","s","e"}, ...]}."""
+               device: str = "auto", log=print, on_progress=None, hints: str = "", translate: bool = False) -> dict:
+    """Return {"language", "duration", "model", "words": [{"w","s","e"}, ...]}. translate: write English whatever is spoken (free, on this computer)."""
     try:
         import faster_whisper  # noqa: F401
     except ImportError:
@@ -129,7 +148,7 @@ def transcribe(path: str, model_size: str = "small", language: str | None = None
     for dev, compute in attempts:
         try:
             log(f"Transcribing with Whisper '{model_size}' on {dev} (first run downloads the model)...")
-            return _run(path, model_size, language, dev, compute, log, on_progress, hints)
+            return _run(path, model_size, language, dev, compute, log, on_progress, hints, **({"translate": True} if translate else {}))
         except Exception as e:  # noqa: BLE001
             if dev == "cuda":
                 global _gpu_failed
