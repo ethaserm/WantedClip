@@ -125,19 +125,34 @@ const fmtDur = (t) => {
 };
 const songName = (n) => String(n || '').replace(/\.[A-Za-z0-9]{2,5}$/, '');
 /* add songs to the library, one after another; gives back the newest library and the ids of the songs that were added */
-async function uploadSongFiles(files) {
-  const added = []; let latest = null;
-  for (const f of files) {
-    toast(/\.(mp4|mkv|mov|webm|m4v|avi|flv|ts)$/i.test(f.name) ? `Taking the sound out of ${songName(f.name)} (a long video takes a minute)...` : `Adding ${songName(f.name)}...`);
+function sendSong(file, onProgress) {                 // an upload that reports how far it is (fetch cannot)
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', '/api/music?name=' + encodeURIComponent(file.name));
+    x.setRequestHeader('X-Token', TOKEN);
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    x.onload = () => {
+      let d = {}; try { d = JSON.parse(x.responseText); } catch (e) { /* not JSON */ }
+      if (x.status >= 200 && x.status < 300) resolve(d); else reject(new Error(d.error || `The app answered with error ${x.status}.`));
+    };
+    x.onerror = () => reject(new Error('The upload stopped. Is the app still running? (Its black window must stay open.)'));
+    x.send(file);
+  });
+}
+/* `say(text, state, fraction)` shows what is happening (state: busy, done, bad); without it, pop-up messages are used */
+async function uploadSongFiles(files, say) {
+  const tell = say || ((text, state, frac) => { if (state !== 'busy' || !frac || frac >= 1) toast(text, state === 'bad'); });      // pop-ups: not on every step of the progress
+  const added = []; let latest = null, failed = 0;
+  for (const [n, f] of [...files].entries()) {
+    const video = /\.(mp4|mkv|mov|webm|m4v|avi|flv|ts)$/i.test(f.name), of = files.length > 1 ? ` (${n + 1} of ${files.length})` : '';
+    tell(`${video ? 'Sending the video' : 'Sending'} ${songName(f.name)}${of}...`, 'busy', 0);
     try {
-      const r = await fetch('/api/music?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'X-Token': TOKEN }, body: f });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.error || `Upload failed (${r.status})`);
+      const d = await sendSong(f, (frac) => tell(frac >= 1 ? `${video ? 'Taking the sound out of' : 'Adding'} ${songName(f.name)}${of}...` : `Sending ${songName(f.name)}${of}: ${Math.round(frac * 100)}%`, 'busy', frac));
       latest = d; added.push(d.added);
-    } catch (err) { toast(`${songName(f.name)}: ${err.message}`, true); }
+    } catch (err) { failed += 1; tell(`${songName(f.name)}: ${err.message}`, 'bad'); }
   }
-  if (added.length) toast(added.length === 1 ? 'Song added.' : `${added.length} songs added.`);
-  return { brand: latest, added };
+  if (added.length) tell(added.length === 1 ? 'Song added. It is in the list below.' : `${added.length} songs added. They are in the list below.`, 'done');
+  return { brand: latest, added, failed };
 }
 const fmtClock = (t) => {
   t = Math.max(0, t || 0);
@@ -236,6 +251,7 @@ menuBtn.addEventListener('click', () => setMenu(!shell.classList.contains('open'
 document.getElementById('scrim').addEventListener('click', () => setMenu(false));
 window.addEventListener('hashchange', () => setMenu(false));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setMenu(false); });
+document.getElementById('verline').textContent = 'WantedClip ' + (document.body.dataset.version || '');
 const NAV = { home: ['Dashboard', 'home'], projects: ['Projects', 'film'], download: ['Downloader', 'download'], streams: ['Streams', 'radio'], clips: ['Clips', 'layers'], editor: ['Editor', 'edit'], campaigns: ['Campaigns', 'tag'], music: ['Music', 'music'] };
 for (const [key, [, ic]] of Object.entries(NAV)) document.getElementById('nav-' + key).prepend(icon(ic, 18));
 
@@ -3063,12 +3079,22 @@ function musicView() {
   const mine = h('div', { class: 'songgrid' }), built = h('div', { class: 'songgrid' });
   let dead = false, info = { songs: [] };
   const file = h('input', { type: 'file', multiple: true, accept: 'audio/*,video/*,.mp3,.m4a,.wav,.ogg,.flac,.aac,.mp4,.mkv,.mov,.webm', style: { display: 'none' } });
-  file.addEventListener('change', async () => {
-    const files = [...file.files]; file.value = '';
+  const bar = h('i'), statusText = h('span'), status = h('div', { class: 'upstatus', hidden: true, role: 'status' }, statusText, h('div', { class: 'upbar2' }, bar));
+  const say = (text, state, frac) => {
+    if (dead) return;
+    status.hidden = false; status.className = 'upstatus ' + (state || '');
+    statusText.textContent = text; bar.style.width = state === 'busy' ? Math.round((frac || 0) * 100) + '%' : '0';
+    status.querySelector('.upbar2').style.display = state === 'busy' ? '' : 'none';
+  };
+  const take = async (files) => {
     if (!files.length) return;
-    const r = await uploadSongFiles(files);
+    const r = await uploadSongFiles(files, say);
     if (r.brand && !dead) { info = r.brand; paint(); }
-  });
+  };
+  file.addEventListener('change', () => { const files = [...file.files]; file.value = ''; take(files); });
+  root.addEventListener('dragover', (e) => { e.preventDefault(); root.classList.add('dropping'); });
+  root.addEventListener('dragleave', (e) => { if (e.target === root) root.classList.remove('dropping'); });
+  root.addEventListener('drop', (e) => { e.preventDefault(); root.classList.remove('dropping'); take([...(e.dataTransfer ? e.dataTransfer.files : [])]); });
   const makeDefault = (x) => h('button', { class: 'btn small ghost', title: 'Streams, and projects that have not chosen a song, play this one', onclick: async () => {
     try { info = await api('POST', '/api/music/default?id=' + x.id); paint(); toast('Streams, and projects with no song of their own, play this one now.'); } catch (e) { toast(e.message, true); }
   } }, 'Make default');
@@ -3088,8 +3114,9 @@ function musicView() {
   }
   root.addEventListener('play', (ev) => { root.querySelectorAll('audio').forEach((a) => { if (a !== ev.target) a.pause(); }); }, true);
   root.append(
-    h('div', { class: 'dash-head' }, h('div', {}, h('h1', {}, 'Music'), h('p', { class: 'hint' }, 'Play a song to hear it. Pick one for each project in the Editor. Add sound files or videos: a video\'s sound is taken out.')),
+    h('div', { class: 'dash-head' }, h('div', {}, h('h1', {}, 'Music'), h('p', { class: 'hint' }, 'Play a song to hear it. Pick one for each project in the Editor. Add sound files or videos (or drop them on this page): a video\'s sound is taken out.')),
       h('button', { class: 'btn primary', onclick: () => file.click() }, icon('upload', 16), 'Add songs'), file),
+    status,
     h('h2', { class: 'sechead' }, 'My songs'), mine,
     h('h2', { class: 'sechead' }, 'Built-in music'), h('p', { class: 'hint songnote' }, 'Made by the app, so nobody can claim it.'), built,
     h('p', { class: 'hint songnote' }, 'Songs by other artists can get a video muted or claimed on YouTube. Free ones: YouTube Studio, Audio library.'));
