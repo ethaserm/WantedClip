@@ -296,13 +296,17 @@ def test_a_failed_install_of_new_parts_changes_nothing_and_a_bad_zip_is_refused(
     assert not (tmp_path / "escape.txt").exists()
 
 
-def test_the_zip_copy_restarts_itself_in_a_window_of_its_own(tmp_path, monkeypatch):
+def test_the_zip_copy_restarts_through_a_helper_that_waits_for_it_to_end(tmp_path, monkeypatch):
+    import sys
     seen = []
     monkeypatch.setattr(up.subprocess, "Popen", lambda args, **k: seen.append((args, k)))
-    up.restart_from_zip(tmp_path)
+    up.restart_from_zip(tmp_path, pid=4242)
     args, kw = seen[0]
-    assert args == ["cmd.exe", "/c", str(tmp_path / "Start WantedClip.bat"), "startup"] and kw["cwd"] == str(tmp_path)
-    assert kw["creationflags"] & 0x01000000 and kw["creationflags"] & 0x10                                # out of the app's job (not closed with this one), in a console of its own
+    assert args[:2] == [sys.executable, "-c"] and args[3:] == ["4242", str(tmp_path / "Start WantedClip.bat"), str(tmp_path)] and kw["cwd"] == str(tmp_path)
+    assert kw["creationflags"] & 0x01000000 and kw["creationflags"] & 0x08000000                          # out of the app's job (it must outlive this app), with no window
+    helper = args[2]
+    assert "WaitForSingleObject" in helper and "Start" not in helper.split("subprocess.Popen")[0] and '"startup"' in helper and "STARTF_USESHOWWINDOW" in helper
+    compile(helper, "helper", "exec")                                                                     # the helper is valid Python
 
 
 def test_the_updater_updates_a_copy_from_the_zip_end_to_end(tmp_path):
@@ -319,7 +323,7 @@ def test_the_updater_updates_a_copy_from_the_zip_end_to_end(tmp_path):
         return dest
     u = up.Updater(store, "0.2.0", fetch=lambda t: rel, fetch_file=fetch_file, kind=lambda: "zip", can_install=lambda: True,
                    apply=lambda path, root: steps.append(("apply", path.name)) or 7, restart=lambda: steps.append(("restart",)),
-                   folder=tmp_path / "dl", sleep=lambda s: None, wait_for_installer=0)
+                   quit_app=lambda: steps.append(("quit",)), folder=tmp_path / "dl", sleep=lambda s: None, wait_for_installer=0, before_quit=0)
     assert u.check()["kind"] == "zip" and u.public()["can_install"] is True
     u.install()
     for _ in range(100):
@@ -327,8 +331,8 @@ def test_the_updater_updates_a_copy_from_the_zip_end_to_end(tmp_path):
             break
         import time
         time.sleep(0.05)
-    assert steps == [("download", "WantedClip.zip", "tok", 50_000), ("apply", "WantedClip.zip"), ("restart",)]
-    assert "did not start by itself" in u.state["error"]                                                  # it would have been closed by the new copy: it was not
+    assert steps == [("download", "WantedClip.zip", "tok", 50_000), ("apply", "WantedClip.zip"), ("restart",), ("quit",)]       # files, then the helper, then this app ends
+    assert "did not start by itself" in u.state["error"]                                                  # (only seen if ending this app did not work)
     no_zip = up.Updater(store, "0.2.0", fetch=lambda t: {**rel, "zip": None, "asset": {"name": "WantedClip-Setup.exe", "size": 1, "url": "x"}},
                         fetch_file=fetch_file, kind=lambda: "zip", can_install=lambda: True, folder=tmp_path / "dl", sleep=lambda s: None, wait_for_installer=0)
     no_zip.check()

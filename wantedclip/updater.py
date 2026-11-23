@@ -6,8 +6,8 @@ the project is private, GitHub needs a token (a free "fine-grained" one that may
 
 * The installed app (WantedClip-Setup.exe) runs the new installer silently: it stops the running app, replaces the program files and starts the
   app again.
-* A copy unpacked from the zip downloads WantedClip.zip, installs any new parts the new version needs, copies the new files over its own folder
-  and starts itself again (the new copy closes the old one: see server._take_over).
+* A copy unpacked from the zip downloads WantedClip.zip, installs any new parts the new version needs, copies the new files over its own folder,
+  starts a small helper and ends; the helper waits until this app has ended (so its port is free), then starts the new copy.
 
 Your projects, clips and settings live in your WantedClip folder (in your user folder) and are not touched by either.
 """
@@ -252,24 +252,46 @@ def apply_zip(zip_path: Path, root: Path, run=subprocess.run, python: str | None
         shutil.rmtree(work, ignore_errors=True)
 
 
-def restart_from_zip(root: Path | None = None) -> None:
-    """Start the app again from this folder, in a minimised window of its own, apart from this app: the new copy closes this old one."""
+# A little program that waits until the app that started it has ended (so its port is free and nothing has to be closed by force), then starts
+# the start script in a minimised console of its own. It only needs Python itself.
+_RESTART_HELPER = r"""
+import ctypes, subprocess, sys, time
+pid, bat, root = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+try:
+    handle = ctypes.windll.kernel32.OpenProcess(0x00100000, False, pid)        # SYNCHRONIZE
+    if handle:
+        ctypes.windll.kernel32.WaitForSingleObject(handle, 180000)
+        ctypes.windll.kernel32.CloseHandle(handle)
+    else:
+        time.sleep(10)
+except Exception:
+    time.sleep(10)
+time.sleep(1.5)
+info = subprocess.STARTUPINFO()
+info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+info.wShowWindow = 7
+subprocess.Popen(["cmd.exe", "/c", bat, "startup"], cwd=root, creationflags=0x00000010 | 0x00000200, startupinfo=info, close_fds=True,
+                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+"""
+
+
+def restart_from_zip(root: Path | None = None, pid: int | None = None) -> None:
+    """Start the helper that starts this folder's app again once the process `pid` (this app) has ended. It must outlive this app."""
     root = root or Path(__file__).resolve().parent.parent
-    args = ["cmd.exe", "/c", str(root / "Start WantedClip.bat"), "startup"]
-    extra = {}
-    if hasattr(subprocess, "STARTUPINFO"):                                 # Windows: a console window of its own, minimised and not stealing focus
-        info = subprocess.STARTUPINFO()
-        info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        info.wShowWindow = 7                                               # SW_SHOWMINNOACTIVE
-        extra["startupinfo"] = info
-    base = 0x00000010 | 0x00000200                                         # CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP
+    args = [sys.executable, "-c", _RESTART_HELPER, str(pid or os.getpid()), str(root / "Start WantedClip.bat"), str(root)]
+    base = 0x08000000 | 0x00000200                                         # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
     for flags in (base | 0x01000000, base):                                # first out of the app's job (see winjob.py), then plainly
         try:
-            subprocess.Popen(args, cwd=str(root), creationflags=flags, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **extra)
+            subprocess.Popen(args, cwd=str(root), creationflags=flags, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return
         except (OSError, ValueError):
             continue
     raise UpdateError("Windows would not start the new version.")
+
+
+def end_this_app() -> None:
+    """The app ends itself (the helper started by restart_from_zip then starts the new copy)."""
+    os._exit(0)
 
 
 def launch_installer(path: Path) -> None:
@@ -289,11 +311,11 @@ class Updater:
     """What the app knows about updates, and the work of checking and installing (the pieces it uses can be swapped, for tests)."""
 
     def __init__(self, store, current: str = __version__, *, fetch=latest_release, fetch_file=download, launch=launch_installer,
-                 can_install=lambda: bool(install_kind()), kind=install_kind, apply=apply_zip, restart=restart_from_zip, folder: Path | None = None,
-                 clock=time.time, sleep=time.sleep, wait_for_installer: float = 180.0):
+                 can_install=lambda: bool(install_kind()), kind=install_kind, apply=apply_zip, restart=restart_from_zip, quit_app=end_this_app,
+                 folder: Path | None = None, clock=time.time, sleep=time.sleep, wait_for_installer: float = 180.0, before_quit: float = 2.5):
         self.store, self.current = store, current
         self.fetch, self.fetch_file, self.launch, self.can_install = fetch, fetch_file, launch, can_install
-        self.kind, self.apply, self.restart = kind, apply, restart
+        self.kind, self.apply, self.restart, self.quit_app, self.before_quit = kind, apply, restart, quit_app, before_quit
         self.folder = folder or Path(tempfile.gettempdir()) / "WantedClip-update"
         self.clock, self.sleep, self.wait_for_installer = clock, sleep, wait_for_installer
         self._lock = threading.RLock()
@@ -369,8 +391,9 @@ class Updater:
                 with self._lock:
                     self.state.update(phase="installing", pct=100)
                 self.apply(path, Path(__file__).resolve().parent.parent)        # the new files go over this folder (and any new parts are installed first)
-                self.restart()                                                  # the new copy starts, closes this old one and takes its place
-                self.sleep(self.wait_for_installer)                             # still here after this long: it did not take over
+                self.restart()                                                  # a helper that waits for this app to end, then starts the new copy
+                self.sleep(self.before_quit)                                    # the page gets its last answer ("restarting") ...
+                self.quit_app()                                                 # ... and this old copy ends, which frees its port for the new one
                 raise UpdateError("The new version was put in place, but it did not start by itself. Close this window and start WantedClip again.")
             if not latest.get("asset"):
                 raise UpdateError("This release has no installer attached yet. Try again in a few minutes.")
