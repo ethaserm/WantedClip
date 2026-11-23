@@ -2224,7 +2224,7 @@ function formatCard() {
       } catch (e) { toast(e.message, true); }
     });
     lf.querySelector('label').remove();
-    fill(lookSlot, h('span', { class: 'clabel' }, 'My design'), lf);
+    fill(lookSlot, h('span', { class: 'clabel' }, 'My custom design'), lf);
     lookSel = lookSlot.querySelector('select');
   };
   paintLook();
