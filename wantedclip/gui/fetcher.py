@@ -15,7 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
-from .ytauth import ONE_PIECE, auth_options, download_message, is_join_error
+from .ytauth import ONE_PIECE, auth_options, download_message, is_forbidden, is_join_error, retry_other_clients
 
 QUALITIES = {
     "best": "bv*[height<=1080]+ba/b[height<=1080]/b",
@@ -195,17 +195,26 @@ class Fetcher:
                 self._update(did, live=True, title=probe.get("title") or it["url"])
                 self._record(it, ev, probe, folder)
                 return
-            try:
-                with yt_dlp.YoutubeDL(opts) as ydl:
-                    info = ydl.extract_info(it["url"], download=True)
-            except yt_dlp.utils.DownloadError as e:
-                if ev.is_set() or it["quality"] == "audio" or not is_join_error(str(e)):
-                    raise
-                self._update(did, message="Joining picture and sound failed. Trying a one-piece download...")
+            def whole(more=None):
+                with yt_dlp.YoutubeDL({**opts, **(more or {})}) as ydl:
+                    return ydl.extract_info(it["url"], download=True)
+
+            def clear():
                 for left in folder.glob("*"):                      # the half-finished pieces would be picked up as the video
                     left.unlink(missing_ok=True)
-                with yt_dlp.YoutubeDL({**opts, "format": ONE_PIECE}) as ydl:
-                    info = ydl.extract_info(it["url"], download=True)
+            try:
+                info = whole()
+            except yt_dlp.utils.DownloadError as e:
+                if ev.is_set():
+                    raise
+                if is_forbidden(str(e)):                           # YouTube refused this kind of app: ask the way other apps do
+                    info = retry_other_clients(it["url"], e, whole, say=lambda m: self._update(did, message=m), clean=clear, should_stop=ev.is_set)
+                elif it["quality"] != "audio" and is_join_error(str(e)):
+                    self._update(did, message="Joining picture and sound failed. Trying a one-piece download...")
+                    clear()
+                    info = whole({"format": ONE_PIECE})
+                else:
+                    raise
         except yt_dlp.utils.DownloadError as e:
             if ev.is_set():
                 raise _Stop() from e

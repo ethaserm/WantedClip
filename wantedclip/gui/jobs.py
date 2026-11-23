@@ -24,7 +24,7 @@ from ..transcript_edit import merge_override
 from ..pipeline import Cancelled
 from ..presets import NEEDS_FACES, WHISPER, output_size
 from .store import Store, export_subfolder_name, pick_song, render_signature, screen_title, song_file
-from .ytauth import ONE_PIECE, auth_options, download_message, is_join_error  # noqa: F401  (download_message is re-exported)
+from .ytauth import ONE_PIECE, auth_options, download_message, is_forbidden, is_join_error, retry_other_clients  # noqa: F401  (download_message is re-exported)
 
 # where each engine stage sits on the project's 0-1 progress bar
 RANGES = {"download": (0.0, 0.08), "transcribe": (0.08, 0.72), "highlights": (0.72, 0.99)}
@@ -208,20 +208,26 @@ class Manager:
         opts.update(extra)
         log(f"Download login: {used or 'none'}")
         try:
-            try:
-                with yt_dlp.YoutubeDL(opts) as ydl:
-                    info = ydl.extract_info(url, download=True)
-                    path = Path(ydl.prepare_filename(info)).with_suffix(".mp4")
-            except yt_dlp.utils.DownloadError as e:
-                if not is_join_error(str(e)):
-                    raise
-                # joining the picture and sound failed: try again with a single ready-made file (nothing to join)
-                log("Joining picture and sound failed; trying a one-piece download instead.")
+            def whole(more=None):
+                with yt_dlp.YoutubeDL({**opts, **(more or {})}) as ydl:
+                    got = ydl.extract_info(url, download=True)
+                    return got, Path(ydl.prepare_filename(got)).with_suffix(".mp4")
+
+            def clear():
                 for left in dest.glob("*"):
                     left.unlink(missing_ok=True)
-                with yt_dlp.YoutubeDL({**opts, "format": ONE_PIECE}) as ydl:
-                    info = ydl.extract_info(url, download=True)
-                    path = Path(ydl.prepare_filename(info)).with_suffix(".mp4")
+            try:
+                info, path = whole()
+            except yt_dlp.utils.DownloadError as e:
+                if is_forbidden(str(e)):                           # YouTube refused this kind of app: ask the way other apps do
+                    info, path = retry_other_clients(url, e, whole, say=lambda m: log(m), clean=clear, should_stop=ev.is_set)
+                elif is_join_error(str(e)):
+                    # joining the picture and sound failed: try again with a single ready-made file (nothing to join)
+                    log("Joining picture and sound failed; trying a one-piece download instead.")
+                    clear()
+                    info, path = whole({"format": ONE_PIECE})
+                else:
+                    raise
         except yt_dlp.utils.DownloadError as e:
             raise SystemExit(download_message(str(e), used)) from e
         if not path.exists():

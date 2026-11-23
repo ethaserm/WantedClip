@@ -72,6 +72,8 @@ PICKS = ("auto", "text", "action")
 COOKIE_BROWSERS = ("", "chrome", "edge", "firefox", "brave", "opera", "vivaldi")
 MUSIC_TYPES = (".mp3", ".m4a", ".aac", ".wav", ".ogg", ".oga", ".flac", ".opus")
 MAX_MUSIC = 60 * 1024 * 1024
+SOUND_FROM_VIDEO = (".mp4", ".mkv", ".mov", ".webm", ".m4v", ".avi", ".flv", ".ts")        # a video's sound can be a song too (the whole sound is taken out)
+MAX_MUSIC_VIDEO = 2 * 1024 * 1024 * 1024
 MAX_SONGS = 40
 LOGO_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 MAX_LOGO = 8 * 1024 * 1024
@@ -910,43 +912,40 @@ class Handler(BaseHTTPRequestHandler):
         self.app.store.update(pid, lambda q: q["clips"][i].update(sfx=items) if items else q["clips"][i].pop("sfx", None))
         self._json(self.app.serialize(self.app.store.get(pid))["clips"][i])
 
-    def h_music_post(self, qs):
-        """Add a song to the library (it is shared by every project). The first song added becomes the default one."""
-        name = re.sub(r"[^\w.\- ]+", "_", (qs.get("name") or ["music"])[0])[-120:] or "music"
-        ext = Path(name).suffix.lower()
-        if ext not in MUSIC_TYPES:
-            raise ApiError(400, "Use a sound file: mp3, m4a, wav, ogg, flac or aac.")
-        length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0:
-            raise ApiError(400, "Empty upload.")
-        if length > MAX_MUSIC or (self.app.max_upload and length > self.app.max_upload):
-            self.close_connection = True
-            raise ApiError(413, f"That music file is too big (the limit is {MAX_MUSIC // (1024 * 1024)} MB).")
+    def _new_song(self, source: Path, name: str, *, video: bool, keep_source: bool = False) -> dict:
+        """Put a sound (or the whole sound of a video, as an mp3) into the library. `name` is what it is called. Raises ApiError."""
         store = self.app.store
         if len(user_songs(store.brand())) >= MAX_SONGS:
-            self.close_connection = True
             raise ApiError(400, f"The library holds {MAX_SONGS} songs. Remove one to add another.")
         store.brand_dir.mkdir(parents=True, exist_ok=True)
         rev = int(time.time() * 1000)
+        ext = ".mp3" if video else (source.suffix.lower() or ".mp3")
         dest = store.brand_dir / f"music_{rev}{ext}"
         while dest.exists():
             rev += 1
             dest = store.brand_dir / f"music_{rev}{ext}"
-        left = length
-        with open(dest, "wb") as fh:
-            while left > 0:
-                chunk = self.rfile.read(min(1 << 20, left))
-                if not chunk:
-                    break
-                fh.write(chunk)
-                left -= len(chunk)
-        if left > 0:
+        try:
+            if video:                                                 # the whole sound of the video: no picture, nothing cut
+                r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-nostdin", "-i", str(source), "-vn", "-map", "0:a:0", "-c:a", "libmp3lame", "-b:a", "192k", str(dest)],
+                                   capture_output=True, text=True, errors="replace", timeout=1800)
+                if r.returncode != 0 or not dest.is_file():
+                    raise ApiError(400, "There is no sound in that video, or it could not be read.")
+                name = re.sub(r"\s*\[[A-Za-z0-9_-]{6,}\]", "", Path(name).stem).strip() + ".mp3"        # no [video id] in the name
+            elif keep_source:
+                shutil.copyfile(source, dest)
+            else:
+                os.replace(source, dest)
+            duration = probe_audio(dest)
+            if duration is None or duration < 5:
+                raise ApiError(400, "That doesn't look like a music file (or it is shorter than 5 seconds).")
+        except (ApiError, subprocess.SubprocessError, OSError) as e:
             dest.unlink(missing_ok=True)
-            raise ApiError(400, "The upload was cut off. Try again.")
-        duration = probe_audio(dest)
-        if duration is None or duration < 5:
-            dest.unlink(missing_ok=True)
-            raise ApiError(400, "That doesn't look like a music file (or it is shorter than 5 seconds).")
+            if isinstance(e, ApiError):
+                raise
+            raise ApiError(400, f"The sound could not be taken out of that file: {e}")
+        finally:
+            if not keep_source:
+                source.unlink(missing_ok=True)
         entry = {"id": f"s{rev}", "file": dest.name, "name": name, "duration": round(duration, 1), "rev": rev}
 
         def add(b):
@@ -954,6 +953,50 @@ class Handler(BaseHTTPRequestHandler):
             if not b.get("music"):
                 b["music"] = entry
         store.update_brand(add)
+        return entry
+
+    def h_music_post(self, qs):
+        """Add a song to the library (it is shared by every project). The first song added becomes the default one.
+        A video works too: its whole sound is taken out and kept as the song."""
+        name = re.sub(r"[^\w.\- \[\]]+", "_", (qs.get("name") or ["music"])[0])[-120:] or "music"
+        ext = Path(name).suffix.lower()
+        video = ext in SOUND_FROM_VIDEO
+        if ext not in MUSIC_TYPES and not video:
+            raise ApiError(400, "Use a sound file (mp3, m4a, wav, ogg, flac, aac) or a video (mp4, mkv, mov, webm): its sound is taken out.")
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            raise ApiError(400, "Empty upload.")
+        limit = MAX_MUSIC_VIDEO if video else MAX_MUSIC
+        if length > limit or (self.app.max_upload and length > self.app.max_upload):
+            self.close_connection = True
+            raise ApiError(413, f"That file is too big (the limit is {limit // (1024 * 1024)} MB).")
+        store = self.app.store
+        if len(user_songs(store.brand())) >= MAX_SONGS:
+            self.close_connection = True
+            raise ApiError(400, f"The library holds {MAX_SONGS} songs. Remove one to add another.")
+        store.brand_dir.mkdir(parents=True, exist_ok=True)
+        tmp = store.brand_dir / f"upload_{int(time.time() * 1000)}_{secrets.token_hex(3)}{ext}"
+        left = length
+        with open(tmp, "wb") as fh:
+            while left > 0:
+                chunk = self.rfile.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                fh.write(chunk)
+                left -= len(chunk)
+        if left > 0:
+            tmp.unlink(missing_ok=True)
+            raise ApiError(400, "The upload was cut off. Try again.")
+        entry = self._new_song(tmp, name, video=video)
+        self._json({**self._brand_info(), "added": entry["id"]}, 201)
+
+    def h_download_music(self, qs, did):
+        """Take the sound of a finished download (a video, or an mp3) into the music library."""
+        self._download_item(did)
+        f = self.app.fetcher.file_path(did)
+        if f is None:
+            raise ApiError(404, "That download isn't finished or the file is gone.")
+        entry = self._new_song(f, f.name, video=f.suffix.lower() in SOUND_FROM_VIDEO, keep_source=True)
         self._json({**self._brand_info(), "added": entry["id"]}, 201)
 
     def _song(self, qs) -> dict:
@@ -2495,6 +2538,7 @@ ROUTES = [
     ("POST", re.compile(r"/api/editor/sample-preview"), Handler.h_editor_sample_preview),
     ("POST", re.compile(r"/api/editor/apply"), Handler.h_editor_apply),
     ("GET", re.compile(r"/api/brand"), Handler.h_brand_get),
+    ("POST", re.compile(rf"/api/downloads/{PID}/music"), Handler.h_download_music),
     ("POST", re.compile(r"/api/music/default"), Handler.h_music_default),
     ("POST", re.compile(r"/api/music"), Handler.h_music_post),
     ("DELETE", re.compile(r"/api/music"), Handler.h_music_delete),

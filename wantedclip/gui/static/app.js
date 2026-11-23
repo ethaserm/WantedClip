@@ -128,7 +128,7 @@ const songName = (n) => String(n || '').replace(/\.[A-Za-z0-9]{2,5}$/, '');
 async function uploadSongFiles(files) {
   const added = []; let latest = null;
   for (const f of files) {
-    toast(`Adding ${songName(f.name)}...`);
+    toast(/\.(mp4|mkv|mov|webm|m4v|avi|flv|ts)$/i.test(f.name) ? `Taking the sound out of ${songName(f.name)} (a long video takes a minute)...` : `Adding ${songName(f.name)}...`);
     try {
       const r = await fetch('/api/music?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'X-Token': TOKEN }, body: f });
       const d = await r.json().catch(() => ({}));
@@ -1192,7 +1192,7 @@ function projectView(pid) {
           picker('Ending', ENDINGS, endingOf(e.ending), 'ending'),
           picker('Original sound', SOUNDS, e.sound || 'keep', 'sound'))),
         h('div', { class: 'trow' }, (() => {
-          const file = h('input', { type: 'file', multiple: true, accept: 'audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac', style: { display: 'none' } });
+          const file = h('input', { type: 'file', multiple: true, accept: 'audio/*,video/*,.mp3,.m4a,.wav,.ogg,.flac,.aac,.mp4,.mkv,.mov,.webm', style: { display: 'none' } });
           file.addEventListener('change', async () => {
             const files = [...file.files]; file.value = '';
             if (!files.length) return;
@@ -1228,7 +1228,7 @@ function projectView(pid) {
           autoSel.addEventListener('change', () => post({ auto_music: autoSel.value }));
           audio.auto = autoSel;
           return h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Audio'), normTog, musTog, audio.song, audio.play, audio.def, audio.remove, audio.none,
-            h('button', { class: 'btn small', title: 'Add songs from your computer. Pick as many as you like, then choose one per project.', onclick: () => file.click() }, icon('upload', 14), 'Add songs'),
+            h('button', { class: 'btn small', title: 'Add songs from your computer: sound files, or videos (their whole sound is taken out). Pick as many as you like.', onclick: () => file.click() }, icon('upload', 14), 'Add songs'),
             file, volSel, autoSel);
         })()),
         h('div', { class: 'trow end' },
@@ -1991,6 +1991,11 @@ function downloadView() {
         it.status === 'done' && it.quality !== 'audio' ? h('button', { class: 'btn small primary', onclick: async () => {
           try { const p = await api('POST', '/api/projects', { path: it.path, title: it.title, options: {} }); location.hash = '#/p/' + p.id; } catch (e) { toast(e.message, true); }
         } }, icon('scissors', 14), 'Make clips from this') : null,
+        it.status === 'done' && !isPublic() ? h('button', { class: 'btn small', title: 'Take the whole sound of this download into your music (Music page)', onclick: async (e) => {
+          e.target.disabled = true;
+          try { await api('POST', `/api/downloads/${it.id}/music`, {}); toast('Added to your music. Find it on the Music page.'); } catch (err) { toast(err.message, true); }
+          e.target.disabled = false;
+        } }, icon('music', 14), 'Use as music') : null,
         it.status === 'done' ? h('a', { class: 'btn small', href: mediaUrl(`/media/downloads/${it.id}/file`), download: '' }, icon('download', 14), 'Save a copy') : null,
         it.status === 'done' && !isPublic() ? h('button', { class: 'btn small', onclick: () => api('POST', `/api/downloads/${it.id}/open-folder`, {}).catch((e) => toast(e.message, true)) }, icon('folder', 14), 'Show in folder') : null,
         active && it.live ? h('button', { class: 'btn small primary', title: 'Stop recording and keep what has been recorded', onclick: () => api('POST', `/api/downloads/${it.id}/stop`, {}).catch((e) => toast(e.message, true)) }, 'Stop and keep') : null,
@@ -3057,7 +3062,7 @@ function musicView() {
   const root = h('div', { class: 'page' });
   const mine = h('div', { class: 'songgrid' }), built = h('div', { class: 'songgrid' });
   let dead = false, info = { songs: [] };
-  const file = h('input', { type: 'file', multiple: true, accept: 'audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac', style: { display: 'none' } });
+  const file = h('input', { type: 'file', multiple: true, accept: 'audio/*,video/*,.mp3,.m4a,.wav,.ogg,.flac,.aac,.mp4,.mkv,.mov,.webm', style: { display: 'none' } });
   file.addEventListener('change', async () => {
     const files = [...file.files]; file.value = '';
     if (!files.length) return;
@@ -3083,7 +3088,7 @@ function musicView() {
   }
   root.addEventListener('play', (ev) => { root.querySelectorAll('audio').forEach((a) => { if (a !== ev.target) a.pause(); }); }, true);
   root.append(
-    h('div', { class: 'dash-head' }, h('div', {}, h('h1', {}, 'Music'), h('p', { class: 'hint' }, 'Play a song to hear it. Pick one for each project in the Editor.')),
+    h('div', { class: 'dash-head' }, h('div', {}, h('h1', {}, 'Music'), h('p', { class: 'hint' }, 'Play a song to hear it. Pick one for each project in the Editor. Add sound files or videos: a video\'s sound is taken out.')),
       h('button', { class: 'btn primary', onclick: () => file.click() }, icon('upload', 16), 'Add songs'), file),
     h('h2', { class: 'sechead' }, 'My songs'), mine,
     h('h2', { class: 'sechead' }, 'Built-in music'), h('p', { class: 'hint songnote' }, 'Made by the app, so nobody can claim it.'), built,

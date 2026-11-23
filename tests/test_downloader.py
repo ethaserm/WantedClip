@@ -277,6 +277,67 @@ def test_a_project_made_from_a_link_also_falls_back_when_joining_fails(tmp_path,
     assert not list((store.dir(p["id"]) / "source").glob("*.m4a"))              # the leftover piece is gone
 
 
+def test_a_403_from_youtube_is_asked_again_the_way_other_apps_ask(api, monkeypatch):
+    seen = []
+
+    class YDL:
+        def __init__(self, opts): self.opts = opts
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+        def extract_info(self, url, download=True):
+            if not download:
+                return {"title": "T", "is_live": False}
+            clients = (self.opts.get("extractor_args") or {}).get("youtube", {}).get("player_client")
+            seen.append(clients)
+            folder = Path(self.opts["outtmpl"]).parent
+            if clients != ["tv"]:                                  # only one kind of app is let through; the others get a half file and a 403
+                (folder / "T [abc].f137.mp4.part").write_bytes(b"v" * 5000)
+                raise FakeDownloadError("unable to download video data: HTTP Error 403: Forbidden")
+            Path(self.opts["outtmpl"].replace("%(title).80s", "T").replace("%(id)s", "abc").replace("%(ext)s", "mp4")).write_bytes(b"x" * 100)
+            return {"title": "T", "id": "abc"}
+    module = types.ModuleType("yt_dlp")
+    module.YoutubeDL = YDL
+    module.utils = types.SimpleNamespace(DownloadError=FakeDownloadError)
+    monkeypatch.setitem(sys.modules, "yt_dlp", module)
+    api.call("POST", "/api/downloads", {"urls": ["https://www.youtube.com/watch?v=abc"], "quality": "best"})
+    item = wait_for(api, lambda it: it and it[0]["status"] in ("done", "error"))[0]
+    assert item["status"] == "done" and item["size"] == 100                                           # the leftover half file was not picked
+    assert seen == [None, ["web_safari"], ["tv"]]                                                       # the normal way first, then the others until one works
+
+
+def test_when_every_way_gets_a_403_the_message_says_what_to_do(api, monkeypatch):
+    class YDL:
+        def __init__(self, opts): self.opts = opts
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+        def extract_info(self, url, download=True):
+            if not download:
+                return {"title": "T", "is_live": False}
+            raise FakeDownloadError("unable to download video data: HTTP Error 403: Forbidden")
+    module = types.ModuleType("yt_dlp")
+    module.YoutubeDL = YDL
+    module.utils = types.SimpleNamespace(DownloadError=FakeDownloadError)
+    monkeypatch.setitem(sys.modules, "yt_dlp", module)
+    api.call("POST", "/api/downloads", {"urls": ["https://www.youtube.com/watch?v=abc"], "quality": "best"})
+    item = wait_for(api, lambda it: it and it[0]["status"] in ("done", "error"))[0]
+    assert item["status"] == "error" and "403" in item["error"] and "Update Downloader.bat" in item["error"] and "YTDown" in item["error"]
+
+
+def test_only_a_403_on_youtube_is_retried_with_other_clients():
+    from wantedclip.gui import ytauth
+    tried = []
+    ok = lambda extra: tried.append(extra) or "got it"
+    assert ytauth.is_forbidden("ERROR: unable to download video data: HTTP Error 403: Forbidden") and not ytauth.is_forbidden("Video unavailable")
+    assert ytauth.retry_other_clients("https://youtu.be/x", RuntimeError("HTTP Error 403: Forbidden"), ok) == "got it" and len(tried) == 1
+    for url, err in (("https://vimeo.com/1", "HTTP Error 403: Forbidden"), ("https://youtu.be/x", "This video is private")):       # not YouTube, or not a 403: raised as it was
+        tried.clear()
+        with pytest.raises(RuntimeError):
+            ytauth.retry_other_clients(url, RuntimeError(err), ok)
+        assert tried == []
+
+
 def test_downloads_switch_on_every_javascript_runtime_that_can_be_found(api, fake_ytdlp, tmp_path, monkeypatch):
     from wantedclip.gui import ytauth
     fake_bin = tmp_path / "Scripts"

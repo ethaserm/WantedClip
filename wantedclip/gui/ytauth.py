@@ -92,6 +92,32 @@ def download_message(raw: str, browser: str = "") -> str:
     return msg + NO_RUNTIME_HINT if youtube_trouble and not have_js_runtime() else msg
 
 
+FORBIDDEN = re.compile(r"HTTP Error 403|403:? Forbidden|unable to download video data", re.I)
+CLIENT_FALLBACKS = (["web_safari"], ["tv"], ["mweb"], ["android_vr"])      # YouTube treats each kind of app differently: if one is refused, another often works
+
+
+def is_forbidden(raw) -> bool:
+    """True when YouTube answered "403 Forbidden" to the video data itself (it knew the video, but would not hand it to this kind of app)."""
+    return bool(FORBIDDEN.search(plain_error(raw)))
+
+
+def retry_other_clients(url: str, error: Exception, run, say=lambda msg: None, clean=lambda: None, should_stop=lambda: False):
+    """After a "403 Forbidden" from YouTube, ask again the way other apps do (web_safari, tv, mweb, android_vr), one after the other.
+    `run(extra_options)` does the download and returns its result; the FIRST error is raised when none of them works."""
+    if not is_forbidden(error) or not re.search(r"youtube\.com|youtu\.be", str(url)):
+        raise error
+    for n, clients in enumerate(CLIENT_FALLBACKS, 1):
+        if should_stop():
+            break
+        say(f"YouTube said no. Trying another way ({n} of {len(CLIENT_FALLBACKS)})...")
+        clean()
+        try:
+            return run({"extractor_args": {"youtube": {"player_client": list(clients)}}})
+        except Exception:  # noqa: BLE001 - the next way may work
+            continue
+    raise error
+
+
 PERMANENT = re.compile(r"confirm your age|age[- ]restricted|inappropriate for some users|members[- ]only|join this channel|private video", re.I)
 
 
@@ -150,6 +176,10 @@ def _download_message(raw: str, browser: str = "") -> str:
         return ("The downloader inside the app is out of date (YouTube changes often). Double-click \"Update Downloader.bat\" "
                 "in your WantedClip folder, then start the app again and try again. If it still fails after that, your "
                 "network may be blocking YouTube: then drag a video file into the app instead.")
+    if FORBIDDEN.search(text):
+        return ("YouTube would not hand over this video (403 Forbidden), even after the app tried four other ways. Usually an update fixes it: "
+                "double-click \"Update Downloader.bat\", then start the app again. If it still fails, choose the browser you are signed in to "
+                "YouTube with (Settings, YouTube login), or use \"Get it on YTDown instead\".")
     if is_join_error(text):
         return ("The video downloaded but joining its picture and sound failed (an ffmpeg problem on this computer). "
                 "Drag a video file into the app instead, or try again later.")

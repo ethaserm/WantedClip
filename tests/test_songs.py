@@ -176,3 +176,38 @@ def test_a_clip_can_be_exported_with_built_in_music(api, video):
     api.call("POST", f"/api/projects/{pid}/export", {})
     p = api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" and not c["stale"] for c in p["clips"]))
     assert probe(str(api.app.store.dir(pid) / p["clips"][0]["file"])).has_audio
+
+
+def video_with_sound(tmp_path, name="QKThr [9wCfNFmpL1s].mp4", secs=9, sound=True):
+    f = tmp_path / name
+    cmd = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=blue:size=160x90:rate=10:duration={secs}"]
+    cmd += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={secs}", "-c:a", "aac"] if sound else ["-an"]
+    subprocess.run(cmd + ["-c:v", "libx264", "-pix_fmt", "yuv420p", str(f)], check=True)
+    return f
+
+
+def test_a_video_can_be_added_as_a_song_its_whole_sound_is_taken_out(api, tmp_path):
+    f = video_with_sound(tmp_path)
+    code, body, _ = api.call("POST", "/api/music?name=" + f.name.replace(" ", "%20"), f.read_bytes())
+    assert code == 201, body
+    song = mine(body)[0]
+    assert song["name"] == "QKThr.mp3" and 8.5 < song["duration"] < 10                                  # the video's [id] is not in the name; all 9 seconds are there
+    stored = api.app.store.brand_dir / api.app.store.brand()["songs"][0]["file"]
+    assert stored.suffix == ".mp3" and not list(api.app.store.brand_dir.glob("upload_*"))             # only the sound is kept, the video upload is gone
+    silent = video_with_sound(tmp_path, "silent.mp4", sound=False)
+    code, body, _ = api.call("POST", "/api/music?name=silent.mp4", silent.read_bytes())
+    assert code == 400 and "no sound" in body["error"] and len(mine(api.call("GET", "/api/brand")[1])) == 1
+    assert not list(api.app.store.brand_dir.glob("music_*.mp3.*")) and len(list(api.app.store.brand_dir.glob("music_*"))) == 1       # nothing is left behind by the failure
+    assert api.call("POST", "/api/music?name=notes.docx", b"hello")[0] == 400
+
+
+def test_a_finished_download_can_become_a_song_and_stays_a_download(api, tmp_path):
+    f = video_with_sound(tmp_path, "T [abc123xyz].mp4")
+    folder = api.app.fetcher.dir / "aaaaaaaaaa"
+    folder.mkdir(parents=True)
+    (folder / f.name).write_bytes(f.read_bytes())
+    api.app.fetcher._items.append({"id": "aaaaaaaaaa", "url": "https://youtu.be/x", "status": "done", "quality": "best", "file": f.name, "title": "T"})
+    code, body, _ = api.call("POST", "/api/downloads/aaaaaaaaaa/music", {})
+    assert code == 201 and mine(body)[0]["name"] == "T.mp3"
+    assert (folder / f.name).is_file()                                                                  # the download itself is still there
+    assert api.call("POST", "/api/downloads/bbbbbbbbbb/music", {})[0] == 404
