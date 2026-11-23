@@ -23,7 +23,7 @@ from ..media import make_thumb, probe
 from ..transcript_edit import merge_override
 from ..pipeline import Cancelled
 from ..presets import NEEDS_FACES, WHISPER, output_size
-from .store import Store, export_subfolder_name, pick_song, render_signature, screen_title
+from .store import Store, export_subfolder_name, pick_song, render_signature, screen_title, song_file
 from .ytauth import ONE_PIECE, auth_options, download_message, is_join_error  # noqa: F401  (download_message is re-exported)
 
 # where each engine stage sits on the project's 0-1 progress bar
@@ -618,8 +618,11 @@ class Manager:
         music_path = None
         song = pick_song(brand, exp) if exp.get("music") else None
         if song:
-            candidate = self.store.brand_dir / song["file"]
-            music_path = str(candidate) if candidate.is_file() else None
+            try:
+                candidate = song_file(self.store.brand_dir, song)
+            except Exception:  # noqa: BLE001 - a built-in song that cannot be made must not stop the export
+                candidate = None
+            music_path = str(candidate) if candidate else None
         logo_path = None
         if (exp.get("brand") or {}).get("logo") and brand.get("logo"):
             candidate = self.store.brand_dir / brand["logo"]["file"]

@@ -61,18 +61,41 @@ def screen_title(export: dict, project_title: str) -> str:
 SONG_ID = re.compile(r"[A-Za-z0-9_-]{1,40}")
 
 
-def songs(brand: dict | None) -> list[dict]:
-    """The song library (oldest first). A track added before there was a library (only brand["music"]) counts as part of it."""
+def user_songs(brand: dict | None) -> list[dict]:
+    """The songs you added (oldest first). A track added before there was a library (only brand["music"]) counts as one of them."""
     brand = brand or {}
     out = [s for s in (brand.get("songs") or []) if isinstance(s, dict) and SONG_ID.fullmatch(str(s.get("id") or "")) and s.get("file")]
     m = brand.get("music")
-    if isinstance(m, dict) and m.get("file") and not any(s["file"] == m["file"] for s in out):
+    if isinstance(m, dict) and m.get("file") and not m.get("builtin") and not any(s["file"] == m["file"] for s in out):
         out.insert(0, {**m, "id": m.get("id") or f"m{m.get('rev', 0)}"})
     return out
 
 
-def pick_song(brand: dict | None, export: dict | None = None) -> dict | None:
-    """The song a project plays: the one it chose, else the default one, else the first in the library."""
+def builtin_songs() -> list[dict]:
+    """The music the app makes itself (see automusic.py): always there, nothing to download, nothing copyrighted."""
+    from ..automusic import LENGTH, PRESETS, VERSION
+    return [{"id": f"p-{k}", "file": f"presets/auto_{k}_v{VERSION}.wav", "name": name, "about": about, "duration": LENGTH[k], "rev": f"{k}{VERSION}", "builtin": True}
+            for k, (name, about) in PRESETS.items()]
+
+
+def songs(brand: dict | None) -> list[dict]:
+    """Every song a project can play: the ones you added, then the built-in ones."""
+    return user_songs(brand) + builtin_songs()
+
+
+def song_file(brand_dir: Path, song: dict | None) -> Path | None:
+    """The sound file of a song (a built-in one is made now if it is not there yet), or None when it is gone."""
+    if not song:
+        return None
+    if song.get("builtin"):
+        from ..automusic import ensure_track
+        return ensure_track(Path(brand_dir) / "presets", str(song["id"])[2:])
+    f = Path(brand_dir) / str(song["file"])
+    return f if f.is_file() else None
+
+
+def pick_song(brand: dict | None, export: dict | None = None) -> dict:
+    """The song a project plays: the one it chose, else the default one, else the first of your songs (or the first built-in one)."""
     library = songs(brand)
     want = str((export or {}).get("music_track") or "")
     for s in library:
@@ -82,7 +105,7 @@ def pick_song(brand: dict | None, export: dict | None = None) -> dict | None:
     for s in library:
         if isinstance(default, dict) and s["file"] == default.get("file"):
             return s
-    return library[0] if library else None
+    return library[0]
 
 
 def render_signature(clip: dict, export: dict, brand: dict | None = None, title_text: str = "", mark: tuple | None = None, campaign: dict | None = None) -> dict:

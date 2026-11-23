@@ -16,6 +16,11 @@ def tone(tmp_path, name, secs=8, hz=600):
     return f.read_bytes()
 
 
+def mine(info):
+    """The songs you added (the built-in ones are listed too)."""
+    return [x for x in info["songs"] if not x.get("builtin")]
+
+
 def add(api, tmp_path, name, **kw):
     code, body, _ = api.call("POST", f"/api/music?name={name.replace(' ', '%20')}", tone(tmp_path, name, **kw))
     assert code == 201, body
@@ -25,10 +30,10 @@ def add(api, tmp_path, name, **kw):
 def test_songs_are_added_one_after_another_and_the_first_is_the_default(api, tmp_path):
     first = add(api, tmp_path, "QKThr.mp3", hz=500)
     second = add(api, tmp_path, "Nocturne Op9 No2.mp3", hz=700)
-    assert [x["name"] for x in second["songs"]] == ["QKThr.mp3", "Nocturne Op9 No2.mp3"]
-    assert [x["default"] for x in second["songs"]] == [True, False] and second["music"]["name"] == "QKThr.mp3"
-    assert first["added"] != second["added"] and second["added"] == second["songs"][1]["id"]
-    assert all(8 <= x["duration"] <= 9 for x in second["songs"])
+    assert [x["name"] for x in mine(second)] == ["QKThr.mp3", "Nocturne Op9 No2.mp3"]
+    assert [x["default"] for x in mine(second)] == [True, False] and second["music"]["name"] == "QKThr.mp3"
+    assert first["added"] != second["added"] and second["added"] == mine(second)[1]["id"]
+    assert all(8 <= x["duration"] <= 9 for x in mine(second))
 
 
 def test_the_default_can_be_changed_and_a_song_removed(api, tmp_path):
@@ -36,15 +41,15 @@ def test_the_default_can_be_changed_and_a_song_removed(api, tmp_path):
     two = add(api, tmp_path, "two.mp3")["added"]
     three = add(api, tmp_path, "three.mp3")["added"]
     body = api.call("POST", f"/api/music/default?id={two}")[1]
-    assert body["music"]["name"] == "two.mp3" and [x["default"] for x in body["songs"]] == [False, True, False]
+    assert body["music"]["name"] == "two.mp3" and [x["default"] for x in mine(body)] == [False, True, False]
     assert api.call("POST", "/api/music/default?id=nosuch")[0] == 404
-    assert api.call("DELETE", f"/api/music?id={three}")[1]["songs"][-1]["name"] == "two.mp3"      # a song that is not the default goes quietly
+    assert mine(api.call("DELETE", f"/api/music?id={three}")[1])[-1]["name"] == "two.mp3"          # a song that is not the default goes quietly
     assert len(list(api.app.store.brand_dir.glob("music_*"))) == 2
     body = api.call("DELETE", f"/api/music?id={two}")[1]                                           # the default goes: the next one takes over
-    assert [x["name"] for x in body["songs"]] == ["one.mp3"] and body["music"]["name"] == "one.mp3"
+    assert [x["name"] for x in mine(body)] == ["one.mp3"] and body["music"]["name"] == "one.mp3"
     assert api.call("DELETE", "/api/music?id=nosuch")[0] == 404
     body = api.call("DELETE", f"/api/music?id={body['music']['id']}")[1]
-    assert body["songs"] == [] and body["music"] is None and not list(api.app.store.brand_dir.glob("music_*"))
+    assert mine(body) == [] and body["music"]["name"] == "Hype" and not list(api.app.store.brand_dir.glob("music_*"))   # none of yours left: the built-in music plays
 
 
 def test_a_song_plays_from_its_own_address_and_can_be_scrubbed(api, tmp_path):
@@ -71,12 +76,12 @@ def test_a_track_from_before_the_library_is_part_of_it(api, tmp_path):
     (store.brand_dir / "music_111.mp3").write_bytes(tone(tmp_path, "old.mp3"))
     store.update_brand(lambda b: b.update(music={"file": "music_111.mp3", "name": "old.mp3", "duration": 8.0, "rev": 111}))      # how an older version saved it
     info = api.call("GET", "/api/brand")[1]
-    assert [x["name"] for x in info["songs"]] == ["old.mp3"] and info["songs"][0]["default"] and info["music"]["name"] == "old.mp3"
+    assert [x["name"] for x in mine(info)] == ["old.mp3"] and mine(info)[0]["default"] and info["music"]["name"] == "old.mp3"
     new = add(api, tmp_path, "new.mp3")
-    assert [x["name"] for x in new["songs"]] == ["old.mp3", "new.mp3"] and new["music"]["name"] == "old.mp3"
-    assert api.call("GET", f"/media/music/{info['songs'][0]['id']}?t={api.token}", raw=True)[0] == 200
-    body = api.call("DELETE", f"/api/music?id={info['songs'][0]['id']}")[1]
-    assert [x["name"] for x in body["songs"]] == ["new.mp3"] and body["music"]["name"] == "new.mp3"
+    assert [x["name"] for x in mine(new)] == ["old.mp3", "new.mp3"] and new["music"]["name"] == "old.mp3"
+    assert api.call("GET", f"/media/music/{mine(info)[0]['id']}?t={api.token}", raw=True)[0] == 200
+    body = api.call("DELETE", f"/api/music?id={mine(info)[0]['id']}")[1]
+    assert [x["name"] for x in mine(body)] == ["new.mp3"] and body["music"]["name"] == "new.mp3"
     assert not (store.brand_dir / "music_111.mp3").exists()
 
 
@@ -86,7 +91,7 @@ def test_a_project_plays_the_song_it_chose_else_the_default(tmp_path):
     assert pick_song(brand, {})["id"] == "s1"                                          # nothing chosen: the default
     assert pick_song(brand, {"music_track": "s2"})["id"] == "s2"
     assert pick_song(brand, {"music_track": "gone"})["id"] == "s1"                     # the chosen song was removed: back to the default
-    assert pick_song({}, {"music_track": "s2"}) is None and songs(None) == []
+    assert pick_song({}, {"music_track": "s2"})["id"] == "p-hype" and [x["id"] for x in songs(None)] == ["p-hype", "p-dark", "p-chill"]   # nothing of yours: the built-in music
     brand["music"] = brand["songs"][1]
     assert pick_song(brand, {})["id"] == "s2"
 
@@ -134,3 +139,40 @@ def test_the_exported_clip_has_the_chosen_song_in_it(api, video, tmp_path):
         line = [x for x in r.stderr.splitlines() if "mean_volume" in x][-1]
         return float(line.split("mean_volume:")[1].split("dB")[0])
     assert level("highpass=f=2500") > level("lowpass=f=1000") + 15
+
+
+def test_the_built_in_music_is_listed_plays_and_stays(api):
+    info = api.call("GET", "/api/brand")[1]
+    built = [x for x in info["songs"] if x.get("builtin")]
+    assert [x["name"] for x in built] == ["Hype", "Dark", "Chill"] and all(x["about"] and x["duration"] > 20 for x in built)
+    assert info["music"]["name"] == "Hype" and built[0]["default"]                              # with nothing of your own, the first one is the default
+    code, data, hdr = api.call("GET", f"/media/music/p-dark?t={api.token}", raw=True)           # made the first time it is asked for
+    assert code == 200 and hdr["Content-Type"].startswith("audio/") and len(data) > 1_000_000
+    assert api.call("DELETE", "/api/music?id=p-dark")[0] == 400                                  # it cannot be removed
+    body = api.call("POST", "/api/music/default?id=p-chill")[1]
+    assert body["music"]["name"] == "Chill"                                                      # but it can be the default
+    assert api.call("DELETE", "/api/music")[0] == 400
+
+
+def test_a_built_in_song_is_a_choice_like_any_other(tmp_path):
+    from wantedclip.automusic import LENGTH, VERSION
+    from wantedclip.gui.store import song_file
+    brand = {}
+    a = render_signature(CLIP, {**EXPORT, "music_track": "p-hype"}, brand)
+    b = render_signature(CLIP, {**EXPORT, "music_track": "p-dark"}, brand)
+    assert a["music"] == [20, f"hype{VERSION}"] and b["music"] == [20, f"dark{VERSION}"] and a != b     # each one is its own video
+    f = song_file(tmp_path, pick_song(brand, {"music_track": "p-chill"}))                              # made on first use, kept for the next
+    assert f.name == f"auto_chill_v{VERSION}.wav" and f.parent.name == "presets" and f.stat().st_size > 1_000_000
+    import wave
+    with wave.open(str(f)) as w:
+        assert abs(w.getnframes() / w.getframerate() - LENGTH["chill"]) < 0.1                             # the length the Music page shows is the real one
+
+
+def test_a_clip_can_be_exported_with_built_in_music(api, video):
+    from wantedclip.media import probe
+    pid = create(api, video, reframe="center", res="720", n=1)
+    api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" for c in p["clips"]))
+    api.call("POST", f"/api/projects/{pid}/export-settings", {"music": True, "music_track": "p-dark", "sound": "off"})   # no song of yours needed
+    api.call("POST", f"/api/projects/{pid}/export", {})
+    p = api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" and not c["stale"] for c in p["clips"]))
+    assert probe(str(api.app.store.dir(pid) / p["clips"][0]["file"])).has_audio

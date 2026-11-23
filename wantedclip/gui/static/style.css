@@ -479,3 +479,24 @@ html[data-disguise] .style-chip.on,html[data-disguise] .seg-b.on,html[data-disgu
 .songrow audio{width:100%;height:40px}
 .songnote{margin:0 0 14px}
 .toolbar .grp select[aria-label="Song"]{max-width:260px}
+.sechead{font-size:17px;margin:22px 0 10px}
+/* the clip look card: a label and a row of buttons for each choice */
+.fmtcard{padding:18px 20px;margin-bottom:18px}
+.cardh{margin:0 0 2px;font-size:17px}
+.fmtcard>.hint{margin:0 0 12px}
+.cfields{display:grid;gap:4px}
+.cfield{display:grid;grid-template-columns:150px 1fr;align-items:center;gap:6px 16px;padding:8px 0;border-top:1px solid var(--border)}
+.cfields>.cfield:first-child{border-top:0}
+.clabel{font-size:13px;font-weight:650;color:var(--muted)}
+.cfield .field{margin:0}
+.cfield select{max-width:360px}
+.cfield .field label{display:none}
+.cbox{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip-b{border:1px solid var(--border2);background:var(--surface);border-radius:99px;padding:7px 15px;font-size:14px;cursor:pointer;color:var(--text);transition:background .12s,border-color .12s}
+.chip-b:hover{border-color:var(--accent)}
+.chip-b.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent2);font-weight:650}
+.fmtcard .more{margin-top:10px}
+.fmtcard .more .cfields{margin-top:6px}
+.howto{margin:0 0 14px}
+@media (max-width:640px){.cfield{grid-template-columns:1fr;gap:6px}.cfield select{max-width:none;width:100%}.fmtcard{padding:14px}}

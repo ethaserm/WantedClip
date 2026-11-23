@@ -18,6 +18,8 @@ import numpy as np
 SR = 44100
 STYLES = ("hype", "dark", "chill")
 VERSION = 1                                  # bump it when the sound changes, so old files are made again
+PRESETS = {"hype": ("Hype", "Fast and driving"), "dark": ("Dark", "Slow and heavy"), "chill": ("Chill", "Calm and warm")}      # what the Music page shows
+LENGTH = {"hype": 30.0, "dark": 32.0, "chill": 38.4}      # seconds in one loop
 
 
 # ------------------------------------------------------------------------------------------------ sounds

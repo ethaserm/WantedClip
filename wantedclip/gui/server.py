@@ -61,7 +61,7 @@ from .fetcher import Fetcher, QUALITIES
 from .ytauth import RUNTIMES, find_runtime
 from .store import AUTO_MUSICS, BACKDROPS, ENDINGS, FADES, GRADES, SOUNDS, TITLE_MODES
 from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER, ZOOMS,
-                    SONG_ID, Store, pick_song, render_signature, screen_title, songs)
+                    SONG_ID, Store, pick_song, render_signature, screen_title, song_file, songs, user_songs)
 
 STATIC = Path(__file__).parent / "static"
 PID = r"([0-9a-f]{10})"
@@ -429,8 +429,6 @@ def export_with_look(look: dict, base: dict, brand_store: dict) -> dict:
         merged["brand"] = clean_brand(look.get("brand"))
     merged["layout"] = clean_layout(look.get("layout"))
     new = export_from(merged)
-    if not brand_store.get("music"):
-        new["music"] = False
     if not brand_store.get("logo") and new["brand"].get("logo"):
         new["brand"] = {**new["brand"], "logo": False}
     return new
@@ -826,7 +824,8 @@ class Handler(BaseHTTPRequestHandler):
         b = self.app.store.brand()
         m, lg = pick_song(b), b.get("logo")
         return {"music": {"name": m["name"], "duration": m["duration"], "id": m["id"]} if m else None,
-                "songs": [{"id": x["id"], "name": x["name"], "duration": x["duration"], "default": bool(m and x["id"] == m["id"])} for x in songs(b)],
+                "songs": [{"id": x["id"], "name": x["name"], "duration": x["duration"], "default": bool(m and x["id"] == m["id"]),
+                           **({"builtin": True, "about": x.get("about", "")} if x.get("builtin") else {})} for x in songs(b)],
                 "logo": {"name": lg["name"], "w": lg["w"], "h": lg["h"]} if lg else None,
                 "looks": sorted((b.get("looks") or {}), key=str.lower)}
 
@@ -921,7 +920,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             raise ApiError(413, f"That music file is too big (the limit is {MAX_MUSIC // (1024 * 1024)} MB).")
         store = self.app.store
-        if len(songs(store.brand())) >= MAX_SONGS:
+        if len(user_songs(store.brand())) >= MAX_SONGS:
             self.close_connection = True
             raise ApiError(400, f"The library holds {MAX_SONGS} songs. Remove one to add another.")
         store.brand_dir.mkdir(parents=True, exist_ok=True)
@@ -948,7 +947,7 @@ class Handler(BaseHTTPRequestHandler):
         entry = {"id": f"s{rev}", "file": dest.name, "name": name, "duration": round(duration, 1), "rev": rev}
 
         def add(b):
-            b["songs"] = songs(b) + [entry]
+            b["songs"] = user_songs(b) + [entry]
             if not b.get("music"):
                 b["music"] = entry
         store.update_brand(add)
@@ -968,9 +967,11 @@ class Handler(BaseHTTPRequestHandler):
             gone = self._song(qs)
         else:
             gone = pick_song(store.brand())
+        if gone and gone.get("builtin"):
+            raise ApiError(400, "The built-in music stays. Remove only the songs you added.")
         if gone:
             def drop(b):
-                rest = [x for x in songs(b) if x["id"] != gone["id"]]
+                rest = [x for x in user_songs(b) if x["id"] != gone["id"]]
                 b["songs"] = rest
                 if (b.get("music") or {}).get("file") == gone["file"]:
                     if rest:
@@ -986,7 +987,7 @@ class Handler(BaseHTTPRequestHandler):
         pick = self._song(qs)
 
         def put(b):
-            b["songs"] = songs(b)
+            b["songs"] = user_songs(b)
             b["music"] = pick
         self.app.store.update_brand(put)
         self._json(self._brand_info())
@@ -994,7 +995,7 @@ class Handler(BaseHTTPRequestHandler):
     def h_media_music(self, qs, sid):
         """A song of the library, for the play button."""
         found = next((x for x in songs(self.app.store.brand()) if x["id"] == sid), None)
-        f = self.app.store.brand_dir / found["file"] if found else None
+        f = song_file(self.app.store.brand_dir, found)
         if not f or not f.is_file():
             raise ApiError(404, "No such song.")
         self._send_file(f, cache="private, max-age=60")

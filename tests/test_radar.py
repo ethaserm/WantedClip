@@ -71,7 +71,7 @@ def test_the_game_is_found_whichever_way_it_is_spelled():
 
 def test_settings_are_kept_within_sensible_limits():
     s = clean_settings({"min_viewers": -5, "max_auto": 99, "every": 1, "max_hours": 100, "keywords": "GTA 6, Rockstar", "on": True, "bogus": 1}, {})
-    assert (s["min_viewers"], s["max_auto"], s["every"], s["max_hours"]) == (0, 12, 3, 12) and s["keywords"] == "gta 6, rockstar" and s["on"] is True
+    assert (s["min_viewers"], s["max_auto"], s["every"], s["max_hours"]) == (0, 12, 2, 12) and s["keywords"] == "gta 6, rockstar" and s["on"] is True
     with pytest.raises(ValueError):
         clean_settings({"keywords": " , "}, {})
     with pytest.raises(ValueError):
@@ -498,3 +498,13 @@ def test_the_radar_does_not_start_a_recording_when_the_disk_would_be_full_within
     radar.alerted.clear()
     radar.check()
     assert len(radar.streams.calls) == 1                                                  # plenty of room: it records as before
+
+
+def test_the_radar_looks_every_two_minutes_and_an_old_five_becomes_two_once(radar):
+    assert radar.settings()["every"] == 2                                                    # the new default
+    radar.path.write_text(json.dumps({"every": 5, "on": False}), encoding="utf-8")           # what an earlier version saved
+    assert radar.settings()["every"] == 2                                                    # moved to 2 minutes
+    radar.save({"every": 10})                                                                # now your own choice: kept
+    assert radar.settings()["every"] == 10 and radar.settings()["every_v"] == 2
+    radar.save({"every": 1})
+    assert radar.settings()["every"] == 2                                                    # nothing faster than 2 minutes

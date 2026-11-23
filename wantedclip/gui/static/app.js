@@ -538,6 +538,15 @@ const REFRAME_HELP = {
   fit: 'The whole picture in the middle with a blurred copy of it filling the rest.',
   squash: 'The whole picture stretched to fill the tall frame. Looks squeezed from the sides.'
 };
+/* a short list of choices as one row of buttons; `sel` is the (unseen) <select> that holds the value and does the saving */
+function chipPick(label, sel, options) {
+  const row = h('div', { class: 'chips', role: 'group', 'aria-label': label });
+  for (const [v, t] of options) row.append(h('button', { type: 'button', class: 'chip-b', 'data-v': v, onclick: () => { sel.value = v; sel.dispatchEvent(new Event('change')); } }, t));
+  const paint = () => { for (const b of row.children) { const on = b.dataset.v === sel.value; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); } };
+  sel.addEventListener('change', paint);
+  paint();
+  return { el: h('div', { class: 'cfield' }, h('span', { class: 'clabel' }, label), row), paint };
+}
 /* one switch for the two webcam layouts: the streamer on top (gameplay below) or the gameplay on top (streamer below) */
 function faceSwitch(get, onPick) {
   const mk = (value, title, sub) => h('button', { type: 'button', class: 'fs-b', 'data-v': value, onclick: () => onPick(value) },
@@ -856,11 +865,15 @@ function projectView(pid) {
     audio.music.disabled = !cur;
     audio.vol.value = String([10, 20, 30, 45].reduce((best, v) => (Math.abs(v - (e.music_volume || 20)) < Math.abs(best - (e.music_volume || 20)) ? v : best), 20));
     audio.vol.disabled = !cur;
-    if (audio.auto) audio.auto.value = e.auto_music || 'auto';
-    audio.song.replaceChildren(...list.map((x) => h('option', { value: x.id }, `${songName(x.name)} (${fmtDur(x.duration)})${x.default ? ' - default' : ''}`)));
+    const on = !!e.music && !!cur;
+    if (audio.auto) { audio.auto.value = e.auto_music || 'auto'; audio.auto.style.display = e.sound === 'off' && !on ? '' : 'none'; }   // only used when the video's own sound is removed and no song plays
+    const opt = (x) => h('option', { value: x.id }, `${x.builtin ? `${x.name} (${x.about.toLowerCase()})` : songName(x.name)} - ${fmtDur(x.duration)}${x.default ? ' - default' : ''}`);
+    const mine = list.filter((x) => !x.builtin), built = list.filter((x) => x.builtin);
+    audio.song.replaceChildren(...(mine.length ? [h('optgroup', { label: 'My songs' }, mine.map(opt)), h('optgroup', { label: 'Built-in' }, built.map(opt))] : built.map(opt)));
     if (cur) audio.song.value = cur.id;
-    for (const el of [audio.song, audio.play, audio.remove]) el.style.display = cur ? '' : 'none';
-    audio.def.style.display = cur && !cur.default ? '' : 'none';
+    for (const el of [audio.song, audio.play, audio.vol]) el.style.display = on ? '' : 'none';
+    audio.remove.style.display = on && !cur.builtin ? '' : 'none';
+    audio.def.style.display = on && !cur.default ? '' : 'none';
     audio.none.style.display = cur ? 'none' : '';
   }
   async function loadBrand() { try { brand = await api('GET', '/api/brand'); syncAudio(); } catch (err) { /* the toolbar still works without it */ } }
@@ -2023,7 +2036,7 @@ function chatLine(w) {
   if (w.status === 'recording' && c.state === 'connected' && n === 0 && w.elapsed > 120) return h('div', { class: 'hint warn' }, 'Chat is connected but no messages have come through yet.');
   return h('div', { class: 'hint' }, w.status === 'recording' && c.state === 'connecting' ? 'Connecting to the chat ...' : `Chat: ${n.toLocaleString()} message${n === 1 ? '' : 's'} read`);
 }
-const LOOKBACKS = [[0, 'Off: only watch from now on'], [15, 'The last 15 minutes (quick)'], [60, 'The last hour (downloads the stream from its start first)'], [180, 'The last 3 hours (downloads the stream from its start first)'], [1000, 'The whole stream, from its very start (a big download)']];
+const LOOKBACKS = [[0, 'Off: only from now on'], [15, 'The last 15 minutes (quick)'], [60, 'The last hour (big download)'], [180, 'The last 3 hours (big download)'], [1000, 'The whole stream (biggest download)']];
 function chime(kind) {
   /* a short sound so you do not have to watch the page: two rising notes for a clip, two low ones for a recording that dropped */
   try {
@@ -2105,7 +2118,7 @@ function radarCard() {
   const status = h('div', { class: 'hint' });
   const liveList = h('div');
   const eventList = h('div');
-  const onBox = toggle('Look for big live streams and tell me about them', false, (v) => save({ on: v }));
+  const onBox = toggle('Look for big live streams', false, (v) => save({ on: v }));
   const num = (label, key, hint, step = 100) => {
     const i = h('input', { type: 'number', min: 0, step, 'aria-label': label });
     i.addEventListener('change', () => save({ [key]: Number(i.value) }));
@@ -2120,18 +2133,18 @@ function radarCard() {
     const f = selectField(label, options, options[0][0], (v) => save({ [key]: Number(v) }), hint);
     return { i: f.querySelector('select'), el: f };
   };
-  const kw = text('Words to look for', 'keywords', 'Separated by commas. "gta 6" also finds GTA VI, GTA6 and Grand Theft Auto VI.');
-  const minV = num('Alert me when at least this many are watching', 'min_viewers');
-  const every = pick('Look every', 'every', [[3, '3 minutes'], [5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes']]);
-  const maxAuto = pick('Watch at once (by itself)', 'max_auto', [[1, '1 stream'], [2, '2 streams'], [3, '3 streams'], [4, '4 streams'], [6, '6 streams'], [8, '8 streams'], [10, '10 streams'], [12, '12 streams']], 'You can watch up to 12 at once. Each recording takes disk space and some internet speed. Leave room for ones you add yourself.');
-  const hours = pick('Stop each watch after', 'max_hours', [[0, 'Never (until I stop it)'], [2, '2 hours'], [4, '4 hours'], [6, '6 hours'], [8, '8 hours'], [12, '12 hours']], 'Recordings are big (1 to 2.5 GB an hour). With Never, the watch stops only when you press Stop or the stream ends; it also stops by itself if the disk is almost full.');
-  const late = pick('If I am late to a stream, go back and clip what I missed', 'lookback', LOOKBACKS, 'Used by the Watch it button and by the streams it watches by itself. YouTube only allows a quick rewind of about 15 minutes; the longer choices download the stream from its very start (several GB for a long stream) and find the loudest moments in it, which can take a while. The live part is clipped meanwhile.');
-  const autoOn = toggle('Record big streams by itself when they go live (off: it only tells you, and records when you press Watch it)', false, (v) => save({ auto_watch: v }));
-  const ntfy = text('Alerts on your phone (free, optional)', 'ntfy', 'Install the free "ntfy" app on your phone and subscribe to the same made-up name here, for example gtaradar-9f3k2x. Only the stream\'s title and link are sent.');
+  const kw = text('Words to look for', 'keywords', 'Separate with commas. "gta 6" also finds GTA VI.');
+  const minV = num('Alert me from this many viewers', 'min_viewers');
+  const every = pick('Look every', 'every', [[2, '2 minutes'], [3, '3 minutes'], [5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes']]);
+  const maxAuto = pick('Watch at once (by itself)', 'max_auto', [[1, '1 stream'], [2, '2 streams'], [3, '3 streams'], [4, '4 streams'], [6, '6 streams'], [8, '8 streams'], [10, '10 streams'], [12, '12 streams']], 'Each recording takes disk space and internet speed.');
+  const hours = pick('Stop each watch after', 'max_hours', [[0, 'Never (until I stop it)'], [2, '2 hours'], [4, '4 hours'], [6, '6 hours'], [8, '8 hours'], [12, '12 hours']], 'Recordings are big: 1 to 2.5 GB an hour.');
+  const late = pick('If I am late, clip what I missed', 'lookback', LOOKBACKS, 'The longer choices download the stream from its start first. The live part is clipped meanwhile.');
+  const autoOn = toggle('Record big streams by itself (off: it only tells me)', false, (v) => save({ auto_watch: v }));
+  const ntfy = text('Alerts on your phone (free, optional)', 'ntfy', 'Install the free ntfy app and subscribe to the same made-up name (like gtaradar-9f3k2x).');
   const alertClips = toggle('Message my phone when a clip is made', true, (v) => save({ alert_clips: v }));
-  const alertProblems = toggle('Message my phone when a recording needs me (keeps dropping, computer asleep, disk low)', true, (v) => save({ alert_problems: v }));
+  const alertProblems = toggle('Message my phone when a recording needs me', true, (v) => save({ alert_problems: v }));
   const twId = text('Twitch Client ID', 'twitch_id', '');
-  const twSecret = text('Twitch Client Secret', 'twitch_secret', 'Free: make an app at dev.twitch.tv/console (any name, redirect address http://localhost, category "Application Integration"), then copy both keys here.', 'password');
+  const twSecret = text('Twitch Client Secret', 'twitch_secret', 'Free keys from dev.twitch.tv/console (redirect http://localhost).', 'password');
   const lookBtn = h('button', { class: 'btn small primary', onclick: async () => {
     if (looking) return;
     looking = true; lookBtn.textContent = 'Looking...';
@@ -2150,7 +2163,7 @@ function radarCard() {
     if (!('Notification' in window)) return toast('This browser can\'t show notifications.', true);
     const r = await Notification.requestPermission();
     toast(r === 'granted' ? 'You will get a notification when a big stream goes live.' : 'Notifications are off.');
-  } }, 'Allow alerts on this computer');
+  } }, 'Allow alerts');
 
   const fmtTime = (t) => (t ? new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
   function sync() {
@@ -2166,14 +2179,14 @@ function radarCard() {
     const s = st.status;
     status.textContent = s.last
       ? `Last look ${fmtTime(s.last)} · YouTube: ${s.youtube || '-'} · Twitch: ${s.twitch || '-'}` + (s.phone ? ` · ${s.phone}` : '')
-      : (c.on ? 'Looking for the first time...' : 'Switched off. Switch it on, or press Look now to see what is live.');
+      : (c.on ? 'Looking for the first time...' : 'Off. Switch it on, or press Look now.');
     fill(liveList, st.live.length ? st.live.map((i) => h('div', { class: 'moment' },
       h('span', { class: 'tag ' + (i.platform === 'twitch' ? '' : 'bad') }, i.platform === 'twitch' ? 'Twitch' : 'YouTube'),
       h('b', {}, i.channel || 'Streamer'), h('span', { class: 'tag ' + (i.big ? 'good' : '') }, i.viewers.toLocaleString() + ' watching'),
       h('span', { class: 'hint', style: { flex: '1 1 220px', margin: 0 } }, i.title),
       i.watching ? h('span', { class: 'tag good' }, icon('check', 13), 'Watching')
         : h('button', { class: 'btn small' + (i.big ? ' primary' : ''), onclick: async () => { try { await api('POST', '/api/radar/watch', { key: i.key }); toast('Watching ' + (i.channel || 'it') + '.'); st = await api('GET', '/api/radar'); sync(); } catch (e) { toast(e.message, true); } } }, 'Watch it')))
-      : h('div', { class: 'hint' }, 'No matching live streams at the last look.'));
+      : h('div', { class: 'hint' }, 'No matching live streams yet.'));
     fill(eventList, st.events.slice(0, 6).map((e) => h('div', { class: 'hint', style: { margin: '2px 0' } }, `${fmtTime(e.time)}  ${e.text}`)));
   }
   const el = h('div', { class: 'card', style: { padding: '16px', display: 'grid', gap: '12px', marginBottom: '18px' } },
@@ -2182,7 +2195,7 @@ function radarCard() {
     h('div', { class: 'opts' }, late.el),                       // not folded away: it decides what Watch it does when you are late
     h('details', { class: 'more' }, h('summary', {}, 'Radar settings'),
       h('div', { class: 'opts', style: { marginTop: '10px' } }, kw.el, minV.el, every.el, maxAuto.el, hours.el), autoOn,
-      h('details', { class: 'more' }, h('summary', {}, 'Phone alerts and Twitch'), h('div', { class: 'opts', style: { marginTop: '10px' } }, ntfy.el, twId.el, twSecret.el), h('div', { style: { display: 'grid', gap: '8px', marginTop: '10px' } }, alertClips, alertProblems))),
+      h('details', { class: 'more' }, h('summary', {}, 'Phone alerts and Twitch keys'), h('div', { class: 'opts', style: { marginTop: '10px' } }, ntfy.el, twId.el, twSecret.el), h('div', { style: { display: 'grid', gap: '8px', marginTop: '10px' } }, alertClips, alertProblems))),
     eventList);
   return { el, async refresh() { try { st = await api('GET', '/api/radar'); sync(); } catch (e) { status.textContent = e.message; } } };
 }
@@ -2190,32 +2203,39 @@ function radarCard() {
 /* ------------------------------------------------------------------ keep watching (sleep, lid, shutdown) */
 function formatCard() {
   const cur = () => (lastStatus && lastStatus.stream_format) || { reframe: 'action' };
-  const same = [['', 'Same as my Settings']];
+  const same = [['', 'My Settings']];
   const fields = {};
-  const campSlot = h('div'), lookSlot = h('div', { style: { gridColumn: '1 / -1' } });
+  const campSlot = h('div', { class: 'cfield' }), lookSlot = h('div', { class: 'cfield' });
+  const chips = [];
+  let facesUpdate = () => {};
   let lookSel = null;
-  const syncFields = (f) => { for (const k of ['reframe', 'caption_style', 'title_mode', 'format', 'backdrop']) if (fields[k]) fields[k].value = f[k] !== undefined ? String(f[k]) : (k === 'reframe' ? 'facecam' : ''); };
+  const syncFields = (f) => { for (const k of ['reframe', 'caption_style', 'title_mode', 'format', 'backdrop']) if (fields[k]) fields[k].value = f[k] !== undefined ? String(f[k]) : (k === 'reframe' ? 'facecam' : ''); chips.forEach((c) => c.paint()); facesUpdate(); };
   const paintLook = async () => {                                   // "My custom design": a look saved in a project (Design, Looks) used for the clips streams make
     let looks = [];
     try { looks = (await api('GET', '/api/brand')).looks || []; } catch (e) { /* none */ }
     const cur = (lastStatus && lastStatus.stream_format && lastStatus.stream_format.look) || '';
-    fill(lookSlot, selectField('My custom design', [['', looks.length ? 'None (use the choices below)' : 'None saved yet'], ...looks.map((n) => [n, n])], looks.includes(cur) ? cur : '', async (v) => {
+    lookSlot.style.display = looks.length ? '' : 'none';                       // nothing saved: nothing to choose, so no bar
+    const lf = selectField('', [['', 'None (use the choices below)'], ...looks.map((n) => [n, n])], looks.includes(cur) ? cur : '', async (v) => {
       try {
         const r = await api('POST', '/api/streams/look', { name: v });
         if (lastStatus) lastStatus.stream_format = r.stream_format;
         syncFields(r.stream_format);
-        toast(v ? `Stream clips use your design "${v}" now (clips already exported show "Re-export").` : 'Stream clips use the choices below again.');
+        toast(v ? `Stream clips use your design "${v}" now.` : 'Stream clips use the choices below again.');
       } catch (e) { toast(e.message, true); }
-    }, (looks.length ? 'A design you saved: framing, captions, title, text, logo and more. It sets the choices below.'
-      : 'Nothing saved yet. In the Editor press "Save as my design" (or in a project press Looks next to Design). Then it shows up here.')
-      + ((lastStatus && lastStatus.stream_format && lastStatus.stream_format.editor && !cur) ? ' Stream clips already use the design you set in the Editor (you pressed Update there).' : '')));
+    });
+    lf.querySelector('label').remove();
+    fill(lookSlot, h('span', { class: 'clabel' }, 'My design'), lf);
     lookSel = lookSlot.querySelector('select');
   };
   paintLook();
-  const paintCamp = () => fill(campSlot, selectField('Campaign', campOptions([['', 'None (not a campaign)']]), CAMPS.stream, async (v) => {
-    try { await api('POST', '/api/campaigns/stream', { campaign: v }); CAMPS.stream = v; toast(v ? 'The clips streams make are for that campaign from now on: its banner and its rules (clips already exported show "Re-export").' : 'Stream clips are not for a campaign now.'); }
-    catch (e) { toast(e.message, true); }
-  }, 'The banner and the posting rules of a campaign, on every clip a stream makes.'));
+  const paintCamp = () => {
+    const cf = selectField('', campOptions([['', 'None (not a campaign)']]), CAMPS.stream, async (v) => {
+      try { await api('POST', '/api/campaigns/stream', { campaign: v }); CAMPS.stream = v; toast(v ? 'Stream clips are for that campaign now: its banner and its rules.' : 'Stream clips are not for a campaign now.'); }
+      catch (e) { toast(e.message, true); }
+    });
+    cf.querySelector('label').remove();
+    fill(campSlot, h('span', { class: 'clabel' }, 'Campaign'), cf);
+  };
   loadCampaigns().then(paintCamp);
   const save = async () => {
     const body = {};
@@ -2224,7 +2244,7 @@ function formatCard() {
       const r = await api('POST', '/api/settings', { stream_format: body });
       if (lastStatus) lastStatus.stream_format = r.stream_format || body;
       if (lookSel) lookSel.value = '';                                // you changed something by hand: it is your own mix now, not the saved design
-      toast('Saved. New clips from streams use this, and so do the streams being watched now (clips already exported show as out of date: export them again).');
+      toast('Saved. New stream clips use this (clips already exported show "Re-export").');
     } catch (e) { toast(e.message, true); }
   };
   const make = (label, key, options, withSame, dflt) => {
@@ -2232,32 +2252,48 @@ function formatCard() {
     fields[key] = f.querySelector('select');
     return f;
   };
+  // the choices that are held in a hidden <select> and shown as buttons
+  const held = (label, key, options, withSame, dflt) => {
+    const f = make(label, key, options, withSame, dflt);
+    const c = chipPick(label, fields[key], (withSame ? same : []).concat(options));
+    chips.push(c);
+    return c.el;
+  };
+  const SAME = [['', 'Same as Settings']];
+  const layout = (() => {
+    const f = make('Framing', 'reframe', REFRAMES, false), sel = fields.reframe;       // the full list lives in "More options"
+    const fsw = faceSwitch(() => sel.value, (v) => { sel.value = v; sel.dispatchEvent(new Event('change')); });
+    sel.addEventListener('change', fsw.update);
+    facesUpdate = fsw.update;
+    return { f, el: h('div', { class: 'cfield' }, h('span', { class: 'clabel' }, 'Layout'), h('div', { class: 'cbox' }, fsw.el, galleryLink(() => sel.value, (v) => { sel.value = v; sel.dispatchEvent(new Event('change')); }))) };
+  })();
+  const titleOptions = [['hook', 'A line they say'], ['video', 'Streamer name'], ['none', 'No title']];
+  const captionOptions = CAPTION_DEFS.map(([v, t]) => [v, t]);
+  const shapeOptions = [['vertical', 'Tall 9:16'], ['square', 'Square'], ['portrait', 'Tall 4:5'], ['wide', 'Wide 16:9']];
+  const rows = [
+    lookSlot, layout.el,
+    held('Captions', 'caption_style', captionOptions, true), held('Title', 'title_mode', titleOptions, true), held('Shape', 'format', shapeOptions, true)];
+  const more = [
+    (() => { const f = layout.f; f.classList.add('cfield'); const l = f.querySelector('label'); if (l) l.className = 'clabel'; return f; })(),
+    held('Background', 'backdrop', [['blur', 'Blurred'], ['black', 'Black']], true),
+    campSlot,
+    held('Recording quality', 'quality', [[720, '720p'], [1080, '1080p'], [2160, 'Best']], false, 1080),
+    (() => {
+      const f = selectField('', [['', 'Keep the recording'], ['delete', 'Delete the recording, keep the clips']], cur().after || '', save);
+      fields.after = f.querySelector('select');
+      f.querySelector('label').remove();
+      const c = chipPick('When a stream is done', fields.after, [['', 'Keep the recording'], ['delete', 'Keep only the clips']]);
+      c.el.querySelectorAll('.chip-b')[1].title = 'Every clip is exported first, then the raw recording is deleted. Moments that were only flagged can no longer be clipped.';
+      chips.push(c);
+      return c.el;
+    })(),
+    (() => { const f = make('Footage with no clips is deleted after', 'keep_minutes', [[60, '1 hour'], [120, '2 hours'], [240, '4 hours'], [480, '8 hours'], [0, 'Never']], false, 120); f.classList.add('cfield'); const l = f.querySelector('label'); if (l) l.className = 'clabel'; return f; })()];
   return {
-    el: h('div', { class: 'card', style: { padding: '14px 16px', marginBottom: '18px' } },
-      h('h3', { style: { margin: '0 0 4px', fontSize: '16px' } }, 'Format of the clips from streams'),
-      h('div', { class: 'hint', style: { margin: '0 0 10px' } }, 'How the clips a stream makes by itself look. The rest (sound, music, folder, end of the clip) follows your Settings. You can still change one clip in its project afterwards.'),
-      h('div', { class: 'opts' },
-        lookSlot,
-        (() => {
-          const f = make('Framing', 'reframe', REFRAMES, false), sel = fields.reframe;
-          const fsw = faceSwitch(() => sel.value, (v) => { sel.value = v; fsw.update(); save(); });
-          sel.addEventListener('change', fsw.update);
-          f.append(fsw.el, galleryLink(() => sel.value, (v) => { sel.value = v; fsw.update(); save(); }));
-          return f;
-        })(),
-        make('Captions', 'caption_style', CAPTION_DEFS.map(([v, t]) => [v, t]), true),
-        make('Title', 'title_mode', [['video', 'The streamer\'s name, all clip'], ['hook', 'A line from what they say, first 3 seconds'], ['none', 'No title']], true),
-        make('Shape', 'format', FORMATS, true),
-        make('Background', 'backdrop', [['blur', 'A blurred copy of the picture'], ['black', 'Black']], true),
-        campSlot,
-        make('Recording quality', 'quality', [[720, '720p (smaller files)'], [1080, '1080p (sharper face, about 1.7x the disk space)'], [2160, 'Best available (biggest files)']], false, 1080),
-        (() => {
-          const f = selectField('When a stream is done', [['', 'Keep the recording'], ['delete', 'Delete the recording, keep the clips']], cur().after || '', save,
-            'Every clip is exported first, then the raw recording is deleted and only the clips stay. Moments that were only flagged (not clipped) cannot be clipped after that, and clips cannot be cut again or exported in another look.');
-          fields.after = f.querySelector('select');
-          return f;
-        })(),
-        make('Footage with no clips is deleted after', 'keep_minutes', [[60, '1 hour'], [120, '2 hours'], [240, '4 hours'], [480, '8 hours'], [0, 'Never (keep everything)']], false, 120))),
+    el: h('div', { class: 'card fmtcard' },
+      h('h3', { class: 'cardh' }, 'Clip look'),
+      h('div', { class: 'hint' }, 'How the clips from streams look. Everything else follows your Settings.'),
+      h('div', { class: 'cfields' }, rows),
+      h('details', { class: 'more' }, h('summary', {}, 'More options'), h('div', { class: 'cfields' }, more))),
   };
 }
 function powerCard() {
@@ -2401,26 +2437,26 @@ function streamsView() {
     firstPaint = false;
     const rank = { recording: 0, retrying: 1, waiting: 2, stopping: 3 };
     const ordered = watches.slice().sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9));   // the ones recording first
-    fill(list, watches.length ? ordered.map(card) : h('div', { class: 'empty', style: { gridColumn: '1 / -1' } }, 'No streams are being watched yet. The radar below finds big live streams, or add a channel or link yourself.'));
+    fill(list, watches.length ? ordered.map(card) : h('div', { class: 'empty', style: { gridColumn: '1 / -1' } }, 'No streams watched yet. Use the radar below, or add a link.'));
   }
   const addBox = h('details', { class: 'card addbox', style: { padding: '12px 16px', marginBottom: '18px' } }, h('summary', { style: { cursor: 'pointer', fontWeight: 650 } }, 'Add a channel or live link yourself'),
     h('div', { style: { display: 'grid', gap: '12px', marginTop: '12px' } }, url, sens.el, auto.el, build, look, exportAuto, h('div', { style: { display: 'flex', gap: '10px' } }, start, notify)));
   root.append(...[
     h('div', { class: 'section-title', style: { marginTop: '8px' } }, h('h2', {}, 'Watching')),
     summary, list,
-    h('div', { style: { margin: '0 0 14px' } }, toggle('Play a sound when a clip is made or a recording drops', localStorage.getItem('wc-sound') !== '0', (v) => { try { localStorage.setItem('wc-sound', v ? '1' : '0'); } catch (e) { /* kept for this visit only */ } if (v) chime('clip'); })),
+    h('div', { style: { margin: '0 0 14px' } }, toggle('Play a sound for new clips and problems', localStorage.getItem('wc-sound') !== '0', (v) => { try { localStorage.setItem('wc-sound', v ? '1' : '0'); } catch (e) { /* kept for this visit only */ } if (v) chime('clip'); })),
     format.el,
     radar.el,
     power.el,
     addBox,
     lastStatus && lastStatus.chat_helper === false ? h('div', { class: 'card', style: { padding: '14px 16px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' } },
-      h('div', { class: 'hint', style: { flex: '1 1 260px' } }, 'Optional one-time setup: Twitch chat needs a small free helper program. YouTube chat works without it.'),
+      h('div', { class: 'hint', style: { flex: '1 1 260px' } }, 'Twitch chat needs a small free helper. YouTube chat works without it.'),
       h('button', { class: 'btn small primary', onclick: async (e) => {
         e.target.disabled = true; e.target.textContent = 'Installing...';
         try { await api('POST', '/api/streams/install-helper', {}); await refreshStatus(true); toast('Installed. You can start watching.'); location.reload(); }
         catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = 'Install the chat helper'; }
       } }, 'Install the chat helper')) : null,
-    h('p', { class: 'hint' }, 'A watch records the stream, reads the chat, and clips the moments the chat goes wild, starting a little before each one. A project is made when the first clip is, so watching a stream that gives no clips leaves nothing behind; the clips are ready to export in your usual format. Keep the app open and the computer on. Up to 12 streams at once, and a watch carries on until you press Stop.'),
+    h('details', { class: 'more howto' }, h('summary', {}, 'How watching works'), h('p', { class: 'hint' }, 'A watch records the stream, reads the chat and clips the moments the chat goes wild. Keep the app open and the computer on. Up to 12 streams at once. A watch carries on until you press Stop.')),
     h('div', { class: 'wacts' }, h('button', { class: 'btn ghost small', title: 'Deletes the projects of streams that have no clips in them (older versions made one for every stream), and their recordings. Streams being watched now are not touched.', onclick: async (e) => { if (!confirm('Delete every stream project that has no clips in it, with its recording? Streams being watched now are not touched.')) return; e.target.disabled = true; try { const r = await api('POST', '/api/streams/clean-empty', {}); toast(r.removed ? `Deleted ${r.removed} empty project${r.removed === 1 ? '' : 's'}.` : 'There were no empty stream projects.'); } catch (err) { toast(err.message, true); } e.target.disabled = false; } }, 'Delete empty stream projects'))].filter(Boolean));
   return {
     root,
@@ -3008,7 +3044,7 @@ function campaignsView() {
 /* ------------------------------------------------------------------ the music library */
 function musicView() {
   const root = h('div', { class: 'page' });
-  const list = h('div', { class: 'songgrid' });
+  const mine = h('div', { class: 'songgrid' }), built = h('div', { class: 'songgrid' });
   let dead = false, info = { songs: [] };
   const file = h('input', { type: 'file', multiple: true, accept: 'audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac', style: { display: 'none' } });
   file.addEventListener('change', async () => {
@@ -3017,28 +3053,30 @@ function musicView() {
     const r = await uploadSongFiles(files);
     if (r.brand && !dead) { info = r.brand; paint(); }
   });
+  const makeDefault = (x) => h('button', { class: 'btn small ghost', title: 'Streams, and projects that have not chosen a song, play this one', onclick: async () => {
+    try { info = await api('POST', '/api/music/default?id=' + x.id); paint(); toast('Streams, and projects with no song of their own, play this one now.'); } catch (e) { toast(e.message, true); }
+  } }, 'Make default');
   const row = (x) => h('div', { class: 'card songrow' },
     h('div', { class: 'song-top' }, h('span', { class: 'tile-ic' }, icon('music', 20)),
-      h('div', { class: 'song-name' }, h('b', {}, songName(x.name)), h('small', {}, fmtDur(x.duration))),
-      x.default ? h('span', { class: 'tag good', title: 'Streams, and projects that have not chosen a song, play this one' }, 'Default')
-        : h('button', { class: 'btn small ghost', title: 'Streams, and projects that have not chosen a song, play this one', onclick: async () => {
-          try { info = await api('POST', '/api/music/default?id=' + x.id); paint(); toast('Streams, and projects with no song of their own, play this one now.'); } catch (e) { toast(e.message, true); }
-        } }, 'Make default'),
-      h('button', { class: 'btn icon ghost small', title: 'Remove this song', 'aria-label': 'Remove ' + songName(x.name), onclick: async () => {
+      h('div', { class: 'song-name' }, h('b', {}, x.builtin ? x.name : songName(x.name)), h('small', {}, (x.builtin ? x.about + ' · ' : '') + fmtDur(x.duration))),
+      x.default ? h('span', { class: 'tag good', title: 'Streams, and projects that have not chosen a song, play this one' }, 'Default') : makeDefault(x),
+      x.builtin ? null : h('button', { class: 'btn icon ghost small', title: 'Remove this song', 'aria-label': 'Remove ' + songName(x.name), onclick: async () => {
         if (!confirm(`Remove "${songName(x.name)}" from your songs? Clips you already exported keep it until you export them again.`)) return;
         try { info = await api('DELETE', '/api/music?id=' + x.id); paint(); } catch (e) { toast(e.message, true); }
       } }, icon('trash', 14))),
     h('audio', { controls: true, preload: 'none', src: mediaUrl('/media/music/' + x.id) }));
   function paint() {
-    fill(list, info.songs.length ? info.songs.map(row)
-      : h('div', { class: 'empty' }, 'No songs yet. Add the songs you want in your clips (mp3, m4a, wav, ogg, flac or aac). You can play each one here, then choose one for every project in the Editor.'));
+    const list = info.songs || [];
+    fill(mine, list.filter((x) => !x.builtin).map(row).concat(list.some((x) => !x.builtin) ? [] : [h('div', { class: 'empty small' }, 'Nothing here yet. Press Add songs to use your own.')]));
+    fill(built, list.filter((x) => x.builtin).map(row));
   }
   root.addEventListener('play', (ev) => { root.querySelectorAll('audio').forEach((a) => { if (a !== ev.target) a.pause(); }); }, true);
   root.append(
-    h('div', { class: 'dash-head' }, h('div', {}, h('h1', {}, 'Music'), h('p', { class: 'hint' }, 'Your songs. Play one to hear it, and pick one for each project in the Editor.')),
+    h('div', { class: 'dash-head' }, h('div', {}, h('h1', {}, 'Music'), h('p', { class: 'hint' }, 'Play a song to hear it. Pick one for each project in the Editor.')),
       h('button', { class: 'btn primary', onclick: () => file.click() }, icon('upload', 16), 'Add songs'), file),
-    h('p', { class: 'hint songnote' }, 'Only add music you are allowed to use. Songs by other artists can get a video muted or claimed on YouTube. The music the app makes itself is always safe (Editor, Auto music).'),
-    list);
+    h('h2', { class: 'sechead' }, 'My songs'), mine,
+    h('h2', { class: 'sechead' }, 'Built-in music'), h('p', { class: 'hint songnote' }, 'Made by the app, so nobody can claim it.'), built,
+    h('p', { class: 'hint songnote' }, 'Songs by other artists can get a video muted or claimed on YouTube. Free ones: YouTube Studio, Audio library.'));
   async function load() { try { info = await api('GET', '/api/brand'); } catch (e) { toast(e.message, true); } if (!dead) paint(); }
   return { root, start() { load(); }, destroy() { dead = true; root.querySelectorAll('audio').forEach((a) => a.pause()); } };
 }

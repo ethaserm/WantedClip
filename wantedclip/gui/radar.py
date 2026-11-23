@@ -22,7 +22,7 @@ from .. import streamclip as sc
 from .streams import ACTIVE
 
 DEFAULTS = {"on": False, "keywords": "gta 6, gta vi, grand theft auto vi", "min_viewers": 500, "auto_watch": False, "auto_choice": False, "alert_clips": True, "alert_problems": True, "max_auto": 4,
-            "every": 5, "max_hours": 0, "youtube": True, "twitch_id": "", "twitch_secret": "", "ntfy": "", "sensitivity": 75, "autoclip": 60,
+            "every": 2, "every_v": 0, "max_hours": 0, "youtube": True, "twitch_id": "", "twitch_secret": "", "ntfy": "", "sensitivity": 75, "autoclip": 60,
             "lookback": 1000}                     # when you are late: 0 off, 15 / 60 / 180 minutes, 1000 the whole stream
 EXTRA_WORDS = ("live", "early access", "gameplay", "launch")      # added to the first search word: what big streams put in their titles
 MIN_FREE_BYTES = 15 * 1024 ** 3             # the radar never starts a recording when the disk has less than this free
@@ -81,7 +81,8 @@ def clean_settings(body: dict, old: dict) -> dict:
         s["auto_choice"] = True                       # you chose it yourself: from now on it is kept as you set it
     num("min_viewers", 0, 1_000_000)
     num("max_auto", 1, 12)
-    num("every", 3, 60)
+    num("every", 2, 60)
+    s["every_v"] = 2                              # from now on the number is yours (see settings())
     num("max_hours", 0, 12)                       # 0 = never: a watch stops only when you stop it (or the stream ends)
     num("sensitivity", 50, 95)
     num("autoclip", 0, 100)
@@ -291,6 +292,8 @@ class Radar:
         except (OSError, ValueError):
             saved = {}
         s = {**DEFAULTS, **{k: v for k, v in saved.items() if k in DEFAULTS}}
+        if s["every_v"] < 2 and s["every"] > 2:
+            s["every"] = 2                            # it used to look every 5 minutes; it is 2 now, once, until you choose again
         if not s["auto_choice"]:
             s["auto_watch"] = False                   # earlier versions started watching by themselves; now only a stream you press Watch it on is recorded, until you switch this on
         return s
@@ -329,7 +332,7 @@ class Radar:
                 self.check()
             except Exception as e:  # noqa: BLE001 - the radar must never take the app down
                 self._event("error", f"The radar had a problem: {str(e)[:160]}")
-            if halt.wait(max(3, self.settings()["every"]) * 60):
+            if halt.wait(max(2, self.settings()["every"]) * 60):
                 break
 
     def check_async(self) -> None:
