@@ -342,3 +342,35 @@ def test_the_updater_updates_a_copy_from_the_zip_end_to_end(tmp_path):
             break
         time.sleep(0.05)
     assert "no update file for copies from the zip" in no_zip.state["error"]
+
+
+def test_a_certificate_python_refuses_is_downloaded_with_windows_own_tool_instead(github, tmp_path, monkeypatch):
+    import ssl
+    import urllib.error
+    rel = up.latest_release("goodtoken", "me/proj", github)
+    real_urlopen = up.urllib.request.urlopen
+
+    def refuse_the_signed_address(req, *a, **k):
+        if "/blob/" in (req.full_url if hasattr(req, "full_url") else str(req)):
+            raise urllib.error.URLError(ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: Missing Authority Key Identifier"))
+        return real_urlopen(req, *a, **k)
+    monkeypatch.setattr(up.urllib.request, "urlopen", refuse_the_signed_address)
+    asked = []
+
+    def windows_download(url, dest):
+        asked.append(url)
+        dest.write_bytes(BIG)
+    path = up.download(rel["asset"], "goodtoken", tmp_path / "a.exe", fallback=windows_download)
+    assert path.read_bytes() == BIG and len(asked) == 1 and asked[0].endswith("/blob/abc") and not list(tmp_path.glob("*.part"))
+    with pytest.raises(up.UpdateError, match="CERTIFICATE_VERIFY_FAILED"):                              # no fallback (not Windows): the reason is said plainly
+        up.download(rel["asset"], "goodtoken", tmp_path / "b.exe", fallback=None)
+    other = up.urllib.error.URLError(OSError("connection reset"))
+    assert up._is_certificate_problem(other) is False and up._is_certificate_problem(ssl.SSLCertVerificationError("x")) is True
+
+
+def test_the_updates_connection_checks_the_chain_but_not_the_strict_fine_print():
+    import ssl
+    ctx = up._ssl_context()
+    assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname is True                           # still checks who it talks to
+    if hasattr(ssl, "VERIFY_X509_STRICT"):
+        assert not (ctx.verify_flags & ssl.VERIFY_X509_STRICT)

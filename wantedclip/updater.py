@@ -17,6 +17,7 @@ import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -84,6 +85,33 @@ def test_release():
     return {"version": version, "tag": "v" + version, "notes": "Test release.", "asset": {"name": ASSET, "size": Path(path).stat().st_size, "url": Path(path).as_uri()}}
 
 
+def _ssl_context() -> ssl.SSLContext:
+    """The computer's own trusted certificates (what the browser uses), without Python 3.13's extra-strict checks of every certificate's fine print:
+    a school network or an antivirus program that looks inside secure connections uses a certificate that fails those ("Missing Authority Key
+    Identifier"). The chain and the name of the site are still checked."""
+    ctx = ssl.create_default_context()
+    strict = getattr(ssl, "VERIFY_X509_STRICT", 0)
+    if strict:
+        ctx.verify_flags &= ~strict
+    return ctx
+
+
+def _is_certificate_problem(error: BaseException) -> bool:
+    reason = getattr(error, "reason", error)
+    return isinstance(reason, ssl.SSLError) or "CERTIFICATE_VERIFY_FAILED" in str(error)
+
+
+def powershell_download(url: str, dest: Path) -> None:
+    """Download with Windows' own tool, which trusts exactly what Windows trusts (also what a school network or antivirus program adds)."""
+    if os.name != "nt":
+        raise OSError("no Windows download tool here")
+    env = {**os.environ, "WC_URL": url, "WC_OUT": str(dest)}
+    script = "[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; $ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -UseBasicParsing -Uri $env:WC_URL -OutFile $env:WC_OUT"
+    r = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], env=env, capture_output=True, text=True, timeout=1800, errors="replace")
+    if r.returncode != 0 or not dest.is_file():
+        raise OSError((r.stderr or "Windows could not download it").strip()[-200:])
+
+
 def _asset(data: dict, name: str) -> dict | None:
     a = next((a for a in data.get("assets") or [] if a.get("name") == name and a.get("state", "uploaded") == "uploaded" and a.get("url")), None)
     return {"name": name, "size": int(a.get("size") or 0), "url": str(a["url"])} if a else None
@@ -97,7 +125,7 @@ def latest_release(token: str = "", repo: str = REPO, api: str = API, opener=Non
         return fake
     req = urllib.request.Request(f"{api}/repos/{repo}/releases/latest", headers=_headers(token))
     try:
-        with (opener or urllib.request.urlopen)(req, timeout=20) as r:
+        with (opener or (lambda rq, timeout: urllib.request.urlopen(rq, timeout=timeout, context=_ssl_context())))(req, timeout=20) as r:
             data = json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         raise UpdateError(_explain(e.code, token)) from None
@@ -115,7 +143,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def download(asset: dict, token: str, dest: Path, progress=None, min_size: int = 1_000_000) -> Path:
+def download(asset: dict, token: str, dest: Path, progress=None, min_size: int = 1_000_000, fallback=powershell_download) -> Path:
     """Fetch the installer into `dest`. GitHub answers the first request with a redirect to a signed address; that second request must not carry the token."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_suffix(dest.suffix + ".part")
@@ -134,26 +162,36 @@ def download(asset: dict, token: str, dest: Path, progress=None, min_size: int =
                     if progress:
                         progress(done, total)
         else:
-            resp, location = None, ""
+            resp, location, by_windows = None, "", False
+            ctx = _ssl_context()
             try:
-                resp = urllib.request.build_opener(_NoRedirect).open(urllib.request.Request(url, headers=_headers(token, "application/octet-stream")), timeout=30)
+                resp = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=ctx)).open(urllib.request.Request(url, headers=_headers(token, "application/octet-stream")), timeout=30)
             except urllib.error.HTTPError as e:
                 if e.code in (301, 302, 303, 307, 308) and e.headers.get("Location"):
                     location = e.headers["Location"]
                 else:
                     raise UpdateError(_explain(e.code, token)) from None
             if resp is None:
-                resp = urllib.request.urlopen(urllib.request.Request(location, headers={"User-Agent": "WantedClip-updater"}), timeout=60)
-            with resp, open(part, "wb") as out:
-                total = int(resp.headers.get("Content-Length") or want or 0)
-                done = 0
-                while chunk := resp.read(1 << 20):
-                    out.write(chunk)
-                    done += len(chunk)
-                    if done > MAX_SIZE:
-                        raise UpdateError("The download is bigger than expected, so it was stopped.")
-                    if progress:
-                        progress(done, total)
+                try:
+                    resp = urllib.request.urlopen(urllib.request.Request(location, headers={"User-Agent": "WantedClip-updater"}), timeout=60, context=ctx)
+                except (urllib.error.URLError, OSError) as e:
+                    if fallback is None or not _is_certificate_problem(e):
+                        raise
+                    fallback(location, part)                                                # this network's certificate is not one Python accepts: Windows' own tool does
+                    by_windows = True
+            if not by_windows:
+                with resp, open(part, "wb") as out:
+                    total = int(resp.headers.get("Content-Length") or want or 0)
+                    done = 0
+                    while chunk := resp.read(1 << 20):
+                        out.write(chunk)
+                        done += len(chunk)
+                        if done > MAX_SIZE:
+                            raise UpdateError("The download is bigger than expected, so it was stopped.")
+                        if progress:
+                            progress(done, total)
+            elif progress:
+                progress(part.stat().st_size, part.stat().st_size)
         if want and part.stat().st_size != want:
             raise UpdateError("The download is not complete (the size is wrong). Try again.")
         if part.stat().st_size < min_size:
