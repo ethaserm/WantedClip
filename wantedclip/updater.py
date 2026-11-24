@@ -272,6 +272,20 @@ info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
 info.wShowWindow = 7
 subprocess.Popen(["cmd.exe", "/c", bat, "startup"], cwd=root, creationflags=0x00000010 | 0x00000200, startupinfo=info, close_fds=True,
                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+import urllib.request                                          # the new copy should answer within a few minutes; if not, say so (never silence)
+end = time.time() + 240
+while time.time() < end:
+    for port in range(8795, 8805):
+        try:
+            if urllib.request.urlopen("http://127.0.0.1:%d/ping" % port, timeout=2).read() == b"wantedclip":
+                sys.exit(0)
+        except Exception:
+            pass
+    time.sleep(3)
+try:
+    ctypes.windll.user32.MessageBoxW(0, "WantedClip was updated but did not start by itself.\n\nOpen it again with Start WantedClip.bat (in its folder).", "WantedClip", 0x30)
+except Exception:
+    pass
 """
 
 
