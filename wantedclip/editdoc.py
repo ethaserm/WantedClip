@@ -1,7 +1,9 @@
 """The video editor's documents: what an edit is, kept as a small JSON file.
 
-An edit is a list of media (the video files that were added) and a main track: a row of pieces, each piece being a part (in..out, in seconds)
-of one medium. The pieces play one after another, like the main track of a phone editor, so there are never gaps. Everything that comes from the
+An edit is a list of media (the video files and pictures that were added) and a main track: a row of pieces, each piece being a part (in..out, in
+seconds) of one video. The pieces play one after another, like the main track of a phone editor, so there are never gaps. On top of the main track
+sit overlays: your own text, and pictures (a sticker is a picture), each shown for a while (start..end, in seconds of the finished video) at a
+place, with a size, a turn and a way of arriving. Everything that comes from the
 browser goes through clean_doc() first: only pieces of media that really exist, only times that fit inside them, only values in range.
 The browser can never name a file: media are added by the server (from a clip of the app, a download, or a file chosen on this computer).
 """
@@ -11,6 +13,7 @@ import re
 import secrets
 import time
 
+from .captions import CAPTION_FONTS
 from .presets import FORMATS, RESOLUTIONS
 
 MAX_CLIPS = 120                       # pieces on the main track
@@ -20,6 +23,13 @@ FIT_HELP = {"blur": "The whole picture on a blurred copy of itself", "fill": "Cu
 ID_RE = re.compile(r"[0-9a-f]{8}")
 MEDIA_RE = re.compile(r"m[0-9a-f]{6}")
 PIECE_RE = re.compile(r"c[0-9a-f]{6}")
+OVERLAY_RE = re.compile(r"o[0-9a-f]{6}")
+HEX_RE = re.compile(r"#[0-9a-fA-F]{6}")
+MAX_OVERLAYS = 80
+MAX_TEXT = 200
+ANIMS = ("none", "fade", "pop", "slide")           # how an overlay arrives
+TEXT_SIZE = (2, 30)                                # text height, % of the video's height
+IMAGE_SIZE = (3, 100)                              # picture width, % of the video's width
 
 
 def new_id() -> str:
@@ -34,7 +44,7 @@ def _name(text, default: str = "New video") -> str:
 def new_doc(name: str = "New video", eid: str | None = None, now: float | None = None) -> dict:
     now = time.time() if now is None else now
     return {"v": 1, "id": eid or new_id(), "name": _name(name), "created": now, "updated": now,
-            "format": "vertical", "res": "1080", "fit": "blur", "media": {}, "main": []}
+            "format": "vertical", "res": "1080", "fit": "blur", "media": {}, "main": [], "overlays": []}
 
 
 def new_media_id(doc: dict) -> str:
@@ -44,16 +54,22 @@ def new_media_id(doc: dict) -> str:
             return mid
 
 
-def media_entry(mid: str, name: str, path: str, *, owned: bool, duration: float, width: int, height: int, fps: float, audio: bool, play: str = "", proxy: str = "") -> dict:
-    """What the doc keeps about one added video. path is on this computer (never sent to the browser); play is a browser-friendly copy made for the preview."""
-    return {"id": mid, "name": _name(name, "video")[:80], "path": str(path), "owned": bool(owned), "duration": round(max(0.0, float(duration)), 3),
-            "w": int(width), "h": int(height), "fps": round(float(fps), 3) if 1 <= float(fps) <= 240 else 30.0, "audio": bool(audio), "play": play, "proxy": proxy}
+def media_entry(mid: str, name: str, path: str, *, owned: bool, duration: float, width: int, height: int, fps: float, audio: bool, play: str = "", proxy: str = "",
+                kind: str = "video") -> dict:
+    """What the doc keeps about one added video or picture. path is on this computer (never sent to the browser); play is a browser-friendly copy made for the preview."""
+    return {"id": mid, "name": _name(name, "video")[:80], "kind": "image" if kind == "image" else "video", "path": str(path), "owned": bool(owned),
+            "duration": round(max(0.0, float(duration)), 3), "w": int(width), "h": int(height), "fps": round(float(fps), 3) if 1 <= float(fps) <= 240 else 30.0,
+            "audio": bool(audio), "play": play, "proxy": proxy}
+
+
+def kind_of(m: dict | None) -> str:
+    return (m or {}).get("kind") or "video"
 
 
 def piece_for(doc: dict, mid: str, start: float = 0.0, end: float | None = None) -> dict | None:
     """A new piece of the main track that plays (part of) a medium."""
     m = doc["media"].get(mid)
-    if not m or m["duration"] <= 0:
+    if not m or m["duration"] <= 0 or kind_of(m) != "video":
         return None
     a = max(0.0, min(float(start), m["duration"] - MIN_LEN))
     b = m["duration"] if end is None else max(a + MIN_LEN, min(float(end), m["duration"]))
@@ -74,13 +90,58 @@ def clean_main(raw, media: dict) -> list[dict]:
         if not isinstance(p, dict):
             continue
         m = media.get(p.get("media")) if isinstance(p.get("media"), str) else None
-        if not m or m["duration"] < MIN_LEN:
+        if not m or m["duration"] < MIN_LEN or kind_of(m) != "video":
             continue
         a = _num(p.get("in"), 0.0, m["duration"] - MIN_LEN, 0.0)
         b = _num(p.get("out"), a + MIN_LEN, m["duration"], m["duration"])
         pid = p["id"] if isinstance(p.get("id"), str) and PIECE_RE.fullmatch(p["id"]) and p["id"] not in seen else "c" + secrets.token_hex(3)
         seen.add(pid)
         out.append({"id": pid, "media": m["id"], "in": round(a, 3), "out": round(b, 3), "volume": round(_num(p.get("volume"), 0.0, 2.0, 1.0), 2)})
+    return out
+
+
+def _text(v, limit: int = MAX_TEXT) -> str:
+    """The words of a text overlay: no braces or backslashes (they would be read as subtitle codes), lines kept."""
+    t = re.sub(r"[{}\\<>\x00-\x08\x0b-\x1f]", "", str(v or "")).replace("\r", "")
+    return "\n".join(ln.strip() for ln in t.split("\n"))[:limit].strip("\n")
+
+
+def _hex(v, default: str, allow_none: bool = False) -> str:
+    if allow_none and (v == "" or v is None):
+        return ""
+    return v.upper() if isinstance(v, str) and HEX_RE.fullmatch(v) else default
+
+
+def clean_overlays(raw, media: dict) -> list[dict]:
+    """The overlays from the browser: only real kinds, pictures that exist, a place inside the picture, sizes and times in range, colours as #RRGGBB."""
+    out: list[dict] = []
+    seen: set = set()
+    for o in (raw if isinstance(raw, list) else [])[:MAX_OVERLAYS]:
+        if not isinstance(o, dict) or o.get("kind") not in ("text", "image"):
+            continue
+        kind = o["kind"]
+        item = {"kind": kind}
+        if kind == "image":
+            m = media.get(o.get("media")) if isinstance(o.get("media"), str) else None
+            if not m or kind_of(m) != "image":
+                continue
+            item["media"] = m["id"]
+            item["size"] = round(_num(o.get("size"), *IMAGE_SIZE, 30.0), 1)
+        else:
+            text = _text(o.get("text"))
+            if not text:
+                continue
+            item.update(text=text, size=round(_num(o.get("size"), *TEXT_SIZE, 6.0), 1), font=o["font"] if o.get("font") in CAPTION_FONTS else "Arial",
+                        color=_hex(o.get("color"), "#FFFFFF"), outline=_hex(o["outline"], "#000000", True) if "outline" in o else "#000000", bg=_hex(o.get("bg"), "#000000", True) if o.get("bg") else "",
+                        bold=o["bold"] if isinstance(o.get("bold"), bool) else True)
+        start = _num(o.get("start"), 0.0, 21600.0, 0.0)
+        end = _num(o.get("end"), start + MIN_LEN, start + 21600.0, start + 3.0)
+        oid = o["id"] if isinstance(o.get("id"), str) and OVERLAY_RE.fullmatch(o["id"]) and o["id"] not in seen else "o" + secrets.token_hex(3)
+        seen.add(oid)
+        item.update(id=oid, start=round(start, 3), end=round(end, 3), x=round(_num(o.get("x"), 0.0, 100.0, 50.0), 1), y=round(_num(o.get("y"), 0.0, 100.0, 50.0), 1),
+                    rot=round(_num(o.get("rot"), -180.0, 180.0, 0.0), 1), opacity=int(round(_num(o.get("opacity"), 10.0, 100.0, 100.0))),
+                    anim=o["anim"] if o.get("anim") in ANIMS else "none")
+        out.append(item)
     return out
 
 
@@ -98,6 +159,7 @@ def clean_doc(raw, old: dict, now: float | None = None) -> dict:
         doc["fit"] = raw["fit"]
     if "main" in raw:
         doc["main"] = clean_main(raw["main"], old["media"])
+    doc["overlays"] = clean_overlays(raw["overlays"], old["media"]) if "overlays" in raw else clean_overlays(old.get("overlays"), old["media"])
     doc["updated"] = time.time() if now is None else now
     return doc
 
@@ -112,12 +174,12 @@ def duration(doc: dict) -> float:
 
 def public_media(m: dict) -> dict:
     """A medium as the browser sees it: no file path on this computer."""
-    return {k: m[k] for k in ("id", "name", "owned", "duration", "w", "h", "fps", "audio", "proxy", "strip") if k in m}
+    return {**{k: m[k] for k in ("id", "name", "owned", "duration", "w", "h", "fps", "audio", "proxy", "strip") if k in m}, "kind": kind_of(m)}
 
 
 def public_doc(doc: dict) -> dict:
     return {"id": doc["id"], "name": doc["name"], "created": doc["created"], "updated": doc["updated"], "format": doc["format"], "res": doc["res"], "fit": doc["fit"],
-            "media": {k: public_media(m) for k, m in doc["media"].items()}, "main": doc["main"], "duration": duration(doc)}
+            "media": {k: public_media(m) for k, m in doc["media"].items()}, "main": doc["main"], "overlays": doc.get("overlays", []), "duration": duration(doc)}
 
 
 def summary(doc: dict) -> dict:

@@ -3,16 +3,21 @@
 Every piece is an input of its own (-ss in, -t length, so a long recording is never read from the start), the filter graph fits each one to the
 canvas (blurred sides, cut to fill, or black bars; nothing at all when it already has the canvas' shape), sets the volume, and concat joins them.
 A piece of a video that has no sound gets silence of the same length, so the sound never drifts away from the picture.
+Then the overlays go on: pictures and stickers with ffmpeg's overlay filter (each one an input that is a looping picture, shown only between its start
+and end), and the text as a subtitle file burned in last, so text is always on top.
 """
 from __future__ import annotations
 
+import math
 import re
 import subprocess
 import tempfile
 import threading
 from pathlib import Path
 
-from .editdoc import piece_seconds
+from . import editoverlay
+from .editdoc import kind_of, piece_seconds
+from .media import ffmpeg_has_filter
 from .presets import output_size
 
 FPS = 30
@@ -51,8 +56,38 @@ def _audio_filters(i: int, m: dict, seconds: float, volume: float) -> str:
     return f"anullsrc=r=48000:cl=stereo,atrim=duration={seconds:.3f},asetpts=N/SR/TB[a{i}]"
 
 
-def build(doc: dict, out_path) -> tuple[list[str], float, str]:
-    """(the ffmpeg command, the length of the result in seconds, the filter graph). Raises ExportError when there is nothing to export."""
+def _pop(start: float) -> str:
+    """A number that grows from nothing to a little too big and back to 1 in the first third of a second after `start` (seconds of the video)."""
+    return (f"if(lt(t,{start:.3f}),0.01,if(lt(t,{start + 0.18:.3f}),0.01+1.14*(t-{start:.3f})/0.18,"
+            f"if(lt(t,{start + 0.32:.3f}),1.15-0.15*(t-{start + 0.18:.3f})/0.14,1)))")
+
+
+def _picture_filters(n: int, k: int, o: dict, size: tuple[int, int], prev: str) -> tuple[list[str], str]:
+    """The filters that put picture overlay `o` (input n) on the video called [prev]: (the filters, the name of the result)."""
+    w, h = size
+    base = max(2, int(round(w * float(o["size"]) / 100.0 / 2)) * 2)
+    s, e = float(o["start"]), float(o["end"])
+    anim = o.get("anim", "none")
+    steps = ["format=rgba", f"scale={base}:-2:flags=lanczos"]
+    if o.get("rot"):                                                        # turned first: the turn fixes the size of the frame, so it can't come after the pop
+        a = math.radians(float(o["rot"]))
+        steps.append(f"rotate={a:.5f}:ow=rotw({a:.5f}):oh=roth({a:.5f}):c=black@0")
+    if anim == "pop":
+        steps.append(f"scale=w='max(2,trunc(iw*({_pop(s)})/2)*2)':h=-2:eval=frame:flags=bilinear")
+    if int(o.get("opacity", 100)) < 100:
+        steps.append(f"colorchannelmixer=aa={int(o['opacity']) / 100:.2f}")
+    if anim in ("fade", "slide"):
+        steps.append(f"fade=t=in:st={s:.3f}:d={editoverlay.FADE}:alpha=1,fade=t=out:st={max(s, e - editoverlay.FADE):.3f}:d={editoverlay.FADE}:alpha=1")
+    rise = f"+if(lt(t,{s + editoverlay.ARRIVE:.3f}),(1-(t-{s:.3f})/{editoverlay.ARRIVE})*{h * 0.04:.1f},0)" if anim == "slide" else ""
+    out = f"v{k}o"
+    return ([f"[{n}:v]" + ",".join(steps) + f"[p{k}]",
+             f"[{prev}][p{k}]overlay=x='{w * float(o['x']) / 100.0:.1f}-w/2':y='{h * float(o['y']) / 100.0:.1f}-h/2{rise}':enable='between(t,{s:.3f},{e:.3f})':eof_action=pass:format=auto[{out}]"],
+            out)
+
+
+def build(doc: dict, out_path, ass_name: str | None = None) -> tuple[list[str], float, str]:
+    """(the ffmpeg command, the length of the result in seconds, the filter graph). Raises ExportError when there is nothing to export.
+    ass_name: the subtitle file (in ffmpeg's working folder) that holds the text overlays; None leaves the text out."""
     pieces = doc.get("main") or []
     if not pieces:
         raise ExportError("There is nothing on the timeline yet. Add a clip first.")
@@ -68,18 +103,43 @@ def build(doc: dict, out_path) -> tuple[list[str], float, str]:
         cmd += ["-ss", f"{p['in']:.3f}", "-t", f"{secs:.3f}", "-i", str(Path(m["path"]).resolve())]
         parts += [_fit_filters(i, m, size, doc.get("fit", "blur")), _audio_filters(i, m, secs, float(p.get("volume", 1.0)))]
         joined += f"[v{i}][a{i}]"
-    graph = ";".join(parts) + f";{joined}concat=n={len(pieces)}:v=1:a=1[v][a]"
+    pictures = [o for o in doc.get("overlays") or [] if o.get("kind") == "image" and kind_of(doc["media"].get(o.get("media"))) == "image"
+                and Path(doc["media"][o["media"]]["path"]).is_file()]
+    label = "vc" if (pictures or ass_name) else "v"
+    parts.append(f"{joined}concat=n={len(pieces)}:v=1:a=1[{label}][a]")
+    for k, o in enumerate(pictures):
+        n = len(pieces) + k
+        cmd += ["-loop", "1", "-framerate", str(FPS), "-t", f"{total:.3f}", "-i", str(Path(doc["media"][o["media"]]["path"]).resolve())]
+        filters, label = _picture_filters(n, k, o, size, label)
+        parts += filters
+    if label != "v":
+        parts.append(f"[{label}]ass='{ass_name}'[v]" if ass_name else f"[{label}]null[v]")
+    graph = ";".join(parts)
     tail = ["-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", str(FPS),
             "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", str(out_path)]
     return cmd + ["-filter_complex", graph] + tail, total, graph
 
 
-def export(doc: dict, out_path, on_progress=lambda f: None, cancel: threading.Event | None = None) -> Path:
-    """Make the video. on_progress(0..1) is called while it works; cancel.set() stops it. Raises ExportError."""
-    out_path = Path(out_path)
+def export(doc: dict, out_path, on_progress=lambda f: None, cancel: threading.Event | None = None, notes: list | None = None) -> Path:
+    """Make the video. on_progress(0..1) is called while it works; cancel.set() stops it; notes gets plain words about anything left out. Raises ExportError."""
+    out_path = Path(out_path).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = out_path.with_name(out_path.stem + ".part.mp4")
-    cmd, total, graph = build(doc, tmp)
+    ass_text, ass_file = editoverlay.build_ass(doc, canvas(doc)), out_path.parent / "overlay.ass"
+    if ass_text and not ffmpeg_has_filter("ass"):
+        if notes is not None:
+            notes.append("This copy of ffmpeg can't draw text, so the text was left out.")
+        ass_text = None
+    if ass_text:
+        ass_file.write_text(ass_text, encoding="utf-8")
+    try:
+        return _export(doc, out_path, tmp, ass_file.name if ass_text else None, on_progress, cancel)
+    finally:
+        ass_file.unlink(missing_ok=True)
+
+
+def _export(doc, out_path, tmp, ass_name, on_progress, cancel) -> Path:
+    cmd, total, graph = build(doc, tmp, ass_name)
     script = None
     if len(graph) > INLINE_LIMIT:
         fh = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8")
@@ -89,7 +149,7 @@ def export(doc: dict, out_path, on_progress=lambda f: None, cancel: threading.Ev
         cmd[cmd.index("-filter_complex")] = "-filter_complex_script"
         cmd[cmd.index("-filter_complex_script") + 1] = script
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", cwd=str(out_path.parent))      # the subtitle file is found by its short name here
     except OSError as e:
         raise ExportError("ffmpeg was not found. Install ffmpeg, then close and restart WantedClip.") from e
     err: list[str] = []

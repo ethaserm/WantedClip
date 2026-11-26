@@ -44,7 +44,7 @@ from ..preview import render_preview
 from .. import preview as preview_mod
 from .. import notes, ytupload
 from . import musicfetch
-from .edits import Edits, EditError, VIDEO_EXT as EDIT_VIDEO_EXT
+from .edits import Edits, EditError, IMAGE_EXT as EDIT_IMAGE_EXT, VIDEO_EXT as EDIT_VIDEO_EXT
 from .. import updater as updater_mod
 from ..posttext import PLATFORMS, clean_description, clean_hashtags, clean_tags, clean_title, rule_based_post, write_post_text_with_fallbacks, FALLBACK_MODELS
 from ..titles import clip_text, make_hook, make_title, polish_text
@@ -1969,11 +1969,15 @@ class Handler(BaseHTTPRequestHandler):
         ed = self._edits()
         self._ve(ed.get, eid)
         name = re.sub(r"[^\w.\- ]+", "_", (qs.get("name") or ["video"])[0])[-120:] or "video"
-        if Path(name).suffix.lower() not in EDIT_VIDEO_EXT:
-            raise ApiError(400, "Use a video file (mp4, mov, mkv, webm...).")
+        picture = Path(name).suffix.lower() in EDIT_IMAGE_EXT
+        if not picture and Path(name).suffix.lower() not in EDIT_VIDEO_EXT:
+            raise ApiError(400, "Use a video (mp4, mov, mkv, webm...) or a picture (png, jpg, webp).")
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0:
             raise ApiError(400, "Empty upload.")
+        if picture and length > 30 * 1024 * 1024:
+            self.close_connection = True
+            raise ApiError(413, "That picture is too big (the limit is 30 MB).")
         if self.app.max_upload and length > self.app.max_upload:
             self.close_connection = True
             raise ApiError(413, "That file is too big.")
@@ -1991,7 +1995,11 @@ class Handler(BaseHTTPRequestHandler):
         dest = None
         try:
             dest = self._ve(ed.store_upload, eid, name, read_into)
-            medium = self._ve(ed.add_media, eid, dest, Path(name).stem, owned=True)
+            if picture:
+                medium = self._ve(ed.add_image, eid, dest, Path(name).stem)
+                dest.unlink(missing_ok=True)                              # the picture was kept as a png of its own
+            else:
+                medium = self._ve(ed.add_media, eid, dest, Path(name).stem, owned=True)
         except ApiError:
             if dest is not None:
                 dest.unlink(missing_ok=True)

@@ -9,6 +9,21 @@ window.WantedVideoEditor = (D) => {
   const FORMATS = [['vertical', 'Tall 9:16 (Shorts, TikTok, Reels)'], ['square', 'Square 1:1'], ['portrait', 'Tall 4:5 (Instagram)'], ['wide', 'Wide 16:9 (normal video)']];
   const RATIO = { vertical: 9 / 16, square: 1, portrait: 4 / 5, wide: 16 / 9 };
   const FITS = [['blur', 'Whole picture on a blurred copy of itself'], ['fill', 'Cut the picture to fill the screen'], ['black', 'Whole picture with black bars']];
+  const FONTS = ['Arial', 'Arial Black', 'Impact', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Georgia', 'Comic Sans MS', 'Courier New', 'Segoe UI'];      // the same list the server accepts
+  const ANIMS = [['none', 'Just appears'], ['fade', 'Fades in and out'], ['pop', 'Pops in'], ['slide', 'Slides up']];
+  const TEXT_LIMITS = { min: 2, max: 30 }, IMAGE_LIMITS = { min: 3, max: 100 };
+  const TEXT_PRESETS = [
+    ['Title', { text: 'Your title', size: 8, color: '#FFFFFF', outline: '#000000', bg: '', anim: 'pop' }],
+    ['Yellow', { text: 'Yellow text', size: 7, color: '#FFD400', outline: '#000000', bg: '', anim: 'pop' }],
+    ['Subtitle', { text: 'A line of words', size: 4.5, color: '#FFFFFF', outline: '', bg: '#000000', anim: 'fade', y: 80 }],
+    ['News', { text: 'BREAKING', size: 5, color: '#FFFFFF', outline: '', bg: '#D7141A', anim: 'slide', y: 18 }],
+    ['Neon', { text: 'Neon green', size: 7, color: '#39FF14', outline: '#000000', bg: '', anim: 'pop' }],
+    ['Plain', { text: 'Plain white', size: 6, color: '#FFFFFF', outline: '', bg: '', anim: 'none' }],
+  ];
+  const EMOJI = ['🔥', '💀', '😂', '😭', '👀', '🎮', '🏆', '⚡', '💯', '❤️', '👑', '🤯', '😱', '🙌', '👍', '👎', '🚨', '💥', '✨', '🎯', '🚗', '🚓', '🌴', '💰', '😎', '🤣', '😡', '🥶', '🤔', '👏', '🙏', '💪'];
+  const BADGES = [['live', 'LIVE', '#D7141A', '#FFFFFF'], ['subscribe', 'SUBSCRIBE', '#D7141A', '#FFFFFF'], ['like', 'LIKE', '#1877F2', '#FFFFFF'], ['wow', 'WOW!', '#FFD400', '#111111'],
+    ['omg', 'OMG', '#8E24AA', '#FFFFFF'], ['new', 'NEW', '#16A34A', '#FFFFFF'], ['arrow', 'Arrow'], ['circle', 'Circle']];
+  const oid = () => 'o' + Array.from(crypto.getRandomValues(new Uint8Array(3)), (b) => b.toString(16).padStart(2, '0')).join('');
   const rid = () => 'c' + Array.from(crypto.getRandomValues(new Uint8Array(3)), (b) => b.toString(16).padStart(2, '0')).join('');
   const r3 = (x) => Math.round(x * 1000) / 1000;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -57,12 +72,12 @@ window.WantedVideoEditor = (D) => {
 
   /* ------------------------------------------------------------------ one edit */
   function editView(eid) {
-    const st = { doc: null, sel: null, head: 0, pps: 70, playing: false, hist: [], redo: [], tab: 'clips', lib: null, busy: new Set() };
+    const st = { doc: null, sel: null, selOv: null, head: 0, pps: 70, playing: false, hist: [], redo: [], tab: 'clips', lib: null, busy: new Set() };
     let dead = false, saveTimer = null, savingNow = Promise.resolve(), pollTimer = null, raf = 0, loaded = false;
     const root = h('div', { class: 've' });
 
     /* --- history: every change keeps the way things were before it, so Undo and Redo work as many times as you like */
-    const snapshot = () => JSON.stringify({ main: st.doc.main, format: st.doc.format, res: st.doc.res, fit: st.doc.fit });
+    const snapshot = () => JSON.stringify({ main: st.doc.main, overlays: st.doc.overlays, format: st.doc.format, res: st.doc.res, fit: st.doc.fit });
     const restore = (s) => { const o = JSON.parse(s); Object.assign(st.doc, o); };
     const pushHistory = (before) => { st.hist.push(before); if (st.hist.length > 100) st.hist.shift(); st.redo.length = 0; };
     function change(fn) {
@@ -72,6 +87,7 @@ window.WantedVideoEditor = (D) => {
     }
     function afterChange() {
       if (st.sel && !st.doc.main.some((p) => p.id === st.sel)) st.sel = null;
+      if (st.selOv && !st.doc.overlays.some((o) => o.id === st.selOv)) st.selOv = null;
       st.head = clamp(st.head, 0, total());
       renderTimeline(); renderInspector(); renderControls(); showAt(st.head); scheduleSave();
     }
@@ -81,7 +97,7 @@ window.WantedVideoEditor = (D) => {
     /* --- saving: a moment after the last change, and when you leave */
     const statusEl = h('span', { class: 've-status hint' }, '');
     function scheduleSave() { statusEl.textContent = 'Saving...'; clearTimeout(saveTimer); saveTimer = setTimeout(save, 500); }
-    function body() { return { name: nameIn.value, format: st.doc.format, res: st.doc.res, fit: st.doc.fit, main: st.doc.main }; }
+    function body() { return { name: nameIn.value, format: st.doc.format, res: st.doc.res, fit: st.doc.fit, main: st.doc.main, overlays: st.doc.overlays }; }
     function save() {
       clearTimeout(saveTimer); saveTimer = null;
       if (!st.doc) return Promise.resolve();
@@ -119,7 +135,8 @@ window.WantedVideoEditor = (D) => {
     const bgv = h('video', { class: 've-bgv', muted: true, playsinline: true, preload: 'auto' });
     bgv.muted = true;
     const note = h('div', { class: 've-note', hidden: true });
-    const stage = h('div', { class: 've-stage' }, bgv, vids[0], vids[1], note);
+    const ovLayer = h('div', { class: 've-ovlayer' });
+    const stage = h('div', { class: 've-stage' }, bgv, vids[0], vids[1], ovLayer, note);
     const stageBox = h('div', { class: 've-stagebox' }, stage);
     let cur = 0, curIdx = -1;
     const urlFor = (mid) => { const m = st.doc.media[mid]; return !m || m.proxy === 'pending' ? '' : `/media/edit/${eid}/${mid}?` + new URLSearchParams({ t: TOKEN, v: m.proxy || 'o' }); };
@@ -236,8 +253,9 @@ window.WantedVideoEditor = (D) => {
       });
     }
     function removeSelected() {
+      if (st.selOv) { const k = st.doc.overlays.findIndex((o) => o.id === st.selOv); if (k >= 0) { change(() => { st.doc.overlays.splice(k, 1); st.selOv = null; }); return; } }
       const i = selIndex();
-      if (i < 0) { toast('Click a clip on the timeline first.', true); return; }
+      if (i < 0) { toast('Click a clip, a text or a sticker on the timeline first.', true); return; }
       change(() => { st.doc.main.splice(i, 1); st.sel = st.doc.main[Math.min(i, st.doc.main.length - 1)]?.id || null; });
     }
 
@@ -258,12 +276,13 @@ window.WantedVideoEditor = (D) => {
       fill(playBtn, icon(st.playing ? 'pause' : 'play', 17));
       undoBtn.disabled = !st.hist.length; redoBtn.disabled = !st.redo.length;
       const L = layout();
-      splitBtn.disabled = !locate(st.head) || !L.length; delBtn.disabled = selIndex() < 0;
+      splitBtn.disabled = !locate(st.head) || !L.length; delBtn.disabled = selIndex() < 0 && !st.selOv;
       showTime();
     }
     function paintHead() {
       head.style.left = (st.head * st.pps) + 'px';
       showTime();
+      paintOverlays(st.head);
       if (st.playing) scrollToHead(false);
     }
     function scrollToHead(center) {
@@ -312,13 +331,35 @@ window.WantedVideoEditor = (D) => {
     }
     const marker = h('div', { class: 've-marker', hidden: true });
     let track = h('div', { class: 've-track' });
+    const overlayById = (id) => st.doc.overlays.find((o) => o.id === id);
+    function laneAssign() {                                                // overlays that are on at the same time go on rows of their own
+      const items = st.doc.overlays.slice().sort((a, b) => a.start - b.start || a.end - b.end), lanes = [], ends = [];
+      for (const o of items) {
+        let k = ends.findIndex((e) => e <= o.start + 1e-6);
+        if (k < 0) { k = ends.length; ends.push(0); lanes.push([]); }
+        ends[k] = o.end; lanes[k].push(o);
+      }
+      return lanes;
+    }
+    function ovBlock(o) {
+      const m = o.kind === 'image' ? st.doc.media[o.media] : null, w = Math.max(10, (o.end - o.start) * st.pps);
+      const label = o.kind === 'text' ? o.text.split('\n')[0] : (m ? 'Sticker' : 'Missing picture');
+      const b = h('div', { class: 've-ov ' + o.kind + (o.id === st.selOv ? ' sel' : ''), style: { left: (o.start * st.pps) + 'px', width: w + 'px' }, 'data-oid': o.id, title: label },
+        o.kind === 'image' && m ? h('img', { alt: '', src: mediaUrl(`/media/edit/${eid}/${m.id}`) }) : null, h('span', { class: 've-ovname' }, label),
+        h('span', { class: 've-grip l', title: 'Drag to change when it starts' }), h('span', { class: 've-grip r', title: 'Drag to change when it ends' }));
+      b.addEventListener('pointerdown', (e) => ovDown(e, b, o.id));
+      return b;
+    }
     function renderTimeline() {
       if (!st.doc) return;
       const L = layout();
       inner.style.width = Math.max(total() * st.pps + 260, scroll.clientWidth) + 'px';
       track = h('div', { class: 've-track' }, L.map(blockEl), marker);
-      track.addEventListener('pointerdown', (e) => { if (e.target === track) { st.sel = null; renderTimeline(); renderInspector(); renderControls(); } });
-      fill(inner, ruler(), track, head);
+      track.addEventListener('pointerdown', (e) => { if (e.target === track) { st.sel = null; st.selOv = null; renderTimeline(); renderInspector(); renderControls(); paintOverlays(st.head); } });
+      const lanes = laneAssign();
+      const lanesEl = lanes.length ? h('div', { class: 've-lanes' }, lanes.map((lane) => h('div', { class: 've-lane' }, lane.map(ovBlock)))) : null;
+      if (lanesEl) lanesEl.addEventListener('pointerdown', (e) => { if (e.target.classList.contains('ve-lane')) { st.selOv = null; renderTimeline(); renderInspector(); renderControls(); paintOverlays(st.head); } });
+      fill(inner, ruler(), track, lanesEl, head);
       head.style.left = (st.head * st.pps) + 'px';
       if (!L.length) track.append(h('div', { class: 've-empty' }, 'Your clips will appear here. Add one from the left.'));
     }
@@ -326,8 +367,8 @@ window.WantedVideoEditor = (D) => {
     /* --- dragging in the timeline: a grip trims a piece, the middle of a piece moves it */
     function pieceDown(e, b, id) {
       if (e.button !== 0) return;
-      st.sel = id; renderInspector(); renderControls();
-      document.querySelectorAll('.ve-piece.sel').forEach((x) => x.classList.remove('sel')); b.classList.add('sel');
+      st.sel = id; st.selOv = null; renderInspector(); renderControls(); paintOverlays(st.head);
+      document.querySelectorAll('.ve-piece.sel, .ve-ov.sel').forEach((x) => x.classList.remove('sel')); b.classList.add('sel');
       const p = st.doc.main.find((x) => x.id === id), m = st.doc.media[p.media];
       const before = snapshot(), x0 = e.clientX;
       const grip = e.target.classList.contains('ve-grip') ? (e.target.classList.contains('l') ? 'l' : 'r') : '';
@@ -364,6 +405,166 @@ window.WantedVideoEditor = (D) => {
       };
       b.addEventListener('pointermove', move); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
     }
+
+    /* --- text, stickers and pictures */
+    function selectOverlay(id) {
+      st.selOv = id; st.sel = null;
+      document.querySelectorAll('.ve-piece.sel, .ve-ov.sel').forEach((x) => x.classList.remove('sel'));
+      document.querySelectorAll(`.ve-ov[data-oid="${id}"]`).forEach((x) => x.classList.add('sel'));
+      renderInspector(); renderControls(); paintOverlays(st.head);
+    }
+    function ovDown(e, b, id) {                                            // on the timeline: the middle moves it in time, a grip changes when it starts or ends
+      if (e.button !== 0) return;
+      selectOverlay(id);
+      const o = overlayById(id), before = snapshot(), x0 = e.clientX, s0 = o.start, e0 = o.end;
+      const grip = e.target.classList.contains('ve-grip') ? (e.target.classList.contains('l') ? 'l' : 'r') : '';
+      let moved = false;
+      b.setPointerCapture(e.pointerId);
+      const move = (ev) => {
+        const dt = (ev.clientX - x0) / st.pps;
+        if (!moved && Math.abs(ev.clientX - x0) < 4) return;
+        moved = true;
+        if (grip === 'l') o.start = r3(clamp(s0 + dt, 0, e0 - MIN));
+        else if (grip === 'r') o.end = r3(Math.max(s0 + MIN, e0 + dt));
+        else { o.start = r3(Math.max(0, s0 + dt)); o.end = r3(o.start + (e0 - s0)); }
+        b.style.left = (o.start * st.pps) + 'px'; b.style.width = Math.max(10, (o.end - o.start) * st.pps) + 'px';
+        paintOverlays(st.head);
+      };
+      const up = (ev) => {
+        b.removeEventListener('pointermove', move); b.removeEventListener('pointerup', up); b.removeEventListener('pointercancel', up);
+        if (snapshot() !== before) { pushHistory(before); afterChange(); selectOverlay(id); }
+        else if (ev.type === 'pointerup') { const t = (ev.clientX - inner.getBoundingClientRect().left) / st.pps; seek(clamp(t, o.start, o.end - 0.01)); renderControls(); }       // a click puts the white line there, so you see it
+      };
+      b.addEventListener('pointermove', move); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
+    }
+    const ovEls = new Map();                                               // the overlays that are drawn on the picture, by id
+    let inspectorSync = () => {};
+    function buildOvEl(o) {
+      const px = Math.max(6, o.size / 100 * (stage.clientHeight || 600)), isSel = o.id === st.selOv;
+      let el;
+      if (o.kind === 'text') {
+        const span = h('span', {}, o.text);
+        el = h('div', { class: 've-ovi text' }, span);
+        Object.assign(el.style, { fontFamily: `"${o.font}", Arial, sans-serif`, fontSize: px + 'px', fontWeight: o.bold ? '700' : '400', color: o.color });
+        if (o.bg) { span.style.background = o.bg; span.style.padding = `${px * 0.22}px ${px * 0.32}px`; span.style.borderRadius = '3px'; }
+        else if (o.outline) { span.style.webkitTextStroke = `${px * 0.16}px ${o.outline}`; span.style.paintOrder = 'stroke fill'; }
+        el.addEventListener('dblclick', () => { const t = inspector.querySelector('textarea'); if (t) { t.focus(); t.select(); } });
+      } else {
+        el = h('div', { class: 've-ovi pic' }, h('img', { alt: '', draggable: 'false', src: mediaUrl(`/media/edit/${eid}/${o.media}`) }));
+        el.style.width = (o.size / 100 * (stage.clientWidth || 340)) + 'px';
+      }
+      if (isSel) { el.classList.add('sel'); el.append(h('span', { class: 've-ovh', title: 'Drag to make it bigger or smaller' })); }
+      el.addEventListener('pointerdown', (e) => ovStageDown(e, el, o.id));
+      return el;
+    }
+    function paintOverlays(t) {
+      if (!st.doc || !st.doc.overlays) return;
+      const ids = new Set(st.doc.overlays.map((o) => o.id));
+      for (const [id, rec] of ovEls) if (!ids.has(id)) { rec.el.remove(); ovEls.delete(id); }
+      for (const o of st.doc.overlays) {
+        const on = t >= o.start - 1e-6 && t < o.end - 1e-6;
+        let rec = ovEls.get(o.id);
+        if (!on) { if (rec) rec.el.style.display = 'none'; continue; }
+        const key = JSON.stringify([o.text, o.font, o.size, o.color, o.outline, o.bg, o.bold, o.media, o.id === st.selOv, stage.clientHeight, stage.clientWidth]);
+        if (!rec || rec.key !== key) { if (rec) rec.el.remove(); rec = { el: buildOvEl(o), key }; ovEls.set(o.id, rec); ovLayer.append(rec.el); }
+        const p = t - o.start, q = o.end - t, el = rec.el, H = stage.clientHeight || 600;
+        let fade = 1, grow = 1, rise = 0;
+        if (st.playing) {                                                  // the way it arrives is only shown while playing, so a still picture shows it as it will end up
+          if (o.anim === 'fade' || o.anim === 'slide') fade = Math.min(1, p / 0.25, q / 0.25);
+          if (o.anim === 'pop') grow = p < 0.18 ? 0.4 + 0.75 * p / 0.18 : p < 0.32 ? 1.15 - 0.15 * (p - 0.18) / 0.14 : 1;
+          if (o.anim === 'slide' && p < 0.3) rise = (1 - p / 0.3) * 0.04 * H;
+        }
+        el.style.display = '';
+        el.style.left = o.x + '%'; el.style.top = o.y + '%';
+        el.style.opacity = String(clamp(o.opacity / 100 * Math.max(0, fade), 0, 1));
+        el.style.transform = `translate(-50%, -50%) translateY(${rise}px) rotate(${o.rot || 0}deg) scale(${grow})`;
+      }
+    }
+    function ovStageDown(e, el, id) {                                      // on the picture: drag to move it, drag the round handle to change its size
+      if (e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const wasSelected = st.selOv === id;
+      if (!wasSelected) selectOverlay(id);
+      const o = overlayById(id), before = snapshot(), rect = stage.getBoundingClientRect();
+      const handle = e.target.classList.contains('ve-ovh');
+      const x0 = e.clientX, y0 = e.clientY, ox = o.x, oy = o.y, size0 = o.size, lim = o.kind === 'text' ? TEXT_LIMITS : IMAGE_LIMITS;
+      const cx = rect.left + o.x / 100 * rect.width, cy = rect.top + o.y / 100 * rect.height, d0 = Math.hypot(e.clientX - cx, e.clientY - cy) || 1;
+      let moved = false;                                                   // listened to on the whole page: the element on the picture is rebuilt while its size changes
+      const move = (ev) => {
+        if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 3) return;
+        moved = true;
+        if (handle) o.size = Math.round(clamp(size0 * Math.hypot(ev.clientX - cx, ev.clientY - cy) / d0, lim.min, lim.max) * 10) / 10;
+        else { o.x = Math.round(clamp(ox + (ev.clientX - x0) / rect.width * 100, 0, 100) * 10) / 10; o.y = Math.round(clamp(oy + (ev.clientY - y0) / rect.height * 100, 0, 100) * 10) / 10; }
+        paintOverlays(st.head); inspectorSync(); statusEl.textContent = 'Saving...';
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+        if (snapshot() !== before) { pushHistory(before); renderTimeline(); renderControls(); scheduleSave(); } else statusEl.textContent = statusEl.textContent === 'Saving...' ? 'Saved' : statusEl.textContent;
+      };
+      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+    }
+    function startFor() { const t = total(); return r3(st.head >= t - 0.5 ? Math.max(0, t - 3) : st.head); }
+    function addOverlay(o) {
+      change(() => { st.doc.overlays.push(o); });
+      selectOverlay(o.id);
+      renderTimeline();
+    }
+    function addText(preset) {
+      const start = startFor();
+      addOverlay({ id: oid(), kind: 'text', start, end: r3(start + 3), x: 50, y: 50, rot: 0, opacity: 100, text: 'Your text', font: 'Arial', size: 7, color: '#FFFFFF', outline: '#000000', bg: '', bold: true, anim: 'pop', ...preset });
+      setTimeout(() => { const t = inspector.querySelector('textarea'); if (t) { t.focus(); t.select(); } }, 60);
+    }
+    function addImageOverlay(mid, size) {
+      const start = startFor();
+      addOverlay({ id: oid(), kind: 'image', media: mid, start, end: r3(start + 3), x: 50, y: 50, rot: 0, opacity: 100, size: size || 30, anim: 'pop' });
+    }
+    async function uploadPicture(blob, name) {
+      const r = await fetch(`/api/videoeditor/${eid}/upload?name=` + encodeURIComponent(name), { method: 'POST', headers: { 'X-Token': TOKEN }, body: blob });
+      let d = {}; try { d = await r.json(); } catch (e) { /* not json */ }
+      if (!r.ok) throw new Error(d.error || `Upload failed (${r.status})`);
+      mergeMedia(d.doc.media);
+      return d.media;
+    }
+    function drawSticker(spec) {                                           // stickers are drawn here, in the browser, as a picture with a see-through background
+      const c = document.createElement('canvas'), x = c.getContext('2d');
+      if (spec.emoji) {
+        c.width = c.height = 512;
+        x.font = '380px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", "Twemoji Mozilla", sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+        x.fillText(spec.emoji, 256, 280);
+      } else if (spec.id === 'arrow') {
+        c.width = 512; c.height = 320;
+        x.beginPath(); x.moveTo(20, 110); x.lineTo(290, 110); x.lineTo(290, 30); x.lineTo(490, 160); x.lineTo(290, 290); x.lineTo(290, 210); x.lineTo(20, 210); x.closePath();
+        x.fillStyle = '#E5301A'; x.fill(); x.lineWidth = 14; x.strokeStyle = '#FFFFFF'; x.lineJoin = 'round'; x.stroke();
+      } else if (spec.id === 'circle') {
+        c.width = c.height = 512;
+        x.beginPath(); x.arc(256, 256, 218, 0, Math.PI * 2); x.lineWidth = 46; x.strokeStyle = '#FFFFFF'; x.stroke();
+        x.beginPath(); x.arc(256, 256, 218, 0, Math.PI * 2); x.lineWidth = 30; x.strokeStyle = '#E5301A'; x.stroke();
+      } else {
+        c.width = 640; c.height = 220;
+        const r = 44; x.beginPath(); x.roundRect(8, 8, 624, 204, r); x.fillStyle = spec.color; x.fill(); x.lineWidth = 10; x.strokeStyle = '#FFFFFF'; x.stroke();
+        x.font = '900 120px Impact, "Arial Black", Arial, sans-serif'; x.fillStyle = spec.ink; x.textAlign = 'center'; x.textBaseline = 'middle';
+        let size = 120; while (x.measureText(spec.label).width > 540 && size > 40) { size -= 6; x.font = `900 ${size}px Impact, "Arial Black", Arial, sans-serif`; }
+        x.fillText(spec.label, 320, 120);
+      }
+      return new Promise((resolve) => c.toBlob(resolve, 'image/png'));
+    }
+    async function addSticker(spec) {
+      const key = 'sticker-' + spec.id;
+      if (st.busy.has(key)) return;
+      st.busy.add(key);
+      try {
+        let m = Object.values(st.doc.media).find((x) => x.kind === 'image' && x.name === key);
+        if (!m) m = await uploadPicture(await drawSticker(spec), key + '.png');
+        addImageOverlay(m.id, spec.emoji ? 20 : spec.id === 'arrow' || spec.id === 'circle' ? 24 : 40);
+      } catch (e) { toast(e.message, true); }
+      st.busy.delete(key);
+    }
+    async function addOwnPictures(files) {
+      for (const f of files) {
+        try { const m = await uploadPicture(f, f.name); addImageOverlay(m.id, 40); } catch (e) { toast(e.message, true); }
+      }
+    }
+    const emojiId = (e) => Array.from(e).map((c) => c.codePointAt(0).toString(16)).filter((c) => c !== 'fe0f').join('-');
 
     /* --- the left side: where clips come from */
     const mediaBox = h('div', { class: 've-media' });
@@ -405,7 +606,7 @@ window.WantedVideoEditor = (D) => {
       h('button', { class: 'btn icon small', title: 'Add to the timeline', 'aria-label': 'Add ' + title, disabled: st.busy.has(key), onclick: () => addVideo(payload, title, key) }, st.busy.has(key) ? h('span', { class: 'spinner' }) : icon('plus', 15)));
     function renderMedia() {
       if (!st.doc) return;
-      const tabs = [['clips', 'My clips'], ['downloads', 'Downloads'], ['computer', 'This computer']];
+      const tabs = [['clips', 'My clips'], ['downloads', 'Downloads'], ['computer', 'This computer'], ['text', 'Text'], ['stickers', 'Stickers']];
       const body = [];
       if (st.tab === 'clips') {
         if (!st.lib) body.push(h('div', { class: 'hint' }, 'Looking for your clips...'));
@@ -416,6 +617,26 @@ window.WantedVideoEditor = (D) => {
         if (!st.lib) body.push(h('div', { class: 'hint' }, 'Looking...'));
         else if (!st.lib.downloads.length) body.push(h('div', { class: 'hint' }, 'Nothing downloaded yet. Videos you get with the Downloader show up here.'));
         else body.push(st.lib.downloads.map((d) => tile(h('div', { class: 've-timg none' }, icon('film', 18)), d.title, d.size ? `${Math.round(d.size / 1048576)} MB` : '', 'd' + d.id, { download: d.id })));
+      } else if (st.tab === 'text') {
+        body.push(h('div', { class: 'hint' }, 'Press a style to put text on the picture at the white line. Then change the words on the right, and drag it on the picture to move it.'),
+          h('div', { class: 've-presets' }, TEXT_PRESETS.map(([name, o]) => {
+            const sample = h('span', { class: 've-psample' }, o.text.length > 12 ? name : o.text);
+            sample.style.color = o.color; sample.style.fontWeight = '800';
+            if (o.bg) { sample.style.background = o.bg; sample.style.padding = '2px 8px'; sample.style.borderRadius = '3px'; }
+            else if (o.outline) { sample.style.webkitTextStroke = '3px ' + o.outline; sample.style.paintOrder = 'stroke fill'; }
+            return h('button', { class: 've-preset', title: 'Add "' + name + '" text', onclick: () => addText(o) }, sample, h('small', {}, name));
+          })));
+      } else if (st.tab === 'stickers') {
+        const pic = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+        pic.addEventListener('change', () => { const f = [...pic.files]; pic.value = ''; addOwnPictures(f); });
+        body.push(h('div', { class: 'hint' }, 'Press a sticker to put it on the picture at the white line. Drag it to move it, drag its round handle to change its size.'),
+          h('div', { class: 'dhead' }, 'Emoji'),
+          h('div', { class: 've-stickers' }, EMOJI.map((e) => h('button', { class: 've-sticker', title: 'Add ' + e, 'aria-label': 'Add sticker ' + e, onclick: () => addSticker({ id: emojiId(e), emoji: e }) }, e))),
+          h('div', { class: 'dhead' }, 'Badges and shapes'),
+          h('div', { class: 've-badges' }, BADGES.map(([id, label, color, ink]) => h('button', { class: 've-badge', title: 'Add ' + label, onclick: () => addSticker({ id, label, color, ink }) }, label))),
+          h('div', { class: 'dhead' }, 'Your own picture'),
+          h('button', { class: 'btn small', onclick: () => pic.click() }, icon('upload', 14), 'Add a picture...'), pic,
+          h('div', { class: 'hint' }, 'A png with a see-through background looks best. A jpg or webp works too.'));
       } else {
         const drop = h('div', { class: 've-drop' }, icon('upload', 22), h('b', {}, 'Drop a video here'), h('small', {}, 'or'),
           h('button', { class: 'btn small', onclick: chooseFromComputer }, icon('folder', 14), 'Choose a video...'));
@@ -429,11 +650,12 @@ window.WantedVideoEditor = (D) => {
         h('div', { class: 've-tabs' }, tabs.map(([k, t]) => h('button', { class: 've-tab' + (st.tab === k ? ' on' : ''), onclick: () => { st.tab = k; renderMedia(); } }, t))),
         h('div', { class: 've-tiles-list' }, body),
         used.length ? h('div', { class: 've-used' }, h('div', { class: 'dhead' }, 'In this edit'),
-          used.map((m) => h('div', { class: 've-urow' }, h('span', { class: 've-uname', title: m.name }, m.name), h('small', {}, fmtLen(m.duration) + (m.proxy === 'pending' ? ' · preparing' : '')),
-            h('button', { class: 'btn icon ghost small', title: 'Add it to the timeline again', 'aria-label': 'Add ' + m.name + ' again', onclick: () => addPiece(m.id) }, icon('plus', 14)),
+          used.map((m) => h('div', { class: 've-urow' }, m.kind === 'image' ? h('img', { class: 've-uthumb', alt: '', src: mediaUrl(`/media/edit/${eid}/${m.id}`) }) : null,
+            h('span', { class: 've-uname', title: m.name }, m.kind === 'image' ? 'Picture' : m.name), h('small', {}, m.kind === 'image' ? '' : fmtLen(m.duration) + (m.proxy === 'pending' ? ' · preparing' : '')),
+            h('button', { class: 'btn icon ghost small', title: m.kind === 'image' ? 'Put it on the picture again' : 'Add it to the timeline again', 'aria-label': 'Add ' + m.name + ' again', onclick: () => (m.kind === 'image' ? addImageOverlay(m.id, 30) : addPiece(m.id)) }, icon('plus', 14)),
             h('button', { class: 'btn icon ghost small', title: 'Take it out of this edit (and its clips on the timeline)', 'aria-label': 'Remove ' + m.name, onclick: async () => {
-              if (!confirm(`Take "${m.name}" out of this edit? Its clips on the timeline go too. The original file is not deleted.`)) return;
-              try { await save(); const r = await api('DELETE', `/api/videoeditor/${eid}/media/${m.id}`); change(() => { st.doc.main = st.doc.main.filter((p) => p.media !== m.id); }); mergeMedia(r.doc.media); } catch (e) { toast(e.message, true); }
+              if (!confirm(m.kind === 'image' ? 'Take this picture out of the edit? Where it is on the timeline goes too.' : `Take "${m.name}" out of this edit? Its clips on the timeline go too. The original file is not deleted.`)) return;
+              try { await save(); const r = await api('DELETE', `/api/videoeditor/${eid}/media/${m.id}`); change(() => { st.doc.main = st.doc.main.filter((p) => p.media !== m.id); st.doc.overlays = st.doc.overlays.filter((o) => o.media !== m.id); }); mergeMedia(r.doc.media); } catch (e) { toast(e.message, true); }
             } }, icon('x', 14))))) : null);
     }
 
@@ -445,10 +667,66 @@ window.WantedVideoEditor = (D) => {
       return h('div', { class: 'dfield' }, h('label', {}, label), s, hint ? h('div', { class: 'hint' }, hint) : null);
     };
     let volBurst = null;
+    function overlayInspector(o) {
+      let burst = null;
+      const live = (fn) => { if (!burst) burst = snapshot(); fn(); paintOverlays(st.head); statusEl.textContent = 'Saving...'; };
+      const commit = () => { if (burst && snapshot() !== burst) { pushHistory(burst); renderTimeline(); renderControls(); scheduleSave(); } burst = null; };
+      const syncs = [];
+      inspectorSync = () => syncs.forEach((f) => f());
+      const range = (label, key, min, max, step, fmt) => {
+        const inp = h('input', { type: 'range', min, max, step, value: o[key], 'aria-label': label }), num = h('b', {}, fmt(o[key]));
+        inp.addEventListener('input', () => live(() => { o[key] = Number(inp.value); num.textContent = fmt(o[key]); }));
+        inp.addEventListener('change', commit);
+        syncs.push(() => { inp.value = o[key]; num.textContent = fmt(o[key]); });
+        return h('div', { class: 'dfield' }, h('label', {}, label), h('div', { class: 'rangerow' }, inp, num));
+      };
+      const colour = (label, key, noneLabel, onValue) => {
+        const inp = h('input', { type: 'color', value: (o[key] || onValue || '#000000').toLowerCase(), 'aria-label': label });
+        const box = h('input', { type: 'checkbox', checked: !!o[key], 'aria-label': noneLabel || label });
+        const paint = () => { inp.disabled = !o[key]; box.checked = !!o[key]; if (o[key]) inp.value = o[key].toLowerCase(); };
+        inp.addEventListener('input', () => live(() => { o[key] = inp.value.toUpperCase(); }));
+        inp.addEventListener('change', commit);
+        box.addEventListener('change', () => change(() => { o[key] = box.checked ? (inp.value || onValue).toUpperCase() : ''; paint(); }));
+        syncs.push(paint); paint();
+        return h('div', { class: 've-colorrow' }, noneLabel ? h('label', { class: 've-check' }, box, h('span', {}, label)) : h('label', {}, label), inp);
+      };
+      const num = (label, get, set) => {
+        const inp = h('input', { type: 'number', min: 0, step: 0.1, value: r3(get()), class: 'ednum', 'aria-label': label });
+        inp.addEventListener('change', () => change(() => set(Number(inp.value) || 0)));
+        syncs.push(() => { inp.value = r3(get()); });
+        return h('div', { class: 'dfield' }, h('label', {}, label), inp);
+      };
+      const common = [
+        h('div', { class: 'row2' }, num('Starts at (s)', () => o.start, (v) => { const len = o.end - o.start; o.start = Math.max(0, v); o.end = r3(o.start + len); }),
+          num('Lasts (s)', () => o.end - o.start, (v) => { o.end = r3(o.start + Math.max(MIN, v)); })),
+        sel('How it arrives', ANIMS, o.anim, (v) => change(() => { o.anim = v; })),
+        range('Turn', 'rot', -180, 180, 1, (v) => v + '°'),
+        range('Strength', 'opacity', 10, 100, 5, (v) => v + '%'),
+        h('div', { class: 'row2' }, range('Left to right', 'x', 0, 100, 0.5, (v) => v + '%'), range('Up and down', 'y', 0, 100, 0.5, (v) => v + '%')),
+        h('div', { class: 'wacts' }, h('button', { class: 'btn small', onclick: () => { const c = { ...o, id: oid(), start: r3(o.start + 0.5), end: r3(o.end + 0.5), x: clamp(o.x + 4, 0, 100), y: clamp(o.y + 4, 0, 100) }; addOverlay(c); } }, icon('copy', 14), 'Duplicate'),
+          h('button', { class: 'btn small', onclick: removeSelected }, icon('trash', 14), 'Delete')),
+      ];
+      if (o.kind === 'image') {
+        return h('div', { class: 've-sect' }, h('div', { class: 'dhead' }, 'Sticker or picture'), range('Size', 'size', IMAGE_LIMITS.min, IMAGE_LIMITS.max, 1, (v) => v + '%'), ...common);
+      }
+      const ta = h('textarea', { class: 'multi', rows: 3, maxlength: 200, 'aria-label': 'The words' }, o.text);
+      let before = o.text;
+      ta.addEventListener('input', () => live(() => { o.text = ta.value.replace(/[{}\\<>]/g, ''); }));
+      ta.addEventListener('change', () => { if (!o.text.trim()) { o.text = before; ta.value = before; paintOverlays(st.head); toast('A text can\'t be empty. Press Delete to take it away.', true); burst = null; return; } before = o.text; commit(); });
+      syncs.push(() => { if (document.activeElement !== ta) ta.value = o.text; });
+      const bold = h('input', { type: 'checkbox', checked: !!o.bold, 'aria-label': 'Bold' });
+      bold.addEventListener('change', () => change(() => { o.bold = bold.checked; }));
+      return h('div', { class: 've-sect' }, h('div', { class: 'dhead' }, 'Text'), h('div', { class: 'dfield' }, h('label', {}, 'The words'), ta),
+        sel('Font', FONTS.map((f) => [f, f]), o.font, (v) => change(() => { o.font = v; })),
+        range('Size', 'size', TEXT_LIMITS.min, TEXT_LIMITS.max, 0.5, (v) => v + '%'),
+        h('label', { class: 've-check' }, bold, h('span', {}, 'Bold')),
+        colour('Colour', 'color', null, '#FFFFFF'), colour('Outline', 'outline', 'Outline', '#000000'), colour('Box behind the words', 'bg', 'Box behind the words', '#000000'), ...common);
+    }
     function renderInspector() {
       if (!st.doc) return;
       const p = st.doc.main.find((x) => x.id === st.sel), m = p && st.doc.media[p.media];
       let clip;
+      inspectorSync = () => {};
       if (p) {
         const vol = h('input', { type: 'range', min: 0, max: 200, step: 5, value: Math.round(p.volume * 100), 'aria-label': 'Volume of this clip' });
         const volNum = h('b', {}, Math.round(p.volume * 100) + '%');
@@ -467,16 +745,20 @@ window.WantedVideoEditor = (D) => {
             h('div', { class: 'hint' }, m && !m.audio ? 'This video has no sound.' : 'Above 100% is louder in the finished video; the preview here cannot play it louder.')),
           h('div', { class: 'wacts' }, h('button', { class: 'btn small', onclick: () => change(() => { p.volume = p.volume === 0 ? 1 : 0; }) }, p.volume === 0 ? 'Unmute' : 'Mute'),
             h('button', { class: 'btn small', onclick: split }, icon('scissors', 14), 'Split here'), h('button', { class: 'btn small', onclick: removeSelected }, icon('trash', 14), 'Delete')));
+      } else if (st.selOv && overlayById(st.selOv)) {
+        clip = overlayInspector(overlayById(st.selOv));
       } else {
-        clip = h('div', { class: 've-sect' }, h('div', { class: 'dhead' }, 'This clip'), h('div', { class: 'hint' }, 'Click a clip on the timeline to change its volume, split it or delete it. Drag its edges to trim it, and drag the clip itself to move it.'));
+        inspectorSync = () => {};
+        clip = h('div', { class: 've-sect' }, h('div', { class: 'dhead' }, 'This clip'), h('div', { class: 'hint' }, 'Click a clip on the timeline to change its volume, split it or delete it. Drag its edges to trim it, and drag the clip itself to move it. Click a text or a sticker to change it.'));
       }
+      const video = h('div', { class: 've-sect' }, h('div', { class: 'dhead' }, 'The video'),
+        sel('Shape', FORMATS, st.doc.format, (v) => change(() => { st.doc.format = v; })),
+        sel('Quality', [['1080', 'Full (1080)'], ['720', 'Lighter (720)']], st.doc.res, (v) => change(() => { st.doc.res = v; })),
+        sel('A clip that is not that shape', FITS, st.doc.fit, (v) => change(() => { st.doc.fit = v; }), 'For example a wide video on a tall screen.'));
+      const chosen = !!(p || (st.selOv && overlayById(st.selOv)));
       fill(inspector,
-        h('div', { class: 've-sect' }, h('div', { class: 'dhead' }, 'The video'),
-          sel('Shape', FORMATS, st.doc.format, (v) => change(() => { st.doc.format = v; })),
-          sel('Quality', [['1080', 'Full (1080)'], ['720', 'Lighter (720)']], st.doc.res, (v) => change(() => { st.doc.res = v; })),
-          sel('A clip that is not that shape', FITS, st.doc.fit, (v) => change(() => { st.doc.fit = v; }), 'For example a wide video on a tall screen.')),
-        clip,
-        h('div', { class: 've-sect hint' }, 'Coming in the next updates: your own text and stickers, music and sound effects, voice-over, automatic captions, speed, transitions, filters and an AI helper.'));
+        ...(chosen ? [clip, video] : [video, clip]),                       // what you chose comes first
+        h('div', { class: 've-sect hint' }, 'Coming in the next updates: music and sound effects, voice-over, automatic captions, speed, transitions, filters and an AI helper.'));
     }
 
     /* --- the top bar and the export */
@@ -498,7 +780,8 @@ window.WantedVideoEditor = (D) => {
           if (s.state === 'running') { msg.textContent = `Making your video... ${Math.round((s.pct || 0) * 100)}%`; return; }
           clearInterval(timer);
           if (s.state === 'done') {
-            msg.textContent = s.saved_to ? `Done. A copy was also saved in ${s.saved_to}` : 'Done. Your video is ready.';
+            const extra = (s.message || '').replace(/^Done\.\s*/, '');
+            msg.textContent = 'Done. Your video is ready.' + (s.saved_to ? ` A copy was also saved in ${s.saved_to}.` : '') + (extra && !/^Exported, but/.test(s.message) ? ' ' + extra : '');
             fill(acts, h('a', { class: 'btn primary small', href: mediaUrl(`/media/edit/${eid}/export`, { dl: 1 }), download: '' }, icon('download', 14), 'Save the video'),
               h('button', { class: 'btn small', onclick: () => api('POST', `/api/videoeditor/${eid}/open-folder`, {}).catch((e) => toast(e.message, true)) }, icon('folder', 14), 'Show in folder'),
               h('button', { class: 'btn small ghost', onclick: () => m.close() }, 'Close'));
@@ -548,6 +831,7 @@ window.WantedVideoEditor = (D) => {
           st.doc = r.doc;
         } catch (e) { fill(root, h('div', { class: 'page' }, h('div', { class: 'err' }, icon('alert', 22), h('div', {}, e.message)), h('a', { class: 'btn', href: '#/video' }, 'Back to my edits'))); return; }
         loaded = true;
+        st.doc.overlays = st.doc.overlays || [];
         nameIn.value = st.doc.name; statusEl.textContent = 'Saved';
         st.sel = st.doc.main[0] ? null : null;
         renderMedia(); renderInspector(); renderTimeline(); renderControls(); showAt(0);
@@ -555,7 +839,7 @@ window.WantedVideoEditor = (D) => {
         api('GET', '/api/videoeditor/library').then((lib) => { st.lib = lib; renderMedia(); }).catch(() => { st.lib = { clips: [], downloads: [] }; renderMedia(); });
         pollTimer = setInterval(async () => {                              // the preview copy and the strips are made in the background
           if (dead || document.hidden) return;
-          const waiting = Object.values(st.doc.media).some((m) => m.proxy === 'pending' || !m.strip);
+          const waiting = Object.values(st.doc.media).some((m) => m.kind !== 'image' && (m.proxy === 'pending' || !m.strip));
           if (!waiting) return;
           try { const r = await api('GET', '/api/videoeditor/' + eid); if (!dead) mergeMedia(r.doc.media); } catch (e) { /* try again */ }
         }, 2500);

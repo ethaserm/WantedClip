@@ -23,6 +23,8 @@ PLAY_EXT = (".mp4", ".m4v", ".mov", ".webm")             # containers a browser 
 PLAY_VIDEO = ("h264", "vp8", "vp9", "av1")
 PLAY_AUDIO = ("aac", "mp3", "opus", "vorbis")
 VIDEO_EXT = (".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".flv", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".3gp")
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".bmp")           # pictures and stickers
+MAX_PICTURE = 2000                                                  # the longest side kept, pixels
 STRIP_H = 64
 MAX_EDITS = 200
 
@@ -181,6 +183,42 @@ class Edits:
         threading.Thread(target=self._prepare, args=(eid, made["id"]), daemon=True).start()
         return made
 
+    def add_image(self, eid: str, src, name: str) -> dict:
+        """Add a picture (or a sticker) to the edit. It is read, made no bigger than it needs to be and kept as a png in the edit's own folder. Returns the medium."""
+        import cv2
+        import numpy as np
+        src = Path(src)
+        try:
+            img = cv2.imdecode(np.fromfile(str(src), np.uint8), cv2.IMREAD_UNCHANGED)
+        except (OSError, ValueError):
+            img = None
+        if img is None or img.ndim < 2 or min(img.shape[:2]) < 8:
+            raise EditError("That doesn't look like a picture the app can read (use png, jpg or webp).")
+        if img.ndim == 2:
+            img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGRA)
+        elif img.shape[2] == 3:
+            img = cv2.cvtColor(img, cv2.COLOR_BGR2BGRA)
+        if img.dtype != np.uint8:
+            img = cv2.convertScaleAbs(img, alpha=255.0 / np.iinfo(img.dtype).max) if np.issubdtype(img.dtype, np.integer) else img.astype(np.uint8)
+        if max(img.shape[:2]) > MAX_PICTURE:
+            f = MAX_PICTURE / max(img.shape[:2])
+            img = cv2.resize(img, (max(8, int(img.shape[1] * f)), max(8, int(img.shape[0] * f))), interpolation=cv2.INTER_AREA)
+        ok, png = cv2.imencode(".png", img)
+        if not ok:
+            raise EditError("Couldn't use that picture.")
+        folder = self.dir(eid) / "media"
+        folder.mkdir(parents=True, exist_ok=True)
+        made: dict = {}
+
+        def add(doc):
+            mid = editdoc.new_media_id(doc)
+            dest = folder / f"{mid}_img.png"
+            dest.write_bytes(png.tobytes())
+            doc["media"][mid] = editdoc.media_entry(mid, name or src.stem, str(dest), owned=True, duration=0, width=img.shape[1], height=img.shape[0], fps=0, audio=False, kind="image")
+            made.update(doc["media"][mid])
+        self._change(eid, add)
+        return made
+
     def _prepare(self, eid: str, mid: str) -> None:
         """In the background: a preview copy when a browser can't play the original, then the strip of small pictures."""
         try:
@@ -212,6 +250,7 @@ class Edits:
             if m:
                 removed.update(m)
             doc["main"] = [p for p in doc["main"] if p["media"] != mid]
+            doc["overlays"] = [o for o in doc.get("overlays", []) if o.get("media") != mid]
         doc = self._change(eid, drop)
         if removed:
             folder = self.dir(eid) / "media"
@@ -250,7 +289,7 @@ class Edits:
         folder = self.dir(eid) / "media"
         folder.mkdir(parents=True, exist_ok=True)
         ext = Path(name).suffix.lower()
-        dest = folder / f"up_{int(time.time() * 1000)}{ext if ext in VIDEO_EXT else '.mp4'}"
+        dest = folder / f"up_{int(time.time() * 1000)}{ext if ext in VIDEO_EXT + IMAGE_EXT else '.mp4'}"
         with open(dest, "wb") as fh:
             read_into(fh)
         return dest
@@ -278,7 +317,8 @@ class Edits:
 
         def run():
             try:
-                editrender.export(doc, out, on_progress=lambda f: job.update(pct=float(f)), cancel=job["cancel"])
+                notes: list = []
+                editrender.export(doc, out, on_progress=lambda f: job.update(pct=float(f)), cancel=job["cancel"], notes=notes)
                 saved = ""
                 if copy_to:
                     try:
@@ -287,7 +327,7 @@ class Edits:
                         job["message"] = f"Exported, but the copy to your export folder failed: {e}"
                 job.update(state="done", pct=1.0, file=out.name, saved_to=saved)
                 if not job["message"].startswith("Exported, but"):
-                    job["message"] = "Done."
+                    job["message"] = " ".join(["Done."] + notes)
             except editrender.ExportError as e:
                 job.update(state="error" if str(e) != "Cancelled." else "cancelled", message=str(e))
             except Exception as e:  # noqa: BLE001 - tell the user, never crash the thread silently
