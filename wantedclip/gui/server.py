@@ -2139,6 +2139,34 @@ class Handler(BaseHTTPRequestHandler):
         out["_ai_error"] = ai_error if not written else ""
         self._json(out)
 
+    def h_submit_windows(self, qs):
+        """The clips that were uploaded to YouTube and wait to be submitted to a campaign that only takes a post for a while after posting:
+        [{pid, idx, title, url, campaign, link, minutes, deadline}] (open ones, and ones that closed in the last 10 minutes), and the time now."""
+        now, out = time.time(), []
+        if not self.app.public:
+            items = self.app.store.campaigns()
+            for p in self.app.store.all():
+                for idx, clip in enumerate(p.get("clips", [])):
+                    yt = clip.get("youtube") or {}
+                    camp = campaigns.effective(clip, p.get("export", {}), items)
+                    mins = int(((camp or {}).get("rules") or {}).get("submit_minutes") or 0)
+                    if not (mins and yt.get("uploaded") and yt.get("url")) or clip.get("submitted"):
+                        continue
+                    deadline = float(yt["uploaded"]) + mins * 60
+                    if deadline > now - 600:
+                        out.append({"pid": p["id"], "idx": idx, "title": clip.get("title") or "Clip", "url": yt["url"], "campaign": camp.get("name", ""),
+                                    "link": (camp.get("rules") or {}).get("link", ""), "minutes": mins, "deadline": deadline})
+        out.sort(key=lambda w: w["deadline"])
+        self._json({"now": now, "windows": out[:10]})
+
+    def h_clip_submitted(self, qs, pid, idx):
+        """Mark a clip as submitted to its campaign (done: false takes the mark off), so its countdown goes away."""
+        p = self._project(pid)
+        i = self._clip_index(p, idx)
+        done = self._body().get("done", True) is not False
+        self.app.store.update(pid, lambda q: q["clips"][i].update(submitted=time.time()) if done else q["clips"][i].pop("submitted", None))
+        self._json({"ok": True})
+
     def h_clip_post(self, qs, pid, idx):
         """Save your own edits to a clip's description / hashtags."""
         p = self._project(pid)
@@ -2653,6 +2681,8 @@ ROUTES = [
     ("POST", re.compile(rf"/api/projects/{PID}/search"), Handler.h_search),
     ("POST", re.compile(rf"/api/projects/{PID}/find-more"), Handler.h_find_more),
     ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)/post"), Handler.h_clip_post),
+    ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)/submitted"), Handler.h_clip_submitted),
+    ("GET", re.compile(r"/api/submit-windows"), Handler.h_submit_windows),
     ("POST", re.compile(rf"/api/projects/{PID}/export"), Handler.h_export),
     ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)"), Handler.h_clip_patch),
     ("GET", re.compile(rf"/api/projects/{PID}/clips/(\d+)/text"), Handler.h_clip_text_get),

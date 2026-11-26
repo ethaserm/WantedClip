@@ -518,3 +518,12 @@ html[data-disguise] .style-chip.on,html[data-disguise] .seg-b.on,html[data-disgu
 .sfinfo{flex:1;min-width:0;display:grid}
 .sfinfo b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sfinfo small{color:var(--muted)}
+.submit-card{position:fixed;right:16px;bottom:16px;z-index:70;width:min(360px,calc(100vw - 32px));display:grid;gap:10px}
+.submit-card[hidden]{display:none}
+.submit-item{background:var(--surface);border:1px solid var(--border2);border-radius:var(--radius);box-shadow:var(--shadow-modal);padding:14px 16px;display:grid;gap:8px}
+.submit-item.soon{border-color:var(--warn);background:var(--warn-bg)}
+.submit-item.late{border-color:var(--bad);background:var(--bad-bg)}
+.submit-top{display:flex;flex-direction:column;gap:0}
+.submit-top b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.submit-clock{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+.submit-clock small{font-size:13px;font-weight:500;color:var(--muted)}

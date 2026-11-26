@@ -31,6 +31,12 @@ def _seconds(v) -> int:
     return int(v) if 3 <= v <= 300 else 0
 
 
+def _minutes(v) -> int:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return 0
+    return int(v) if 1 <= v <= 1440 else 0
+
+
 def clean_rules(raw) -> dict:
     """The posting rules of a campaign. Only what is filled in is kept."""
     from .posttext import clean_hashtags
@@ -63,6 +69,9 @@ def clean_rules(raw) -> dict:
     link = str(raw.get("link") or "").strip()
     if re.fullmatch(r"https?://[^\s<>\"']{3,300}", link):
         out["link"] = link
+    mins = _minutes(raw.get("submit_minutes"))                       # the post must be submitted to the campaign within this many minutes of being posted
+    if mins:
+        out["submit_minutes"] = mins
     return out
 
 

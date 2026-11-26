@@ -2934,6 +2934,7 @@ function ruleChips(rules) {
   (r.title_words || []).forEach((w) => out.push(`Title says "${w}"`));
   if (r.min_seconds || r.max_seconds) out.push(r.min_seconds && r.max_seconds ? `${r.min_seconds} to ${r.max_seconds} seconds` : r.max_seconds ? `Up to ${r.max_seconds} seconds` : `At least ${r.min_seconds} seconds`);
   if ((r.notes || []).length) out.push(`${r.notes.length} other rule${r.notes.length === 1 ? '' : 's'}`);
+  if (r.submit_minutes) out.push(`Submit within ${r.submit_minutes} min`);
   return out.map((t) => h('span', { class: 'tag' }, t));
 }
 
@@ -3019,12 +3020,13 @@ function openCampaignEditor(existing, done) {
   const maxS = h('input', { type: 'number', min: 3, max: 300, value: r.max_seconds || '', placeholder: 'any', 'aria-label': 'Longest clip in seconds' });
   const notes = h('textarea', { class: 'multi', rows: 3, placeholder: 'One rule per line, for example:\nPost between 5pm and 9pm\nTag the creator in the first comment', 'aria-label': 'Other rules' }, (r.notes || []).join('\n'));
   const link = h('input', { type: 'text', value: r.link || '', placeholder: 'https://... (the campaign page, optional)', 'aria-label': 'Campaign link' });
+  const submitMin = h('input', { type: 'number', min: 1, max: 1440, value: r.submit_minutes || '', placeholder: 'no limit', 'aria-label': 'Submit within this many minutes of posting' });
   const field = (label, control, hint) => h('div', { class: 'dfield' }, h('label', {}, label), control, hint ? h('div', { class: 'hint' }, hint) : null);
   const save = h('button', { class: 'btn primary', onclick: async () => {
     if (!name.value.trim()) { toast('Give the campaign a name.', true); name.focus(); return; }
     save.disabled = true;
     const body = { name: name.value, banner_pos: isFree() ? lastCorner : corner.value, banner_x: isFree() ? bx : null, banner_y: isFree() ? by : null, banner_pct: Number(pct.value), banner_opacity: Number(strength.value),
-      rules: { hashtags: tags.value, add_text: addText.value, title_words: titleWords.value, min_seconds: Number(minS.value) || 0, max_seconds: Number(maxS.value) || 0, notes: notes.value, link: link.value } };
+      rules: { hashtags: tags.value, add_text: addText.value, title_words: titleWords.value, min_seconds: Number(minS.value) || 0, max_seconds: Number(maxS.value) || 0, notes: notes.value, link: link.value, submit_minutes: Number(submitMin.value) || 0 } };
     try {
       let id = c.id;
       if (id) await api('POST', '/api/campaigns/' + id, body); else id = (await api('POST', '/api/campaigns', body)).saved;
@@ -3059,6 +3061,7 @@ function openCampaignEditor(existing, done) {
         field('Words the title must say', titleWords, 'Separate with commas. The app checks the title; it does not rewrite it.'),
         h('div', { class: 'row2' }, field('Shortest clip (seconds)', minS), field('Longest clip (seconds)', maxS)),
         field('Other rules', notes, 'Rules only you can check. Each gets a tick box on the clip.'),
+        field('Submit within (minutes after posting)', submitMin, 'Some campaigns only take a post for a short time, for example 30 minutes. After you upload a clip from the app, a countdown shows until the time is up.'),
         field('Campaign page', link)),
       h('div', { class: 'cp-side' }, h('div', { class: 'dhead' }, 'Preview'), stage, h('div', { class: 'hint' }, 'A made-up picture. The banner sits where it will on the real clip. Drag it to move it.'))),
     h('div', { class: 'dfoot' }, save, h('button', { class: 'btn ghost', onclick: () => m.close() }, 'Cancel'))), { wide: true });
@@ -3280,11 +3283,47 @@ async function route() {
   window.scrollTo(0, 0);
   view.start();
 }
+/* the countdown for campaigns that only take a post for a while after it was posted */
+const submitCard = h('div', { id: 'submit-card', class: 'submit-card', hidden: true, role: 'status', 'aria-live': 'polite' });
+document.body.append(submitCard);
+let submitWindows = [], submitSkew = 0;
+const warned = new Set();
+const clockText = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+function paintSubmit() {
+  const now = Date.now() / 1000 + submitSkew;
+  submitCard.hidden = !submitWindows.length;
+  const ordered = submitWindows.slice().sort((a, b) => ((a.deadline > now) === (b.deadline > now) ? a.deadline - b.deadline : (a.deadline > now ? -1 : 1)));      // the open ones first, soonest first
+  fill(submitCard, ordered.map((w) => {
+    const left = w.deadline - now, open = left > 0;
+    const key = `${w.pid}:${w.idx}:${w.deadline}`;
+    if (open && left <= 600 && !warned.has(key)) {                                          // ten minutes left: once
+      warned.add(key);
+      toast(`10 minutes left to submit "${w.title}" to ${w.campaign}.`, true); chime('drop');
+      try { if ('Notification' in window && Notification.permission === 'granted' && !document.hasFocus()) new Notification('Submit your clip', { body: `${w.title}: ${clockText(left)} left for ${w.campaign}` }); } catch (e) { /* no notifications here */ }
+    }
+    return h('div', { class: 'submit-item' + (!open ? ' late' : left <= 300 ? ' soon' : '') },
+      h('div', { class: 'submit-top' }, h('b', {}, w.title), h('span', { class: 'hint' }, w.campaign)),
+      open ? h('div', { class: 'submit-clock' }, clockText(left), h('small', {}, ' left to submit')) : h('div', { class: 'submit-clock' }, 'Time is up', h('small', {}, ' too late to submit')),
+      h('div', { class: 'wacts' },
+        open ? h('button', { class: 'btn small primary', onclick: async () => { try { await navigator.clipboard.writeText(w.url); toast('Link copied.'); } catch (e) { window.prompt('Copy this link:', w.url); } } }, icon('copy', 14), 'Copy link') : null,
+        open && w.link ? h('a', { class: 'btn small', href: w.link, target: '_blank', rel: 'noopener' }, 'Open the campaign page') : null,
+        h('button', { class: 'btn small ghost', onclick: async () => {
+          try { await api('POST', `/api/projects/${w.pid}/clips/${w.idx}/submitted`, {}); submitWindows = submitWindows.filter((x) => x !== w); paintSubmit(); } catch (e) { toast(e.message, true); }
+        } }, open ? 'Done, I submitted it' : 'Dismiss')));
+  }));
+}
+async function pollSubmit() {
+  if (document.hidden || (lastStatus && lastStatus.public)) return;
+  try { const r = await api('GET', '/api/submit-windows'); submitSkew = r.now - Date.now() / 1000; submitWindows = r.windows || []; paintSubmit(); } catch (e) { /* the app is busy or restarting */ }
+}
+setInterval(pollSubmit, 10000);
+setInterval(() => { if (submitWindows.length) paintSubmit(); }, 1000);
+
 // a missed drop must not make the browser navigate away to the video file
 ['dragover', 'drop'].forEach((ev) => window.addEventListener(ev, (e) => e.preventDefault()));
 window.addEventListener('hashchange', route);
 setInterval(refreshStatus, 30000);
 setInterval(radarAlerts, 15000);
-refreshStatus().then(radarAlerts);
+refreshStatus().then(radarAlerts).then(pollSubmit);
 route();
 })();

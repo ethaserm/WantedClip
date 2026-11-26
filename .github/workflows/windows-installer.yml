@@ -1,7 +1,10 @@
 # Builds WantedClip-Setup.exe and WantedClip.zip on a clean Windows machine, installs and updates there to check they work, then keeps the files.
 # Runs when the branch "installer-ci" is pushed, when a tag like v0.1.0 is pushed (it is then attached to a release), or by hand.
-# It also runs when "main" is pushed: if the version number in wantedclip/__init__.py has no release yet, the build is done and the release is
-# published by itself (so every copy of the app offers "Update now"). A push to main that does not change the version does nothing more.
+# It also runs when "main" is pushed: if the version number in wantedclip/__init__.py has no release yet, the release is published by itself (so
+# every copy of the app offers "Update now"). A push to main that does not change the version does nothing more.
+# Fast way: when what changed since the last release does not touch the update or installer machinery (see "risky" below), the zip is published
+# at once (about a minute) and the Windows machine builds the installer afterwards without the three long checks. Otherwise every check runs on the
+# Windows machine first and the release is published only when they all pass.
 name: Windows installer
 
 on:
@@ -19,9 +22,12 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       build: ${{ steps.v.outputs.build }}
+      risky: ${{ steps.v.outputs.risky }}
     steps:
       - uses: actions/checkout@v4
-      - name: Is this version already released?
+        with:
+          fetch-depth: 0
+      - name: Is this version already released, and does it touch the update machinery?
         id: v
         env:
           GH_TOKEN: ${{ github.token }}
@@ -29,9 +35,40 @@ jobs:
           ver=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' wantedclip/__init__.py | head -1)
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           build=true
-          if [ "$GITHUB_REF" = "refs/heads/main" ] && gh release view "v$ver" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then build=false; fi
+          risky=true
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            if gh release view "v$ver" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then build=false; fi
+            prev=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || true)
+            if [ -n "$prev" ] && git rev-parse -q --verify "refs/tags/$prev" >/dev/null; then
+              changed=$(git diff --name-only "$prev" HEAD 2>/dev/null || echo "?")
+              echo "changed since $prev:"; echo "$changed"
+              # the installer, the build, the updater, the way the app is started and restarted, and what it needs installed
+              if ! echo "$changed" | grep -Eq '^(installer/|\.github/|wantedclip/(updater|winjob)\.py$|requirements\.txt$|find_python|[^/]*\.(bat|ps1)$|\?$)'; then risky=false; fi
+            fi
+          fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
-          echo "version $ver, build: $build"
+          echo "risky=$risky" >> "$GITHUB_OUTPUT"
+          echo "version $ver, build: $build, risky: $risky"
+
+  quick:
+    needs: check
+    if: needs.check.outputs.build == 'true' && needs.check.outputs.risky == 'false' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make the zip of the app's files
+        run: |
+          mkdir -p dist
+          git archive --format=zip --prefix=WantedClip/ -o dist/WantedClip.zip HEAD
+          ls -la dist
+      - name: Publish the release with the zip (the installer follows)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.check.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: WantedClip ${{ needs.check.outputs.version }}
+          files: dist/WantedClip.zip
+          generate_release_notes: true
 
   build:
     needs: check
@@ -114,6 +151,7 @@ jobs:
           Write-Host "the staged app answers"
 
       - name: A newer copy closes an older one that is still running
+        if: needs.check.outputs.risky == 'true' || github.ref != 'refs/heads/main'
         timeout-minutes: 5
         run: |
           $env:WANTEDCLIP_HOME = "$env:RUNNER_TEMP\home-takeover"
@@ -162,6 +200,7 @@ jobs:
           Get-Item dist\WantedClip-Setup.exe | ForEach-Object { "{0} {1:N0} MB" -f $_.Name, ($_.Length / 1MB) }
 
       - name: Install it, start it, uninstall it
+        if: needs.check.outputs.risky == 'true' || github.ref != 'refs/heads/main'
         timeout-minutes: 20
         run: |
           $dir = "$env:RUNNER_TEMP\wc-installed"
@@ -217,6 +256,7 @@ jobs:
           Get-Item dist\WantedClip.zip | ForEach-Object { "{0} {1:N0} KB" -f $_.Name, ($_.Length / 1KB) }
 
       - name: A copy from the zip can put an update in place and restart itself
+        if: needs.check.outputs.risky == 'true' || github.ref != 'refs/heads/main'
         timeout-minutes: 5
         run: |
           $zip = (Resolve-Path dist\WantedClip.zip).Path
@@ -259,8 +299,8 @@ jobs:
             dist/WantedClip.zip
           generate_release_notes: true
 
-      - name: Publish the release (a new version on main)
-        if: github.ref == 'refs/heads/main'
+      - name: Publish the release (a new version on main, after all the checks)
+        if: github.ref == 'refs/heads/main' && needs.check.outputs.risky == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.check.outputs.version }}
@@ -270,3 +310,10 @@ jobs:
             dist/WantedClip-Setup.exe
             dist/WantedClip.zip
           generate_release_notes: true
+
+      - name: Add the installer to the release (the zip was published first)
+        if: github.ref == 'refs/heads/main' && needs.check.outputs.risky == 'false'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.check.outputs.version }}
+          files: dist/WantedClip-Setup.exe
