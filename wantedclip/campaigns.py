@@ -6,7 +6,8 @@ length limit). A campaign here is both, saved under a name. You can run several 
 
 * the project has a default campaign ("" = none), and the Streams tab has one for the clips it makes by itself;
 * a clip can override it: "none" = not a campaign clip, or the id of another campaign;
-* the banner is drawn instead of the brand logo, in the corner and at the size the campaign says;
+* the banner is drawn instead of the brand logo, in the corner and at the size the campaign says. It can be a moving watermark (a video or gif,
+  often on a green background that is cut out) that plays in a loop over the whole clip;
 * the required hashtags and the required lines are added to the post text for you, and a checklist says what is met.
 """
 from __future__ import annotations
@@ -119,6 +120,25 @@ def banner_file(c: dict | None) -> str | None:
     return ((c or {}).get("banner") or {}).get("file")
 
 
+def banner_video(c: dict | None) -> str | None:
+    """The moving watermark (a video or gif) when the banner is one; banner_file() is then its still picture, for looking at."""
+    return ((c or {}).get("banner") or {}).get("video") or None
+
+
+def banner_files(c: dict | None) -> list[str]:
+    """Every file on disk that belongs to the banner (to delete when it is replaced or removed)."""
+    return [f for f in (banner_file(c), banner_video(c)) if f]
+
+
+def overlay_for(c: dict | None, folder) -> dict | None:
+    """What the renderer needs to play the moving watermark of this campaign, or None when the banner is a plain picture."""
+    from pathlib import Path
+    v = banner_video(c)
+    if not v or not (Path(folder) / v).is_file():
+        return None
+    return {"file": str(Path(folder) / v), "key": (c["banner"].get("key") or "")}
+
+
 def banner_brand(c: dict) -> dict:
     """The logo settings that put this campaign's banner on a clip (used instead of the brand logo)."""
     look = {"logo": True, "logo_pos": c.get("banner_pos", "bottom-right"), "logo_pct": int(c.get("banner_pct", 40)),
@@ -129,12 +149,14 @@ def banner_brand(c: dict) -> dict:
 
 
 def signature(c: dict | None):
-    """What a campaign changes in the video: the banner picture, its corner, size and strength. None when it changes nothing."""
+    """What a campaign changes in the video: the banner (picture or moving watermark), its corner, size and strength. None when it changes nothing."""
     if not c or not banner_file(c):
         return None
     sig = [c["id"], c["banner"].get("rev"), c.get("banner_pos"), c.get("banner_pct"), c.get("banner_opacity")]
     if c.get("banner_x") is not None and c.get("banner_y") is not None:
         sig += [c["banner_x"], c["banner_y"]]
+    if banner_video(c):                                          # a moving watermark: a different clip or a different cut-out is a different video
+        sig += ["moving", c["banner"].get("key") or ""]
     return sig
 
 

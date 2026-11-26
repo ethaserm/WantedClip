@@ -2941,7 +2941,11 @@ function ruleChips(rules) {
 function openCampaignEditor(existing, done) {
   const c = existing ? JSON.parse(JSON.stringify(existing)) : { name: '', banner: null, banner_pos: 'bottom-right', banner_pct: 40, banner_opacity: 100, rules: {} };
   const r = c.rules || {};
-  let file = null, removed = false, objectUrl = null;
+  let file = null, removed = false, objectUrl = null, anim = null;
+  const isMovie = (f) => /\.(mp4|mov|webm|m4v|mkv)$/i.test(f.name) || /^video\//.test(f.type);         // a video in the preview is played; a gif or picture is shown as it is
+  const isMoving = (f) => isMovie(f) || /\.gif$/i.test(f.name);
+  const cutGreen = h('input', { type: 'checkbox', checked: true, 'aria-label': 'Cut out the green background' });
+  const cutRow = h('label', { class: 'cutrow', style: 'display:none' }, cutGreen, h('span', {}, 'Cut out the green background'));
   const name = h('input', { type: 'text', value: c.name, maxlength: 40, placeholder: 'e.g. ClipUp, GTA 6 clips', 'aria-label': 'Campaign name' });
   // the preview: the sample picture with the banner laid over it where it will really be
   const base = h('img', { class: 'cp-base', alt: '' }), banner = h('img', { class: 'cp-banner', alt: '' });
@@ -2964,12 +2968,65 @@ function openCampaignEditor(existing, done) {
   const strength = h('select', { 'aria-label': 'Strength' }, [[100, '100% (solid)'], [75, '75%'], [50, '50% (see-through)']].map(([v, t]) => h('option', { value: v }, t)));
   strength.value = String(c.banner_opacity);
   if (!strength.value) strength.value = '100';
-  const fileIn = h('input', { type: 'file', accept: 'image/*', hidden: true });
+  const fileIn = h('input', { type: 'file', accept: 'image/*,video/*,.gif,.mp4,.mov,.webm', hidden: true });
   const fileName = h('span', { class: 'hint' });
+  const stopAnim = () => { if (anim) { anim.stop = true; anim = null; } };
+  const greenEdge = (cx, w, hh) => {                                            // true when the corners of the picture are a flat green screen
+    let r = 0, g = 0, b = 0, n = 0, seen = 0;
+    const m = Math.max(2, Math.min(8, Math.floor(Math.min(w, hh) / 10)));
+    for (const [x, y] of [[0, 0], [w - m, 0], [0, hh - m], [w - m, hh - m]]) {
+      const d = cx.getImageData(x, y, m, m).data;
+      for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; seen += d[i + 3]; n++; }
+    }
+    if (!seen) return null;                                                      // nothing was drawn yet: look again on the next picture
+    r /= n; g /= n; b /= n;
+    return g > 120 && g > r * 1.8 && g > b * 1.8;
+  };
+  const playMoving = (url, keyed) => {                                           // the moving watermark in the preview: the video with the green cut out, drawn again and again
+    stopAnim();
+    const me = anim = { stop: false };
+    const v = document.createElement('video');
+    v.muted = true; v.loop = true; v.playsInline = true; v.src = url;
+    const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+    let last = 0, green = null;
+    const tick = (now) => {
+      if (me.stop || !banner.isConnected) { v.pause(); v.removeAttribute('src'); v.load(); return; }
+      if (v.videoWidth && v.readyState >= 2 && now - last > 70) {                                     // about 14 pictures a second is plenty for a preview
+        last = now;
+        const k = Math.min(1, 420 / v.videoWidth);
+        cv.width = Math.max(2, Math.round(v.videoWidth * k)); cv.height = Math.max(2, Math.round(v.videoHeight * k));
+        cx.drawImage(v, 0, 0, cv.width, cv.height);
+        if (green === null) green = keyed === 'auto' ? greenEdge(cx, cv.width, cv.height) : !!keyed;
+        if (green === null) { requestAnimationFrame(tick); return; }
+        if (green) {
+          const img = cx.getImageData(0, 0, cv.width, cv.height), a = img.data;
+          for (let i = 0; i < a.length; i += 4) { if (a[i + 1] > 100 && a[i + 1] > a[i] * 1.5 && a[i + 1] > a[i + 2] * 1.5) a[i + 3] = 0; }
+          cx.putImageData(img, 0, 0);
+        }
+        banner.dataset.src = 'live'; banner.src = cv.toDataURL('image/png');
+      }
+      requestAnimationFrame(tick);
+    };
+    v.play().catch(() => {});
+    requestAnimationFrame(tick);
+  };
   const paintBanner = () => {
+    const savedMoving = !!(c.banner && !removed && !file && c.banner.moving);
     const src = file ? objectUrl : (c.banner && !removed ? mediaUrl('/api/campaigns/' + c.id + '/banner', { v: c.banner.rev }) : '');
     banner.style.display = src ? '' : 'none';
-    if (src && banner.dataset.src !== src) { banner.src = src; banner.dataset.src = src; }
+    cutRow.style.display = file && isMoving(file) ? '' : 'none';
+    if (!src) stopAnim();
+    const wantLive = (file && isMovie(file)) ? 'new:' + objectUrl + cutGreen.checked : (savedMoving ? 'old:' + c.banner.rev : '');
+    if (wantLive) {
+      if (banner.dataset.live !== wantLive) {
+        banner.dataset.live = wantLive;
+        if (file) playMoving(objectUrl, cutGreen.checked ? 'auto' : false);
+        else playMoving(mediaUrl('/api/campaigns/' + c.id + '/banner-video', { v: c.banner.rev }), c.banner.key === 'green');
+      }
+    } else {
+      if (banner.dataset.live) { stopAnim(); banner.dataset.live = ''; banner.dataset.src = ''; }
+      if (src && banner.dataset.src !== src) { banner.src = src; banner.dataset.src = src; }
+    }
     banner.style.width = pct.value + '%';
     banner.style.opacity = Number(strength.value) / 100;
     if (isFree()) {
@@ -2982,9 +3039,9 @@ function openCampaignEditor(existing, done) {
     const [cx, cy] = isFree() ? [bx, by] : cornerCenter(corner.value);
     xs.value = cx; ys.value = cy;
     pctNum.textContent = pct.value + '%';
-    fileName.textContent = file ? file.name : (c.banner && !removed ? c.banner.name : 'No picture yet');
+    fileName.textContent = file ? file.name : (c.banner && !removed ? c.banner.name + (c.banner.moving ? (c.banner.key === 'green' ? ' (moving, green cut out)' : ' (moving)') : '') : 'Nothing yet');
   };
-  [pct, strength].forEach((el) => el.addEventListener('input', paintBanner));
+  [pct, strength, cutGreen].forEach((el) => el.addEventListener('input', paintBanner));
   banner.addEventListener('load', paintBanner);
   corner.addEventListener('input', () => {
     if (isFree()) { [bx, by] = cornerCenter(lastCorner); } else { lastCorner = corner.value; bx = by = null; }
@@ -3032,7 +3089,7 @@ function openCampaignEditor(existing, done) {
       if (id) await api('POST', '/api/campaigns/' + id, body); else id = (await api('POST', '/api/campaigns', body)).saved;
       if (removed && c.banner && !file) await api('DELETE', `/api/campaigns/${id}/banner`);
       if (file) {
-        const res = await fetch(`/api/campaigns/${id}/banner?name=` + encodeURIComponent(file.name), { method: 'POST', headers: { 'X-Token': TOKEN }, body: file });
+        const res = await fetch(`/api/campaigns/${id}/banner?name=` + encodeURIComponent(file.name) + (isMoving(file) ? '&key=' + (cutGreen.checked ? 'auto' : 'none') : ''), { method: 'POST', headers: { 'X-Token': TOKEN }, body: file });
         const d = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(d.error || `Upload failed (${res.status})`);
       }
@@ -3048,10 +3105,11 @@ function openCampaignEditor(existing, done) {
     h('div', { class: 'campedit' },
       h('div', { class: 'campform' },
         field('Name', name),
-        h('div', { class: 'dfield' }, h('label', {}, 'Banner picture'),
-          h('div', { class: 'wacts' }, h('button', { class: 'btn small', type: 'button', onclick: () => fileIn.click() }, icon('upload', 14), 'Choose picture'),
+        h('div', { class: 'dfield' }, h('label', {}, 'Watermark or banner'),
+          h('div', { class: 'wacts' }, h('button', { class: 'btn small', type: 'button', onclick: () => fileIn.click() }, icon('upload', 14), 'Choose file'),
             h('button', { class: 'btn small ghost', type: 'button', onclick: () => { file = null; removed = true; paintBanner(); } }, 'Remove'), fileIn, fileName),
-          h('div', { class: 'hint' }, 'The picture the campaign gives you (a PNG with a see-through background looks best). It is drawn on every clip of the campaign instead of your logo.')),
+          cutRow,
+          h('div', { class: 'hint' }, 'What the campaign gives you: a picture (a PNG with a see-through background looks best) or a moving watermark (a video or gif, often on a green background). It plays over every clip of the campaign, the whole way through, instead of your logo.')),
         h('div', { class: 'row2' }, field('Where it sits', corner), field('Strength', strength)),
         h('div', { class: 'row2' }, field('Left to right', xs), field('Up and down', ys)),
         field('Width', h('div', { class: 'rangerow' }, pct, pctNum), 'How wide the banner is, as a share of the video. Drag the banner on the picture to put it anywhere.'),

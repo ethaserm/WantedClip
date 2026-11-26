@@ -36,7 +36,7 @@ from .. import __version__, media
 from ..highlights import Clip, build_units, fmt_ts
 from ..llm import LLMError, OllamaLLM, make_llm
 from ..brand import clean_brand
-from .. import campaigns
+from .. import campaigns, overlay
 from ..captions import CAPTION_FONTS, DEFAULT_HOOK_STYLE, HOOK_STYLES, SIZE_SCALE, STYLES, clean_design
 from ..layout import LIMITS as LAYOUT_LIMITS, clean_layout
 from ..presets import output_size
@@ -1161,7 +1161,7 @@ class Handler(BaseHTTPRequestHandler):
     # -- api: campaigns (a banner picture and the rules of a post, several at once)
     def _campaign_view(self, c: dict, used: dict) -> dict:
         b = c.get("banner")
-        return {"id": c["id"], "name": c.get("name", ""), "banner": {"name": b["name"], "w": b["w"], "h": b["h"], "rev": b["rev"]} if b else None,
+        return {"id": c["id"], "name": c.get("name", ""), "banner": {"name": b["name"], "w": b["w"], "h": b["h"], "rev": b["rev"], "moving": bool(b.get("video")), "key": b.get("key") or ""} if b else None,
                 "banner_pos": c.get("banner_pos", "bottom-right"), "banner_pct": c.get("banner_pct", 40), "banner_opacity": c.get("banner_opacity", 100),
                 "banner_x": c.get("banner_x"), "banner_y": c.get("banner_y"),
                 "rules": c.get("rules") or {}, "clips": used.get(c["id"], 0)}
@@ -1215,8 +1215,8 @@ class Handler(BaseHTTPRequestHandler):
         c = self._campaign(cid)
         store = self.app.store
         store.update_campaigns(lambda items: items.remove(c))
-        if campaigns.banner_file(c):
-            (store.brand_dir / campaigns.banner_file(c)).unlink(missing_ok=True)
+        for f in campaigns.banner_files(c):
+            (store.brand_dir / f).unlink(missing_ok=True)
         fmt = clean_stream_format(store.settings().get("stream_format"))
         if fmt.get("campaign") == cid:                                  # the streams were making clips for it
             fmt.pop("campaign")
@@ -1256,8 +1256,10 @@ class Handler(BaseHTTPRequestHandler):
         import numpy as np
         self._campaign(cid)
         name = re.sub(r"[^\w.\- ]+", "_", (qs.get("name") or ["banner"])[0])[-120:] or "banner"
+        if Path(name).suffix.lower() in overlay.VIDEO_TYPES:
+            return self._campaign_video_post(qs, cid, name)
         if Path(name).suffix.lower() not in LOGO_TYPES:
-            raise ApiError(400, "Use a picture file: png, jpg or webp (png with a transparent background is best).")
+            raise ApiError(400, "Use a picture (png, jpg, webp) or a moving watermark (mp4, mov, webm, gif).")
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0:
             raise ApiError(400, "Empty upload.")
@@ -1284,12 +1286,68 @@ class Handler(BaseHTTPRequestHandler):
         def apply(items):
             for c in items:
                 if c["id"] == cid:
-                    old.append(campaigns.banner_file(c))
+                    old.extend(campaigns.banner_files(c))
                     c["banner"] = {"file": dest.name, "name": name, "w": int(img.shape[1]), "h": int(img.shape[0]), "rev": rev}
         store.update_campaigns(apply)
-        if old and old[0] and old[0] != dest.name:
-            (store.brand_dir / old[0]).unlink(missing_ok=True)
+        for f in old:
+            if f != dest.name:
+                (store.brand_dir / f).unlink(missing_ok=True)
         self._json({**self._campaign_list(), "saved": cid}, 201)
+
+    def _campaign_video_post(self, qs, cid, name):
+        """A moving watermark for the campaign: a video or gif (usually on a green background). The video is kept as it is and a still picture of it,
+        with the green cut out, is made for the previews. On every clip the video plays in a loop from the first frame to the last."""
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            raise ApiError(400, "Empty upload.")
+        if length > overlay.MAX_BYTES or (self.app.max_upload and length > self.app.max_upload):
+            self.close_connection = True
+            raise ApiError(413, f"That video is too big for a watermark (the limit is {overlay.MAX_BYTES // (1024 * 1024)} MB).")
+        store = self.app.store
+        store.brand_dir.mkdir(parents=True, exist_ok=True)
+        rev = int(time.time() * 1000)
+        ext = Path(name).suffix.lower()
+        video = store.brand_dir / f"campaign_{cid}_{rev}{ext}"
+        poster = store.brand_dir / f"campaign_{cid}_{rev}.png"
+        left = length
+        with open(video, "wb") as fh:
+            while left > 0:
+                chunk = self.rfile.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                fh.write(chunk)
+                left -= len(chunk)
+        if left > 0:
+            video.unlink(missing_ok=True)
+            raise ApiError(400, "The upload was cut off. Try again.")
+        want = (qs.get("key") or ["auto"])[0]                                    # auto = cut the green out when the picture has a green screen
+        try:
+            key = "green" if want == "green" or (want == "auto" and overlay.looks_green(video)) else ""
+            w, h = overlay.make_poster(video, poster, key)
+        except (ValueError, OSError, subprocess.SubprocessError) as e:
+            video.unlink(missing_ok=True)
+            poster.unlink(missing_ok=True)
+            raise ApiError(400, str(e) if isinstance(e, ValueError) else "That doesn't look like a video or gif the app can read.") from e
+        old: list = []
+
+        def apply(items):
+            for c in items:
+                if c["id"] == cid:
+                    old.extend(campaigns.banner_files(c))
+                    c["banner"] = {"file": poster.name, "video": video.name, "key": key, "name": name, "w": w, "h": h, "rev": rev}
+        store.update_campaigns(apply)
+        for f in old:
+            if f not in (poster.name, video.name):
+                (store.brand_dir / f).unlink(missing_ok=True)
+        self._json({**self._campaign_list(), "saved": cid}, 201)
+
+    def h_campaign_banner_video_get(self, qs, cid):
+        c = self._campaign(cid)
+        f = campaigns.banner_video(c)
+        path = self.app.store.brand_dir / f if f else None
+        if path is None or not path.is_file():
+            raise ApiError(404, "No moving watermark.")
+        self._send_file(path, cache="private, max-age=60")
 
     def h_campaign_banner_get(self, qs, cid):
         c = self._campaign(cid)
@@ -1301,9 +1359,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def h_campaign_banner_delete(self, qs, cid):
         c = self._campaign(cid)
-        f = campaigns.banner_file(c)
         self.app.store.update_campaigns(lambda items: [x.pop("banner", None) for x in items if x["id"] == cid])
-        if f:
+        for f in campaigns.banner_files(c):
             (self.app.store.brand_dir / f).unlink(missing_ok=True)
         self._json({**self._campaign_list(), "saved": cid})
 
@@ -2654,6 +2711,7 @@ ROUTES = [
     ("POST", re.compile(r"/api/campaigns/([0-9a-f]{8})"), Handler.h_campaign_update),
     ("DELETE", re.compile(r"/api/campaigns/([0-9a-f]{8})"), Handler.h_campaign_delete),
     ("GET", re.compile(r"/api/campaigns/([0-9a-f]{8})/banner"), Handler.h_campaign_banner_get),
+    ("GET", re.compile(r"/api/campaigns/([0-9a-f]{8})/banner-video"), Handler.h_campaign_banner_video_get),
     ("POST", re.compile(r"/api/campaigns/([0-9a-f]{8})/banner"), Handler.h_campaign_banner_post),
     ("DELETE", re.compile(r"/api/campaigns/([0-9a-f]{8})/banner"), Handler.h_campaign_banner_delete),
     ("GET", re.compile(r"/api/brand/logo"), Handler.h_logo_get),

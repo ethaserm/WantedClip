@@ -673,12 +673,13 @@ class Manager:
                 effects = sfx_mod.resolve(mine.get("sfx"), self.store.brand_dir / "sfx", self.store.brand_dir / "sfx_custom")
                 if effects:
                     log(f"  sound effects: {len(effects)}")
-                clip_brand, clip_logo = exp.get("brand") or None, logo_path
+                clip_brand, clip_logo, clip_overlay = exp.get("brand") or None, logo_path, None
                 camp = campaigns.effective(mine, exp, self.store.campaigns())          # a campaign clip carries the campaign's banner instead of the brand logo
                 if camp and campaigns.banner_file(camp) and (self.store.brand_dir / campaigns.banner_file(camp)).is_file():
                     clip_brand = {**(exp.get("brand") or {}), **campaigns.banner_brand(camp)}
                     clip_logo = str(self.store.brand_dir / campaigns.banner_file(camp))
-                    log(f"  campaign: {camp.get('name')}")
+                    clip_overlay = campaigns.overlay_for(camp, self.store.brand_dir)    # a moving watermark plays over the whole clip
+                    log(f"  campaign: {camp.get('name')}" + (" (moving watermark)" if clip_overlay else ""))
                 res = pipeline.render_clips(
                     src, info, spoken, clips, str(out), [idx], reframe=(mine.get("reframe") or exp["reframe"]),
                     size=output_size(exp.get("res", "1080"), exp.get("format", "vertical")),
@@ -692,7 +693,7 @@ class Manager:
                     ending=exp.get("ending", "off"), end_text=exp.get("end_text", ""),
                     title_text=screen_title(exp, p.get("title", "")), sound=exp.get("sound", "keep"), sfx=effects or None,
                     layout=exp.get("layout") or None, mark_text=self.store.settings().get("watermark_text") or None,
-                    mark_pos=self.store.settings().get("watermark_pos") or "top-right")[0]
+                    mark_pos=self.store.settings().get("watermark_pos") or "top-right", overlay=clip_overlay)[0]
             except Cancelled:
                 raise
             except (Exception, SystemExit) as e:  # noqa: BLE001 - one bad clip shouldn't stop the rest

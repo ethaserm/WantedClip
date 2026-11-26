@@ -527,3 +527,6 @@ html[data-disguise] .style-chip.on,html[data-disguise] .seg-b.on,html[data-disgu
 .submit-top b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .submit-clock{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
 .submit-clock small{font-size:13px;font-weight:500;color:var(--muted)}
+
+.cutrow{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;cursor:pointer}
+.cutrow input{width:16px;height:16px;margin:0}

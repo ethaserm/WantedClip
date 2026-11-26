@@ -45,6 +45,7 @@ class RenderOptions:
     layout: dict | None = None     # where things sit in the frame (see layout.py): panel sizes and places, crop zoom and shift
     mark_text: str | None = None   # the watermark you typed (None = the app's own name mark, unless the owner's licence turns it off)
     mark_pos: str = "top-right"    # its corner
+    overlay: dict | None = None    # an animated watermark that plays over the whole clip: {"file": video or gif, "key": "green" or ""}; sits where the logo would (the logo path is its still picture)
 
 
 @dataclass
@@ -429,6 +430,12 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
     enc_cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-shortest",
                 "-t", f"{dur:.3f}", str(out_path.resolve())]
+    animated = None           # a campaign's moving watermark: it replaces the still logo, one frame of it on every frame of the clip
+    if logo is not None and opts.overlay and Path(str(opts.overlay.get("file") or "")).is_file():
+        from .overlay import AnimatedLogo
+        animated = AnimatedLogo(opts.overlay["file"], opts.overlay.get("key") or "", opts.logo, opts.size, brand, fps)
+        if animated.proc is None:
+            animated = None
     err_path = work / f"{name}.ffmpeg.log"
     with open(err_path, "wb") as err:
         encoder = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stderr=err, cwd=str(work))
@@ -492,7 +499,9 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
                             up = out_w > cw_
                             out = cv2.resize(crop, (out_w, out_h),
                                              interpolation=cv2.INTER_CUBIC if up else cv2.INTER_AREA)
-                        if logo is not None:
+                        if animated is not None:
+                            apply_logo(out, animated.next() or logo)
+                        elif logo is not None:
                             apply_logo(out, logo)
                         if written == 0 and use_loop:
                             first_out = out.copy()
@@ -511,6 +520,8 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
         except BrokenPipeError:
             pass
         finally:
+            if animated is not None:
+                animated.close()
             try:
                 encoder.stdin.close()
             except BrokenPipeError:
