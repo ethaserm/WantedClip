@@ -32,6 +32,8 @@ const ICONS = {
   sparkle: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>',
   search: '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  undo: '<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>',
+  redo: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.13-9.36L23 10"/>'
 };
 function icon(name, size = 18) {
   const s = document.createElement('span');
@@ -272,7 +274,7 @@ document.getElementById('scrim').addEventListener('click', () => setMenu(false))
 window.addEventListener('hashchange', () => setMenu(false));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setMenu(false); });
 document.getElementById('verline').textContent = 'WantedClip ' + (document.body.dataset.version || '');
-const NAV = { home: ['Dashboard', 'home'], projects: ['Projects', 'film'], download: ['Downloader', 'download'], streams: ['Streams', 'radio'], clips: ['Clips', 'layers'], editor: ['Editor', 'edit'], campaigns: ['Campaigns', 'tag'], music: ['Music', 'music'] };
+const NAV = { home: ['Dashboard', 'home'], projects: ['Projects', 'film'], download: ['Downloader', 'download'], video: ['Video editor', 'scissors'], streams: ['Streams', 'radio'], clips: ['Clips', 'layers'], editor: ['Editor', 'edit'], campaigns: ['Campaigns', 'tag'], music: ['Music', 'music'] };
 for (const [key, [, ic]] of Object.entries(NAV)) document.getElementById('nav-' + key).prepend(icon(ic, 18));
 
 async function openSettings() {
@@ -1866,7 +1868,7 @@ function projectView(pid) {
         if (busy) actions.append(h('button', { class: 'btn small', disabled: true }, 'Exporting...'));
         else if (c.render === 'done') actions.append(
           h('a', { class: 'btn small' + (c.stale ? '' : ' primary'), href: mediaUrl(`/media/${pid}/clip/${idx}`, { dl: 1 }), download: '' }, icon('download', 15), 'Download'),
-          exportBtn('Re-export', c.stale), isPublic() ? null : h('button', { class: 'btn small', title: 'Upload this clip to your YouTube channel with its title, description and tags', onclick: () => youtubeDialog([idx]) }, icon('upload', 15), 'YouTube'), previewBtn(), rewriteBtn(), removeBtn());
+          exportBtn('Re-export', c.stale), isPublic() || !VE ? null : h('button', { class: 'btn small', title: 'Open this clip in the video editor to cut, join and change it by hand', onclick: (e) => openInVideoEditor(pid, idx, e.currentTarget) }, icon('scissors', 15), 'Video editor'), isPublic() ? null : h('button', { class: 'btn small', title: 'Upload this clip to your YouTube channel with its title, description and tags', onclick: () => youtubeDialog([idx]) }, icon('upload', 15), 'YouTube'), previewBtn(), rewriteBtn(), removeBtn());
         else actions.append(exportBtn(c.render === 'error' ? 'Try again' : 'Export clip', true), previewBtn(), rewriteBtn(), removeBtn());
       }
       errEl.textContent = c.render === 'error' ? (c.error || 'Export failed.') : '';
@@ -2624,6 +2626,7 @@ function clipsView() {
         h('div', { class: 'wacts' },
           exportBtn,
           r.ready && !r.youtube && !r.skipped ? h('button', { class: 'btn small primary', title: 'Uploads it to your YouTube channel as Private, so you can check it before it goes public', onclick: (e) => post(r, e.target) }, icon('upload', 14), 'Post (private)') : null,
+          r.ready && VE ? h('button', { class: 'btn small ghost', title: 'Open it in the video editor to cut, join and change it by hand', onclick: (e) => openInVideoEditor(r.pid, r.idx, e.currentTarget) }, icon('scissors', 14), 'Video editor') : null,
           !r.youtube ? h('button', { class: 'btn small ghost', title: 'Change the title or the line shown on the video', onclick: () => editIt(r) }, 'Edit') : null,
           !r.youtube ? (r.skipped ? h('button', { class: 'btn small', onclick: () => skip(r, false) }, 'Bring back') : h('button', { class: 'btn small ghost', onclick: () => skip(r, true) }, 'Skip')) : null,
           h('a', { class: 'btn small ghost', href: '#/p/' + r.pid, title: 'Open its project to change the cut, captions or look' }, 'Open'))));
@@ -3348,7 +3351,13 @@ function dashboardView() {
 
 /* ------------------------------------------------------------------ router */
 let view = null;
-const TOOL_PAGES = [['#/download', downloadView], ['#/streams', streamsView], ['#/clips', clipsView], ['#/editor', editorView], ['#/campaigns', campaignsView], ['#/music', musicView]];
+const VE = window.WantedVideoEditor ? window.WantedVideoEditor({ h, fill, api, icon, toast, openModal, TOKEN, mediaUrl }) : null;      // the video editor lives in videoeditor.js
+const openInVideoEditor = async (pid, idx, btn) => {                                   // "Video editor" button on an exported clip: a new edit that starts with it
+  if (btn) btn.disabled = true;
+  try { await VE.newEdit({ clip: { pid, idx } }); } catch (e) { toast(e.message, true); if (btn) btn.disabled = false; }
+};
+const videoPage = () => { const m = location.hash.match(/^#\/video\/([0-9a-f]{8})/); return m ? VE.editView(m[1]) : VE.listView(); };
+const TOOL_PAGES = [['#/video', videoPage], ['#/download', downloadView], ['#/streams', streamsView], ['#/clips', clipsView], ['#/editor', editorView], ['#/campaigns', campaignsView], ['#/music', musicView]];
 function pickView() {
   const hash = location.hash;
   if (!hideTools()) for (const [prefix, make] of TOOL_PAGES) if (hash.startsWith(prefix)) return make();
@@ -3359,7 +3368,7 @@ function currentSection() {
   const hash = location.hash;
   if (/^#\/p\//.test(hash) || hash.startsWith('#/projects')) return 'projects';
   if (/^#\/x\//.test(hash)) return 'x';
-  for (const key of ['download', 'streams', 'clips', 'editor', 'campaigns', 'music']) if (hash.startsWith('#/' + key)) return hideTools() ? 'projects' : key;
+  for (const key of ['download', 'video', 'streams', 'clips', 'editor', 'campaigns', 'music']) if (hash.startsWith('#/' + key)) return hideTools() ? 'projects' : key;
   return hideTools() ? 'projects' : 'home';
 }
 function syncNav() {

@@ -36,7 +36,7 @@ from .. import __version__, media
 from ..highlights import Clip, build_units, fmt_ts
 from ..llm import LLMError, OllamaLLM, make_llm
 from ..brand import clean_brand
-from .. import campaigns, overlay
+from .. import campaigns, editdoc, overlay
 from ..captions import CAPTION_FONTS, DEFAULT_HOOK_STYLE, HOOK_STYLES, SIZE_SCALE, STYLES, clean_design
 from ..layout import LIMITS as LAYOUT_LIMITS, clean_layout
 from ..presets import output_size
@@ -44,6 +44,7 @@ from ..preview import render_preview
 from .. import preview as preview_mod
 from .. import notes, ytupload
 from . import musicfetch
+from .edits import Edits, EditError, VIDEO_EXT as EDIT_VIDEO_EXT
 from .. import updater as updater_mod
 from ..posttext import PLATFORMS, clean_description, clean_hashtags, clean_tags, clean_title, rule_based_post, write_post_text_with_fallbacks, FALLBACK_MODELS
 from ..titles import clip_text, make_hook, make_title, polish_text
@@ -61,7 +62,7 @@ from .. import sfx as sfx_mod
 from . import streams as streams_mod
 from .fetcher import Fetcher, QUALITIES
 from .ytauth import RUNTIMES, find_runtime
-from .store import AUTO_MUSICS, BACKDROPS, ENDINGS, FADES, GRADES, SOUNDS, TITLE_MODES
+from .store import AUTO_MUSICS, BACKDROPS, ENDINGS, FADES, GRADES, SOUNDS, TITLE_MODES, export_subfolder_name
 from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER, ZOOMS,
                     SONG_ID, Store, pick_song, render_signature, screen_title, song_file, songs, user_songs)
 
@@ -109,6 +110,7 @@ class App:
         self.manager = jobs.Manager(self.store)
         self.clip_preview_lock = threading.Lock()
         self.fetcher = Fetcher(self.store)
+        self.edits = Edits(self.store.root)                  # the video editor's edits (your own computer only)
         self.streams = None if public and not tools else streams_mod.StreamWatches(self.store, self.manager)   # stream watches: your own computer only
         self.radar = radar_mod.Radar(self.store, self.streams) if self.streams is not None else None     # looks for big live streams (your own computer only)
         if self.streams is not None and self.radar is not None:
@@ -1864,6 +1866,189 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "That download isn't finished or the file is gone.")
         self._send_file(f, download=f.name, cache="no-store")
 
+    # -- api: the video editor (edits made of clips: timeline, preview, export)
+    def _edits(self) -> Edits:
+        self._local_only()
+        return self.app.edits
+
+    def _ve(self, fn, *args, **kw):
+        try:
+            return fn(*args, **kw)
+        except EditError as e:
+            raise ApiError(404 if "does not exist" in str(e) else 400, str(e))
+
+    def h_ve_list(self, qs):
+        ed = self._edits()
+        self._json({"edits": [editdoc.summary(d) for d in ed.all()]})
+
+    def h_ve_library(self, qs):
+        """What can be added to an edit: the exported clips of every project, and the finished downloads."""
+        self._edits()
+        store, clips = self.app.store, []
+        from ..titles import video_label
+        for p in store.all():
+            for i, c in enumerate(p.get("clips", [])):
+                if c.get("render") == "done" and c.get("file") and (store.dir(p["id"]) / c["file"]).is_file():
+                    clips.append({"pid": p["id"], "idx": i, "title": c.get("title") or f"Clip {i + 1}", "project": video_label(p.get("title", "")) or p.get("title", ""),
+                                  "seconds": round(float(c["end"]) - float(c["start"]), 1), "made": float(c.get("made") or p.get("created") or 0)})
+        clips.sort(key=lambda r: -r["made"])
+        downloads = [{"id": it["id"], "title": it.get("title") or it["id"], "size": it.get("size", 0)} for it in self.app.fetcher.items() if it["status"] == "done" and it["file"]]
+        self._json({"clips": clips[:300], "downloads": downloads[:100]})
+
+    def _ve_add_from(self, eid: str, body: dict) -> dict:
+        """Add a video to the edit from what the browser asked for: a clip of the app, a finished download, or a file on this computer. Returns the medium."""
+        ed, store = self.app.edits, self.app.store
+        if isinstance(body.get("clip"), dict):
+            p = self._project(str(body["clip"].get("pid") or ""))
+            c = p["clips"][self._clip_index(p, str(body["clip"].get("idx")))]
+            f = store.dir(p["id"]) / (c.get("file") or "-")
+            if not c.get("file") or not f.is_file():
+                raise ApiError(404, "This clip hasn't been exported yet.")
+            folder = ed.dir(eid) / "media"
+            folder.mkdir(parents=True, exist_ok=True)
+            copy = folder / f"clip_{int(time.time() * 1000)}_{secrets.token_hex(2)}{f.suffix}"
+            shutil.copy2(f, copy)                                        # the edit keeps its own copy: re-exporting the clip later must not change it
+            try:
+                return self._ve(ed.add_media, eid, copy, c.get("title") or f.stem, owned=True)
+            except ApiError:
+                copy.unlink(missing_ok=True)
+                raise
+        if body.get("download"):
+            f = self.app.fetcher.file_path(str(body["download"]))
+            if f is None:
+                raise ApiError(404, "That download isn't finished or the file is gone.")
+            it = self.app.fetcher.get(str(body["download"])) or {}
+            return self._ve(ed.add_media, eid, f, it.get("title") or f.stem, owned=False)
+        if body.get("path"):
+            if self.app.public:
+                raise ApiError(501, "Adding a file from the computer is only available in the version on your own computer.")
+            f = Path(str(body["path"]).strip().strip('"'))
+            if not f.is_absolute() or not f.is_file():
+                raise ApiError(404, "That file was not found.")
+            if f.suffix.lower() not in EDIT_VIDEO_EXT:
+                raise ApiError(400, "Use a video file (mp4, mov, mkv, webm...).")
+            return self._ve(ed.add_media, eid, f, f.stem, owned=False)
+        raise ApiError(400, "Choose a clip, a download or a file to add.")
+
+    def h_ve_create(self, qs):
+        ed = self._edits()
+        body = self._body()
+        doc = self._ve(ed.create, str(body.get("name") or "New video"))
+        if isinstance(body.get("add"), dict):
+            try:
+                medium = self._ve_add_from(doc["id"], body["add"])
+                fresh = ed.get(doc["id"])
+                piece = editdoc.piece_for(fresh, medium["id"])
+                if piece:
+                    doc = ed.save(doc["id"], {"main": [piece]})
+                else:
+                    doc = fresh
+            except ApiError:
+                ed.delete(doc["id"])                                     # nothing was added: don't leave an empty edit behind
+                raise
+        self._json({"doc": editdoc.public_doc(doc)}, 201)
+
+    def h_ve_get(self, qs, eid):
+        self._json({"doc": editdoc.public_doc(self._ve(self._edits().get, eid))})
+
+    def h_ve_save(self, qs, eid):
+        self._json({"doc": editdoc.public_doc(self._ve(self._edits().save, eid, self._body()))})
+
+    def h_ve_delete(self, qs, eid):
+        self._ve(self._edits().delete, eid)
+        self._json({"ok": True})
+
+    def h_ve_media_add(self, qs, eid):
+        ed = self._edits()
+        self._ve(ed.get, eid)
+        medium = self._ve_add_from(eid, self._body())
+        self._json({"media": editdoc.public_media(medium), "doc": editdoc.public_doc(ed.get(eid))}, 201)
+
+    def h_ve_upload(self, qs, eid):
+        """A video dragged into the editor: it is kept in the edit's own folder."""
+        ed = self._edits()
+        self._ve(ed.get, eid)
+        name = re.sub(r"[^\w.\- ]+", "_", (qs.get("name") or ["video"])[0])[-120:] or "video"
+        if Path(name).suffix.lower() not in EDIT_VIDEO_EXT:
+            raise ApiError(400, "Use a video file (mp4, mov, mkv, webm...).")
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            raise ApiError(400, "Empty upload.")
+        if self.app.max_upload and length > self.app.max_upload:
+            self.close_connection = True
+            raise ApiError(413, "That file is too big.")
+
+        def read_into(fh):
+            left = length
+            while left > 0:
+                chunk = self.rfile.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                fh.write(chunk)
+                left -= len(chunk)
+            if left > 0:
+                raise EditError("The upload was cut off. Try again.")
+        dest = None
+        try:
+            dest = self._ve(ed.store_upload, eid, name, read_into)
+            medium = self._ve(ed.add_media, eid, dest, Path(name).stem, owned=True)
+        except ApiError:
+            if dest is not None:
+                dest.unlink(missing_ok=True)
+            raise
+        self._json({"media": editdoc.public_media(medium), "doc": editdoc.public_doc(ed.get(eid))}, 201)
+
+    def h_ve_media_remove(self, qs, eid, mid):
+        self._json({"doc": editdoc.public_doc(self._ve(self._edits().remove_media, eid, mid))})
+
+    def h_ve_media(self, qs, eid, mid):
+        f = self._ve(self._edits().media_path, eid, mid)
+        self._send_file(f, cache="private, max-age=60")
+
+    def h_ve_strip(self, qs, eid, mid):
+        f = self._ve(self._edits().strip_path, eid, mid)
+        if f is None:
+            raise ApiError(404, "No strip yet.")
+        self._send_file(f, "image/jpeg", cache="private, max-age=300")
+
+    def h_ve_export_start(self, qs, eid):
+        ed = self._edits()
+
+        def copy_to(out: Path) -> str:                                   # also save a copy into the folder chosen in Settings
+            settings = self.app.store.settings()
+            folder = (settings.get("export_folder") or "").strip()
+            if not folder:
+                return ""
+            dest = Path(folder) / export_subfolder_name(settings)
+            dest.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(out, dest / out.name)
+            return str(dest / out.name)
+        self._json(self._ve(ed.start_export, eid, copy_to), 202)
+
+    def h_ve_export_status(self, qs, eid):
+        ed = self._edits()
+        self._ve(ed.get, eid)
+        self._json(ed.export_status(eid))
+
+    def h_ve_export_cancel(self, qs, eid):
+        ed = self._edits()
+        self._ve(ed.get, eid)
+        ed.cancel_export(eid)
+        self._json(ed.export_status(eid))
+
+    def h_ve_export_file(self, qs, eid):
+        f = self._ve(self._edits().export_file, eid)
+        self._send_file(f, "video/mp4", download=f.name if (qs.get("dl") or [""])[0] == "1" else None, cache="no-store")
+
+    def h_ve_open_folder(self, qs, eid):
+        ed = self._edits()
+        self._ve(ed.get, eid)
+        if self.app.public:
+            raise ApiError(501, "There's no folder to open here.")
+        f = self._ve(ed.export_file, eid)
+        _open_folder(f.parent)
+        self._json({"ok": True})
+
     # -- api: projects
     def h_projects_list(self, qs):
         self._json([self.app.summary(p) for p in self.app.store.all()])
@@ -2688,6 +2873,22 @@ ROUTES = [
     ("POST", re.compile(rf"/api/downloads/{PID}/open-folder"), Handler.h_download_open),
     ("DELETE", re.compile(rf"/api/downloads/{PID}"), Handler.h_download_delete),
     ("GET", re.compile(rf"/media/downloads/{PID}/file"), Handler.h_media_download),
+    ("GET", re.compile(r"/api/videoeditor"), Handler.h_ve_list),
+    ("POST", re.compile(r"/api/videoeditor"), Handler.h_ve_create),
+    ("GET", re.compile(r"/api/videoeditor/library"), Handler.h_ve_library),
+    ("GET", re.compile(r"/api/videoeditor/([0-9a-f]{8})"), Handler.h_ve_get),
+    ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})"), Handler.h_ve_save),
+    ("DELETE", re.compile(r"/api/videoeditor/([0-9a-f]{8})"), Handler.h_ve_delete),
+    ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/media"), Handler.h_ve_media_add),
+    ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/upload"), Handler.h_ve_upload),
+    ("DELETE", re.compile(r"/api/videoeditor/([0-9a-f]{8})/media/(m[0-9a-f]{6})"), Handler.h_ve_media_remove),
+    ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/export"), Handler.h_ve_export_start),
+    ("GET", re.compile(r"/api/videoeditor/([0-9a-f]{8})/export"), Handler.h_ve_export_status),
+    ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/export/cancel"), Handler.h_ve_export_cancel),
+    ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/open-folder"), Handler.h_ve_open_folder),
+    ("GET", re.compile(r"/media/edit/([0-9a-f]{8})/export"), Handler.h_ve_export_file),
+    ("GET", re.compile(r"/media/edit/([0-9a-f]{8})/(m[0-9a-f]{6})/strip"), Handler.h_ve_strip),
+    ("GET", re.compile(r"/media/edit/([0-9a-f]{8})/(m[0-9a-f]{6})"), Handler.h_ve_media),
     ("GET", re.compile(r"/api/youtube"), Handler.h_yt_status),
     ("POST", re.compile(r"/api/youtube/client"), Handler.h_yt_client),
     ("DELETE", re.compile(r"/api/youtube/client"), Handler.h_yt_forget),
