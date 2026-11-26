@@ -530,3 +530,12 @@ html[data-disguise] .style-chip.on,html[data-disguise] .seg-b.on,html[data-disgu
 
 .cutrow{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;cursor:pointer}
 .cutrow input{width:16px;height:16px;margin:0}
+
+.askbox{padding:14px;margin:0 0 14px}
+.askrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.askin{flex:1 1 320px;min-width:0}
+.askchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.askchip{border:1px solid var(--border);background:transparent;border-radius:999px;padding:4px 11px;font-size:12.5px;color:var(--muted);cursor:pointer}
+.askchip:hover{color:var(--text);border-color:var(--muted)}
+.askreply{margin-top:10px;font-size:14px;min-height:1.2em}
+.askreply.bad{color:#c0392b}

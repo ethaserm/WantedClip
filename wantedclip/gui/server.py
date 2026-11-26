@@ -1598,6 +1598,22 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(501, str(e))
         self._send(200, jpg, "image/jpeg")
 
+    def h_editor_ask(self, qs):
+        """Talk to the Editor: a sentence in, a short reply and a list of checked changes out. Nothing is saved here; the browser applies them."""
+        from .. import editorchat
+        body = self._body()
+        message = editorchat.clean_message(body.get("message"))
+        if not message:
+            raise ApiError(400, "Type what you want changed first.")
+        try:
+            llm = self.app.writing_llm()
+            self._json(editorchat.ask(llm, message, body.get("state"), body.get("history")))
+        except LLMError as e:
+            text = str(e)
+            if text.startswith("No AI is set up"):
+                raise ApiError(400, text)
+            raise ApiError(502, f"The AI couldn't answer right now: {text[:200]}")
+
     def h_editor_apply(self, qs):
         """The Update button. target "streams": the look every stream clip gets from now on, and the streams being watched now; "all-streams":
         also every stream project already in your list; or one project's id. reexport: make the clips that were already exported again."""
@@ -2693,6 +2709,7 @@ ROUTES = [
     ("GET", re.compile(r"/api/clips/day"), Handler.h_clips_day),
     ("GET", re.compile(r"/api/editor"), Handler.h_editor_state),
     ("POST", re.compile(r"/api/editor/sample-preview"), Handler.h_editor_sample_preview),
+    ("POST", re.compile(r"/api/editor/ask"), Handler.h_editor_ask),
     ("POST", re.compile(r"/api/editor/apply"), Handler.h_editor_apply),
     ("GET", re.compile(r"/api/brand"), Handler.h_brand_get),
     ("POST", re.compile(rf"/api/downloads/{PID}/music"), Handler.h_download_music),

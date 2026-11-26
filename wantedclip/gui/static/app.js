@@ -2799,6 +2799,53 @@ function editorView() {
       h('div', { class: 'hint' }, 'Where the streamer\'s face is in the original picture, as a share of its width and height. The sample picture has it at the bottom left.'));
   }
 
+  const replaceIn = (obj, src) => { Object.keys(obj).forEach((k) => delete obj[k]); Object.assign(obj, JSON.parse(JSON.stringify(src))); };      // the sliders keep their own pointer to S.layout and S.design: change them in place
+
+  /* "Talk to the Editor": say what you want, the AI answers with a list of settings to change (checked by the app), they are applied like you moved the controls, and Undo brings the last look back */
+  function askBox() {
+    const talk = [];                                                       // what was said, for follow-ups like "a bit more"
+    const undo = [];                                                       // the Editor as it was before each change
+    const snap = () => JSON.parse(JSON.stringify({ reframe: S.reframe, format: S.format, backdrop: S.backdrop, caption_style: S.caption_style, title_mode: S.title_mode,
+      layout: S.layout, design: S.design, mark_text: S.mark_text, mark_pos: S.mark_pos }));
+    const restore = (v) => {
+      S.reframe = v.reframe; S.format = v.format; S.backdrop = v.backdrop; S.caption_style = v.caption_style; S.title_mode = v.title_mode; S.mark_text = v.mark_text; S.mark_pos = v.mark_pos;
+      replaceIn(S.layout, v.layout); replaceIn(S.design, v.design);
+      sync.forEach((f) => f()); changed();
+    };
+    const apply = (ch) => {
+      undo.push(snap());
+      ['reframe', 'format', 'backdrop', 'caption_style', 'title_mode'].forEach((k) => { if (ch[k] !== undefined) S[k] = ch[k]; });
+      if (ch.watermark_text !== undefined) S.mark_text = ch.watermark_text;
+      if (ch.watermark_pos !== undefined) S.mark_pos = ch.watermark_pos;
+      [[S.design, ch.design], [S.layout, ch.layout]].forEach(([store, list]) => Object.entries(list || {}).forEach(([k, v]) => { if (v === null) delete store[k]; else store[k] = v; }));
+      sync.forEach((f) => f()); changed();
+    };
+    const input = h('input', { type: 'text', class: 'askin', maxlength: 400, placeholder: 'Tell the Editor what to change, for example: make the captions yellow and bigger', 'aria-label': 'Tell the Editor what to change' });
+    const reply = h('div', { class: 'askreply', 'aria-live': 'polite' });
+    const undoBtn = h('button', { class: 'btn small ghost', type: 'button', style: { display: 'none' }, onclick: () => {
+      const v = undo.pop(); if (!v) return;
+      restore(v); reply.textContent = 'Put it back the way it was.'; undoBtn.style.display = undo.length ? '' : 'none';
+    } }, 'Undo');
+    const go = h('button', { class: 'btn primary', type: 'button' }, icon('sparkle', 15), 'Change it');
+    async function send() {
+      const text = input.value.trim();
+      if (!text) { input.focus(); return; }
+      go.disabled = input.disabled = true; reply.classList.remove('bad'); reply.textContent = 'Thinking...';
+      try {
+        const r = await api('POST', '/api/editor/ask', { message: text, history: talk.slice(-6), state: snap() });
+        talk.push({ role: 'user', text }, { role: 'assistant', text: r.reply });
+        reply.textContent = r.reply;
+        if (Object.keys(r.changes || {}).length) { apply(r.changes); undoBtn.style.display = ''; }
+        input.value = '';
+      } catch (e) { reply.classList.add('bad'); reply.textContent = e.message; }
+      go.disabled = input.disabled = false; input.focus();
+    }
+    go.addEventListener('click', send);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
+    const chips = ['Make the captions bigger', 'Make the captions yellow', 'Put the face on top', 'Make the title gold', 'Move the captions to the middle'].map((t) => h('button', { class: 'askchip', type: 'button', onclick: () => { input.value = t; input.focus(); } }, t));
+    return h('div', { class: 'askbox card' }, h('div', { class: 'askrow' }, input, go, undoBtn), h('div', { class: 'askchips' }, ...chips), reply);
+  }
+
   function build() {
     const L = info.limits;
     const source = selectField('Preview with', [['sample', 'A made-up sample picture'], ...info.samples.map((s) => [s.pid + ':' + s.idx, s.label])], S.source, (v) => { S.source = v; momentRow.style.display = v === 'sample' ? 'none' : ''; const s = info.samples.find((x) => x.pid + ':' + x.idx === v); moment.max = s ? Math.max(1, Math.floor(s.seconds)) : 30; schedule(); },
@@ -2819,7 +2866,7 @@ function editorView() {
       } catch (err) { toast(err.message, true); }
       e.target.disabled = false;
     } }, icon('check', 16), 'Update');
-    const resetAll = h('button', { class: 'btn ghost', onclick: () => { S.layout = {}; S.design = {}; S.reframe = 'facecam'; S.format = 'vertical'; S.backdrop = 'blur'; S.caption_style = 'pop'; S.title_mode = 'hook'; sync.forEach((f) => f()); refresh(); } }, 'Start again from the app\'s look');
+    const resetAll = h('button', { class: 'btn ghost', onclick: () => { replaceIn(S.layout, {}); replaceIn(S.design, {}); S.reframe = 'facecam'; S.format = 'vertical'; S.backdrop = 'blur'; S.caption_style = 'pop'; S.title_mode = 'hook'; sync.forEach((f) => f()); refresh(); } }, 'Start again from the app\'s look');
 
     const designPos = (key, label, presetKey, presetOptions) => h('div', {}, numberRow(S.design, key, label, key === 'title_y' ? 3 : 5, key === 'title_y' ? 90 : 95, 0, { auto: true, keepDefault: true, autoStart: key === 'title_y' ? 10 : 78, hint: 'How far down the frame the middle of the words sits. Auto uses the preset below.' }),
       choiceRow('Preset (used while Position is Auto)', presetOptions, () => S.design[presetKey] || presetOptions[0][0], (v) => { S.design[presetKey] = v; }));
@@ -2906,6 +2953,7 @@ function editorView() {
       S.mark_text = cfg.watermark_text || ''; S.mark_pos = cfg.watermark_pos || 'top-right';
       await loadCampaigns();
       build(); refresh();
+      root.insertBefore(askBox(), root.querySelector('.editorgrid'));
     },
     destroy() { dead = true; clearTimeout(timer); if (lastUrl) URL.revokeObjectURL(lastUrl); },
   };
