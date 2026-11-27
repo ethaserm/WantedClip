@@ -25,6 +25,14 @@ window.WantedVideoEditor = (D) => {
     ['omg', 'OMG', '#8E24AA', '#FFFFFF'], ['new', 'NEW', '#16A34A', '#FFFFFF'], ['arrow', 'Arrow'], ['circle', 'Circle']];
   const aid = () => 'a' + Array.from(crypto.getRandomValues(new Uint8Array(3)), (b) => b.toString(16).padStart(2, '0')).join('');
   const AUDIO_NAMES = { music: 'Music', sfx: 'Sound effect', voice: 'Voice-over' };
+  const FILTER_NAMES = [['none', 'None'], ['vivid', 'Vivid'], ['punchy', 'Punchy'], ['cinematic', 'Cinematic'], ['warm', 'Warm'], ['cool', 'Cool'], ['vintage', 'Vintage'], ['bw', 'Black and white']];
+  const TRANS_NAMES = [['none', 'None'], ['fade', 'Fade through black'], ['flash', 'Flash of white'], ['zoom', 'Zoom in'], ['slide', 'Slide in from the right']];
+  const FILTER_CSS = { vivid: 'saturate(1.35) contrast(1.06)', punchy: 'contrast(1.15) saturate(1.2)', cinematic: 'contrast(1.1) saturate(0.9) sepia(0.12) hue-rotate(-8deg)', warm: 'sepia(0.18) saturate(1.1)',
+    cool: 'hue-rotate(12deg) saturate(0.95) brightness(1.02)', vintage: 'saturate(0.75) contrast(0.95) sepia(0.25)', bw: 'grayscale(1) contrast(1.1)' };
+  const PIECE_DEFAULTS = { speed: 1, filter: 'none', bright: 0, contrast: 1, sat: 1, trans: 'none', trans_len: 0.6 };
+  const spd = (p) => Math.max(0.25, Number(p.speed) || 1);                  // how fast a clip plays; its length on the timeline is what it plays divided by that
+  const plen = (p) => (p.out - p.in) / spd(p);
+  const lookCss = (p) => [FILTER_CSS[p.filter] || '', (p.bright || 0) ? `brightness(${1 + p.bright * 1.2})` : '', (p.contrast || 1) !== 1 ? `contrast(${p.contrast})` : '', (p.sat == null ? 1 : p.sat) !== 1 ? `saturate(${p.sat})` : ''].filter(Boolean).join(' ');
   const oid = () => 'o' + Array.from(crypto.getRandomValues(new Uint8Array(3)), (b) => b.toString(16).padStart(2, '0')).join('');
   const rid = () => 'c' + Array.from(crypto.getRandomValues(new Uint8Array(3)), (b) => b.toString(16).padStart(2, '0')).join('');
   const r3 = (x) => Math.round(x * 1000) / 1000;
@@ -126,8 +134,8 @@ window.WantedVideoEditor = (D) => {
     }
 
     /* --- the timeline in numbers */
-    const layout = () => { let t = 0; return st.doc.main.map((p) => { const o = { p, start: t, len: p.out - p.in }; t += o.len; return o; }); };
-    const total = () => st.doc.main.reduce((s, p) => s + (p.out - p.in), 0);
+    const layout = () => { let t = 0; return st.doc.main.map((p) => { const o = { p, start: t, len: plen(p) }; t += o.len; return o; }); };
+    const total = () => st.doc.main.reduce((s, p) => s + plen(p), 0);
     function locate(t) {
       const L = layout();
       for (let i = 0; i < L.length; i++) if (t >= L[i].start - 1e-6 && t < L[i].start + L[i].len - 1e-6) return { i, ...L[i], off: t - L[i].start };
@@ -142,7 +150,8 @@ window.WantedVideoEditor = (D) => {
     const note = h('div', { class: 've-note', hidden: true });
     const ovLayer = h('div', { class: 've-ovlayer' });
     const capv = h('div', { class: 've-capv', hidden: true });
-    const stage = h('div', { class: 've-stage' }, bgv, vids[0], vids[1], capv, ovLayer, note);
+    const fx = h('div', { class: 've-fx', hidden: true });                 // a dip through black or white while a transition plays
+    const stage = h('div', { class: 've-stage' }, bgv, vids[0], vids[1], fx, capv, ovLayer, note);
     const stageBox = h('div', { class: 've-stagebox' }, stage);
     let cur = 0, curIdx = -1;
     const urlFor = (mid) => { const m = st.doc.media[mid]; return !m || m.proxy === 'pending' ? '' : `/media/edit/${eid}/${mid}?` + new URLSearchParams({ t: TOKEN, v: m.proxy || 'o' }); };
@@ -154,7 +163,7 @@ window.WantedVideoEditor = (D) => {
       const m = st.doc.media[p.media], url = urlFor(p.media), key = p.media + ':' + ((m && m.proxy) || 'o');
       if (!url) { v.removeAttribute('src'); v.dataset.key = ''; return false; }
       if (v.dataset.key !== key) { v.src = url; v.dataset.key = key; v.load(); }
-      v.volume = clamp(p.volume, 0, 1);
+      v.volume = clamp(p.volume, 0, 1); v.playbackRate = spd(p); v.style.filter = lookCss(p);
       return true;
     }
     const activeVid = () => vids[cur];
@@ -173,15 +182,16 @@ window.WantedVideoEditor = (D) => {
       v.pause();
       const ok = loadPiece(v, loc.p);
       note.hidden = ok; note.textContent = ok ? '' : 'Getting the preview of this video ready...';
-      if (ok) seekVid(v, loc.p.in + loc.off);
+      if (ok) seekVid(v, loc.p.in + loc.off * spd(loc.p));
       curIdx = loc.i;
-      syncBg(ok ? urlFor(loc.p.media) : '', loc.p.in + loc.off, false);
+      syncBg(ok ? urlFor(loc.p.media) : '', loc.p.in + loc.off * spd(loc.p), false, loc.p);
       prepareNext(loc.i);
       paintHead();
     }
-    function syncBg(url, at, playing) {                                    // the blurred copy behind the picture is a second element playing the same file
+    function syncBg(url, at, playing, p) {                                    // the blurred copy behind the picture is a second element playing the same file
       if (st.doc.fit !== 'blur' || !url) { bgv.style.display = 'none'; bgv.pause(); return; }
       bgv.style.display = '';
+      if (p) { bgv.style.filter = 'blur(22px) ' + lookCss(p); bgv.playbackRate = spd(p); }
       if (bgv.dataset.src !== url) { bgv.src = url; bgv.dataset.src = url; }
       seekVid(bgv, at);
       if (playing) bgv.play().catch(() => {}); else bgv.pause();
@@ -201,11 +211,11 @@ window.WantedVideoEditor = (D) => {
       v.volume = clamp(loc.p.volume, 0, 1);
       st.playing = true; renderControls();
       v.play().catch(() => { st.playing = false; renderControls(); });
-      syncBg(urlFor(loc.p.media), v.currentTime, true);
+      syncBg(urlFor(loc.p.media), v.currentTime, true, loc.p);
       syncAudio(st.head, true);
       cancelAnimationFrame(raf); raf = requestAnimationFrame(tick);
     }
-    function pause() { st.playing = false; vids.forEach((v) => v.pause()); bgv.pause(); stopAudio(); cancelAnimationFrame(raf); renderControls(); }
+    function pause() { st.playing = false; vids.forEach((v) => v.pause()); bgv.pause(); stopAudio(); paintTransition(st.head); cancelAnimationFrame(raf); renderControls(); }
     function tick() {
       if (!st.playing || dead) return;
       const L = layout(), o = L[curIdx], v = activeVid();
@@ -213,7 +223,7 @@ window.WantedVideoEditor = (D) => {
       if (v.currentTime >= o.p.out - 0.03 || (v.ended && v.currentTime > o.p.in)) {
         if (curIdx + 1 < L.length) { advance(curIdx + 1); } else { st.head = total(); pause(); paintHead(); return; }
       } else if (!v.paused || v.seeking) {
-        st.head = o.start + Math.max(0, v.currentTime - o.p.in);
+        st.head = o.start + Math.max(0, (v.currentTime - o.p.in) / spd(o.p));
         paintHead(); syncAudio(st.head, true);
       }
       raf = requestAnimationFrame(tick);
@@ -227,7 +237,7 @@ window.WantedVideoEditor = (D) => {
       v.volume = clamp(p.volume, 0, 1);
       if (Math.abs(v.currentTime - p.in) > 0.3) seekVid(v, p.in);
       v.play().catch(() => {});
-      old.pause(); paintStage(); syncBg(urlFor(p.media), p.in, true); prepareNext(i);
+      old.pause(); paintStage(); syncBg(urlFor(p.media), p.in, true, p); prepareNext(i);
     }
     function seek(t) {
       const was = st.playing;
@@ -236,6 +246,21 @@ window.WantedVideoEditor = (D) => {
       showAt(st.head);
       if (was) play();
     }
+    function paintTransition(t) {                                          // the way a clip starts, shown while the video plays (a still picture shows the clip as it is)
+      const clear = () => { fx.hidden = true; vids.forEach((v) => { v.style.transform = ''; }); bgv.style.transform = ''; bgv.style.visibility = ''; };
+      if (!st.playing || !st.doc.main.length) { clear(); return; }
+      const loc = locate(Math.min(t, Math.max(0, total() - 1e-3)));
+      if (!loc) { clear(); return; }
+      const p = loc.p, off = loc.off, L = plen(p), i = loc.i, kind = i > 0 ? (p.trans || 'none') : 'none', len = p.trans_len || 0.6, nxt = st.doc.main[i + 1];
+      let alpha = 0, color = '#000', scale = 1, shift = 0;
+      if (kind === 'fade' || kind === 'flash') { const half = Math.min(len / 2, L / 3); if (off < half) { alpha = 1 - off / half; color = kind === 'fade' ? '#000' : '#fff'; } }
+      else if (kind === 'zoom') { const d = Math.min(len, L / 2); if (off < d) scale = 1 + 0.3 * (1 - off / d); if (off < 0.12) { alpha = 1 - off / 0.12; color = '#fff'; } }
+      else if (kind === 'slide') { const d = Math.min(len, L / 2); if (off < d) shift = (1 - off / d) * 100; }
+      if (nxt && (nxt.trans === 'fade' || nxt.trans === 'flash')) { const half = Math.min((nxt.trans_len || 0.6) / 2, L / 3), rem = L - off; if (rem < half) { alpha = Math.max(alpha, 1 - rem / half); color = nxt.trans === 'fade' ? '#000' : '#fff'; } }
+      fx.hidden = alpha <= 0.01; fx.style.background = color; fx.style.opacity = String(alpha);
+      vids.forEach((v, k) => { v.style.transform = k === cur && (shift || scale !== 1) ? `translateX(${shift}%) scale(${scale})` : ''; });
+      bgv.style.visibility = shift ? 'hidden' : ''; bgv.style.transform = scale !== 1 ? `scale(${1.2 * scale})` : '';
+    }
     function showTime() { timeEl.textContent = `${fmtT(st.head)} / ${fmtT(total())}`; }
 
     /* --- the pieces of the main track */
@@ -243,7 +268,7 @@ window.WantedVideoEditor = (D) => {
       const m = st.doc.media[mid];
       if (!m) return;
       const id = rid();
-      change(() => { st.doc.main.push({ id, media: mid, in: 0, out: m.duration, volume: 1 }); });
+      change(() => { st.doc.main.push({ id, media: mid, in: 0, out: m.duration, volume: 1, ...PIECE_DEFAULTS }); });
       st.sel = id;
       const L = layout(), o = L.find((x) => x.p.id === id);
       renderTimeline(); renderInspector();
@@ -253,7 +278,7 @@ window.WantedVideoEditor = (D) => {
       const loc = locate(st.head);
       if (!loc || loc.off < MIN || loc.len - loc.off < MIN) { toast('Move the white line to the middle of a clip first, then split.', true); return; }
       change(() => {
-        const p = st.doc.main[loc.i], q = { ...p, id: rid(), in: r3(p.in + loc.off) };
+        const p = st.doc.main[loc.i], q = { ...p, id: rid(), in: r3(p.in + loc.off * spd(p)), trans: 'none' };           // the second half starts in the middle of the clip: no transition there
         p.out = q.in;
         st.doc.main.splice(loc.i + 1, 0, q);
         st.sel = q.id;
@@ -291,7 +316,7 @@ window.WantedVideoEditor = (D) => {
     function paintHead() {
       head.style.left = (st.head * st.pps) + 'px';
       showTime();
-      paintOverlays(st.head); paintCaptions(st.head);
+      paintOverlays(st.head); paintCaptions(st.head); paintTransition(st.head);
       if (st.playing) scrollToHead(false);
     }
     function scrollToHead(center) {
@@ -324,7 +349,7 @@ window.WantedVideoEditor = (D) => {
       const bh = 54, fw = Math.max(8, Math.round(m.strip.w * bh / m.strip.h)), n = m.strip.n, url = mediaUrl(`/media/edit/${eid}/${m.id}/strip`, { n });
       const count = Math.max(1, Math.ceil(wpx / fw)), out = h('div', { class: 've-tiles' });
       for (let k = 0; k < count; k++) {
-        const idx = clamp(Math.floor(((p.in + (k + 0.5) * fw / st.pps) / m.duration) * n), 0, n - 1);
+        const idx = clamp(Math.floor(((p.in + (k + 0.5) * fw / st.pps * spd(p)) / m.duration) * n), 0, n - 1);
         out.append(h('i', { style: { width: fw + 'px', backgroundImage: `url(${url})`, backgroundSize: `${n * fw}px 100%`, backgroundPosition: `-${idx * fw}px 0` } }));
       }
       return out;
@@ -332,10 +357,18 @@ window.WantedVideoEditor = (D) => {
     function blockEl(o, i) {
       const m = st.doc.media[o.p.media], w = Math.max(6, o.len * st.pps);
       const b = h('div', { class: 've-piece' + (o.p.id === st.sel ? ' sel' : '') + (m && m.proxy === 'error' ? ' bad' : ''), style: { left: (o.start * st.pps) + 'px', width: w + 'px' }, 'data-id': o.p.id },
-        tiles(o.p, m, w), h('span', { class: 've-pname' }, (m ? m.name : 'Missing video')), h('span', { class: 've-plen' }, fmtLen(o.len)),
+        tiles(o.p, m, w), h('span', { class: 've-pname' }, (m ? m.name : 'Missing video')), h('span', { class: 've-plen' }, (spd(o.p) !== 1 ? spd(o.p) + '× · ' : '') + fmtLen(o.len)),
         h('span', { class: 've-grip l', title: 'Drag to trim the start' }), h('span', { class: 've-grip r', title: 'Drag to trim the end' }));
       if (o.p.volume === 0) b.append(h('span', { class: 've-pmute', title: 'Muted' }, 'Muted'));
+      if (o.p.filter && o.p.filter !== 'none' || o.p.bright || (o.p.contrast || 1) !== 1 || (o.p.sat == null ? 1 : o.p.sat) !== 1) b.append(h('span', { class: 've-pfx', title: 'It has a colour look' }, '◐'));
       b.addEventListener('pointerdown', (e) => pieceDown(e, b, o.p.id));
+      return b;
+    }
+    function transMark(o, i) {                                             // a small diamond on every cut: filled when a transition is set
+      const kind = o.p.trans || 'none';
+      const b = h('button', { class: 've-tmark' + (kind !== 'none' ? ' on' : ''), style: { left: (o.start * st.pps) + 'px' }, title: kind === 'none' ? 'Add a transition into this clip' : 'Transition: ' + (TRANS_NAMES.find((x) => x[0] === kind) || [0, kind])[1], 'aria-label': 'Transition into clip ' + (i + 1) }, '◆');
+      b.addEventListener('pointerdown', (e) => e.stopPropagation());
+      b.addEventListener('click', () => { st.sel = o.p.id; st.selOv = st.selAu = st.selCap = null; renderTimeline(); renderInspector(); renderControls(); const sl = inspector.querySelector('.ve-transsel'); if (sl) { sl.scrollIntoView({ block: 'nearest' }); sl.focus(); } });
       return b;
     }
     const marker = h('div', { class: 've-marker', hidden: true });
@@ -363,7 +396,7 @@ window.WantedVideoEditor = (D) => {
       if (!st.doc) return;
       const L = layout();
       inner.style.width = Math.max(total() * st.pps + 260, scroll.clientWidth) + 'px';
-      track = h('div', { class: 've-track' }, L.map(blockEl), marker);
+      track = h('div', { class: 've-track' }, L.map(blockEl), L.map((o, i) => (i ? transMark(o, i) : null)), marker);
       track.addEventListener('pointerdown', (e) => { if (e.target === track) { st.sel = null; st.selOv = null; st.selAu = null; st.selCap = null; renderTimeline(); renderInspector(); renderControls(); paintOverlays(st.head); } });
       const lanes = laneAssign();
       const lanesEl = lanes.length ? h('div', { class: 've-lanes' }, lanes.map((lane) => h('div', { class: 've-lane' }, lane.map(ovBlock)))) : null;
@@ -397,9 +430,9 @@ window.WantedVideoEditor = (D) => {
         moved = true;
         if (grip) {
           const dt = dx / st.pps;
-          if (grip === 'l') p.in = r3(clamp(in0 + dt, 0, out0 - MIN)); else p.out = r3(clamp(out0 + dt, in0 + MIN, m.duration));
+          if (grip === 'l') p.in = r3(clamp(in0 + dt * spd(p), 0, out0 - MIN)); else p.out = r3(clamp(out0 + dt * spd(p), in0 + MIN, m.duration));
           livePositions();
-          b.querySelector('.ve-plen').textContent = fmtLen(p.out - p.in);
+          b.querySelector('.ve-plen').textContent = (spd(p) !== 1 ? spd(p) + '× · ' : '') + fmtLen(plen(p));
         } else {
           b.classList.add('dragging'); b.style.transform = `translateX(${dx}px)`;
           const others = layout().filter((o) => o.p.id !== id), centre = parseFloat(b.style.left) + dx + parseFloat(b.style.width) / 2;
@@ -1108,6 +1141,42 @@ window.WantedVideoEditor = (D) => {
         h('label', { class: 've-check' }, bold, h('span', {}, 'Bold')),
         colour('Colour', 'color', null, '#FFFFFF'), colour('Outline', 'outline', 'Outline', '#000000'), colour('Box behind the words', 'bg', 'Box behind the words', '#000000'), ...common);
     }
+    function pieceInspector(p, m, vol, volNum) {
+      const i = st.doc.main.indexOf(p);
+      let burst = null;
+      const live = (fn) => { if (!burst) burst = snapshot(); fn(); const v = activeVid(); if (curIdx === i) v.style.filter = lookCss(p); statusEl.textContent = 'Saving...'; };
+      const commit = () => { if (burst && snapshot() !== burst) { pushHistory(burst); afterChange(); } burst = null; };
+      const slider = (label, key, min, max, step, scale, fmt, dflt) => {
+        const inp = h('input', { type: 'range', min, max, step, value: Math.round((p[key] == null ? dflt : p[key]) * scale), 'aria-label': label }), num = h('b', {}, fmt((p[key] == null ? dflt : p[key]) * scale));
+        inp.addEventListener('input', () => live(() => { p[key] = Number(inp.value) / scale; num.textContent = fmt(Number(inp.value)); }));
+        inp.addEventListener('change', commit);
+        return h('div', { class: 'dfield' }, h('label', {}, label), h('div', { class: 'rangerow' }, inp, num));
+      };
+      const speedBtn = (x) => h('button', { class: 'btn small' + (spd(p) === x ? ' primary' : ''), onclick: () => change(() => { p.speed = x; }) }, x + '×');
+      const speedIn = h('input', { type: 'range', min: 25, max: 400, step: 5, value: Math.round(spd(p) * 100), 'aria-label': 'Speed' }), speedNum = h('b', {}, spd(p) + '×');
+      speedIn.addEventListener('input', () => { speedNum.textContent = Number(speedIn.value) / 100 + '×'; });
+      speedIn.addEventListener('change', () => change(() => { p.speed = Number(speedIn.value) / 100; }));
+      const look = sel('Colour look', FILTER_NAMES, p.filter || 'none', (v) => change(() => { p.filter = v; }));
+      const sameAll = () => change(() => { st.doc.main.forEach((q) => { Object.assign(q, { filter: p.filter, bright: p.bright, contrast: p.contrast, sat: p.sat }); }); });
+      const trans = i > 0 ? h('div', { class: 've-transbox' }, h('div', { class: 'dhead' }, 'How this clip starts'),
+        (() => { const f = sel('Transition', TRANS_NAMES, p.trans || 'none', (v) => change(() => { p.trans = v; })); f.querySelector('select').classList.add('ve-transsel'); return f; })(),
+        (p.trans || 'none') !== 'none' ? slider('How long', 'trans_len', 20, 200, 5, 100, (v) => (v / 100).toFixed(2).replace(/0$/, '') + ' s', 0.6) : null,
+        h('div', { class: 'hint' }, 'The clips before and after keep their length. Fade and flash go through black or white at the cut; zoom and slide happen as this clip begins.')) : null;
+      return h('div', { class: 've-sect' }, h('div', { class: 'dhead' }, 'This clip'),
+        h('div', { class: 'hint' }, `${m ? m.name : 'Missing video'}`),
+        h('div', { class: 've-kv' }, h('span', {}, 'Plays'), h('b', {}, `${fmtT(p.in)} to ${fmtT(p.out)} of the video`)),
+        h('div', { class: 've-kv' }, h('span', {}, 'Lasts on the timeline'), h('b', {}, fmtT(plen(p)))),
+        h('div', { class: 'dfield' }, h('label', {}, 'Speed'), h('div', { class: 'rangerow' }, speedIn, speedNum), h('div', { class: 'wacts' }, [0.5, 1, 2].map(speedBtn)),
+          h('div', { class: 'hint' }, 'Slower or faster: the clip gets longer or shorter on the timeline and its sound keeps its pitch. Things you put on top (text, stickers, sounds, captions) stay where they are in time.')),
+        h('div', { class: 'dfield' }, h('label', {}, 'Volume'), h('div', { class: 'rangerow' }, vol, volNum),
+          h('div', { class: 'hint' }, m && !m.audio ? 'This video has no sound.' : 'Above 100% is louder in the finished video; the preview here cannot play it louder.')),
+        look, slider('Brightness', 'bright', -50, 50, 5, 100, (v) => (v > 0 ? '+' : '') + Math.round(v) + '%', 0), slider('Contrast', 'contrast', 50, 200, 5, 100, (v) => Math.round(v) + '%', 1), slider('Colour strength', 'sat', 0, 200, 5, 100, (v) => Math.round(v) + '%', 1),
+        h('div', { class: 'wacts' }, h('button', { class: 'btn small', title: 'Give every clip this colour look and these three sliders', onclick: sameAll }, 'Same look on all clips'),
+          h('button', { class: 'btn small ghost', onclick: () => change(() => { Object.assign(p, { filter: 'none', bright: 0, contrast: 1, sat: 1 }); }) }, 'Reset the look')),
+        trans,
+        h('div', { class: 'wacts' }, h('button', { class: 'btn small', onclick: () => change(() => { p.volume = p.volume === 0 ? 1 : 0; }) }, p.volume === 0 ? 'Unmute' : 'Mute'),
+          h('button', { class: 'btn small', onclick: split }, icon('scissors', 14), 'Split here'), h('button', { class: 'btn small', onclick: removeSelected }, icon('trash', 14), 'Delete')));
+    }
     function renderInspector() {
       if (!st.doc) return;
       const p = st.doc.main.find((x) => x.id === st.sel), m = p && st.doc.media[p.media];
@@ -1123,15 +1192,7 @@ window.WantedVideoEditor = (D) => {
           statusEl.textContent = 'Saving...';
         });
         vol.addEventListener('change', () => { if (volBurst && snapshot() !== volBurst) { pushHistory(volBurst); renderTimeline(); renderControls(); scheduleSave(); } volBurst = null; });
-        clip = h('div', { class: 've-sect' }, h('div', { class: 'dhead' }, 'This clip'),
-          h('div', { class: 'hint' }, `${m ? m.name : 'Missing video'}`),
-          h('div', { class: 've-kv' }, h('span', {}, 'Plays'), h('b', {}, `${fmtT(p.in)} to ${fmtT(p.out)} of the video`)),
-          h('div', { class: 've-kv' }, h('span', {}, 'Length'), h('b', {}, fmtT(p.out - p.in))),
-          h('div', { class: 'dfield' }, h('label', {}, 'Volume'), h('div', { class: 'rangerow' }, vol, volNum),
-            h('div', { class: 'hint' }, m && !m.audio ? 'This video has no sound.' : 'Above 100% is louder in the finished video; the preview here cannot play it louder.')),
-          h('div', { class: 'wacts' }, h('button', { class: 'btn small', onclick: () => change(() => { p.volume = p.volume === 0 ? 1 : 0; }) }, p.volume === 0 ? 'Unmute' : 'Mute'),
-            h('button', { class: 'btn small', onclick: split }, icon('scissors', 14), 'Split here'), h('button', { class: 'btn small', onclick: removeSelected }, icon('trash', 14), 'Delete')));
-      } else if (st.selCap && capLine(st.selCap)) {
+        clip = pieceInspector(p, m, vol, volNum);      } else if (st.selCap && capLine(st.selCap)) {
         clip = captionInspector(capLine(st.selCap));
       } else if (st.selAu && audioById(st.selAu)) {
         clip = audioInspector(audioById(st.selAu));

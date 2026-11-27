@@ -85,7 +85,7 @@ def test_a_stream_that_ended_while_the_app_was_closed_is_not_brought_back_for_ev
     sw._checks[url] = ("ended", "That stream has ended (it is a finished video now).", time.time())       # what the next look at it says
     w = wait_for(lambda: next((x for x in sw.list() if x["status"] == "stopped"), None))
     assert "already ended" in w["message"]
-    assert saved(sw) == []                                                                                  # so the next start does not try it again
+    assert wait_for(lambda: saved(sw) == [])                                                                # so the next start does not try it again (written a moment after it shows as stopped)
 
 
 def test_a_damaged_or_missing_memory_is_ignored_and_the_cap_still_holds(tmp_path):

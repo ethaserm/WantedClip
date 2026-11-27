@@ -33,8 +33,14 @@ HEX_RE = re.compile(r"#[0-9a-fA-F]{6}")
 MAX_OVERLAYS = 80
 MAX_TEXT = 200
 ANIMS = ("none", "fade", "pop", "slide")           # how an overlay arrives
+FILTERS = ("none", "vivid", "punchy", "cinematic", "warm", "cool", "vintage", "bw")      # colour looks of a clip: the same names as the app's own looks
+TRANSITIONS = ("none", "fade", "flash", "zoom", "slide")                                  # how a clip starts when it follows another one
+SPEED = (0.25, 4.0)
 TEXT_SIZE = (2, 30)                                # text height, % of the video's height
 IMAGE_SIZE = (3, 100)                              # picture width, % of the video's width
+
+
+PIECE_DEFAULTS = {"speed": 1.0, "filter": "none", "bright": 0.0, "contrast": 1.0, "sat": 1.0, "trans": "none", "trans_len": 0.6}
 
 
 def new_id() -> str:
@@ -78,7 +84,7 @@ def piece_for(doc: dict, mid: str, start: float = 0.0, end: float | None = None)
         return None
     a = max(0.0, min(float(start), m["duration"] - MIN_LEN))
     b = m["duration"] if end is None else max(a + MIN_LEN, min(float(end), m["duration"]))
-    return {"id": "c" + secrets.token_hex(3), "media": mid, "in": round(a, 3), "out": round(b, 3), "volume": 1.0}
+    return {"id": "c" + secrets.token_hex(3), "media": mid, "in": round(a, 3), "out": round(b, 3), "volume": 1.0, **PIECE_DEFAULTS}
 
 
 def _num(v, lo: float, hi: float, default: float) -> float:
@@ -101,7 +107,10 @@ def clean_main(raw, media: dict) -> list[dict]:
         b = _num(p.get("out"), a + MIN_LEN, m["duration"], m["duration"])
         pid = p["id"] if isinstance(p.get("id"), str) and PIECE_RE.fullmatch(p["id"]) and p["id"] not in seen else "c" + secrets.token_hex(3)
         seen.add(pid)
-        out.append({"id": pid, "media": m["id"], "in": round(a, 3), "out": round(b, 3), "volume": round(_num(p.get("volume"), 0.0, 2.0, 1.0), 2)})
+        out.append({"id": pid, "media": m["id"], "in": round(a, 3), "out": round(b, 3), "volume": round(_num(p.get("volume"), 0.0, 2.0, 1.0), 2),
+                    "speed": round(_num(p.get("speed"), *SPEED, 1.0), 2), "filter": p["filter"] if p.get("filter") in FILTERS else "none",
+                    "bright": round(_num(p.get("bright"), -0.5, 0.5, 0.0), 2), "contrast": round(_num(p.get("contrast"), 0.5, 2.0, 1.0), 2), "sat": round(_num(p.get("sat"), 0.0, 2.0, 1.0), 2),
+                    "trans": p["trans"] if p.get("trans") in TRANSITIONS else "none", "trans_len": round(_num(p.get("trans_len"), 0.2, 2.0, 0.6), 2)})
     return out
 
 
@@ -198,7 +207,8 @@ def clean_doc(raw, old: dict, now: float | None = None) -> dict:
 
 
 def piece_seconds(p: dict) -> float:
-    return max(0.0, float(p["out"]) - float(p["in"]))
+    """How long a piece lasts on the finished video: the part of the video it plays, divided by its speed."""
+    return max(0.0, float(p["out"]) - float(p["in"])) / max(SPEED[0], float(p.get("speed") or 1.0))
 
 
 def duration(doc: dict) -> float:

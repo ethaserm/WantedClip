@@ -35,28 +35,85 @@ def canvas(doc: dict) -> tuple[int, int]:
     return output_size(doc.get("res", "1080"), doc.get("format", "vertical"))
 
 
-def _fit_filters(i: int, m: dict, size: tuple[int, int], fit: str) -> str:
-    """The filters that turn input i into a picture of exactly the canvas' size: [v<i>]."""
+def _fit_filters(i: int, m: dict, size: tuple[int, int], fit: str, speed: float = 1.0, extra: str = "", out: str | None = None) -> str:
+    """The filters that turn input i into a picture of exactly the canvas' size: [v<i>] (or [out]). speed: how fast the piece plays; extra: more filters
+    (colour, fades, zoom) that go on after the picture is the right size."""
     w, h = size
+    out = out or f"v{i}"
+    pre = f"setpts=(PTS-STARTPTS)/{speed:g}," if abs(speed - 1.0) > 1e-6 else ""
+    ex = extra + "," if extra else ""
     src_ar = (m["w"] / m["h"]) if m.get("w") and m.get("h") else w / h
     if abs(src_ar / (w / h) - 1) < 0.02:                                   # already the shape of the canvas
-        return f"[{i}:v:0]fps={FPS},scale={w}:{h}:flags=bicubic,setsar=1,format=yuv420p[v{i}]"
+        return f"[{i}:v:0]{pre}fps={FPS},scale={w}:{h}:flags=bicubic,setsar=1,{ex}format=yuv420p[{out}]"
     if fit == "fill":
-        return f"[{i}:v:0]fps={FPS},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,format=yuv420p[v{i}]"
+        return f"[{i}:v:0]{pre}fps={FPS},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,{ex}format=yuv420p[{out}]"
     if fit == "black":
-        return f"[{i}:v:0]fps={FPS},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p[v{i}]"
+        return f"[{i}:v:0]{pre}fps={FPS},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,{ex}format=yuv420p[{out}]"
     sw, sh = max(2, w // 8), max(2, h // 8)                                # a blurred copy is drawn small and stretched: the blur is soft and cheap
-    return (f"[{i}:v:0]fps={FPS},split[b{i}][f{i}];"
+    return (f"[{i}:v:0]{pre}fps={FPS},split[b{i}][f{i}];"
             f"[b{i}]scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={sw}:{sh},boxblur=3:2,scale={w}:{h}[g{i}];"
             f"[f{i}]scale={w}:{h}:force_original_aspect_ratio=decrease[o{i}];"
-            f"[g{i}][o{i}]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[v{i}]")
+            f"[g{i}][o{i}]overlay=(W-w)/2:(H-h)/2,setsar=1,{ex}format=yuv420p[{out}]")
 
 
-def _audio_filters(i: int, m: dict, seconds: float, volume: float) -> str:
+def _atempo(speed: float) -> str:
+    """atempo only takes 0.5 to 2 at a time, so a bigger change is several in a row (4x is two 2x)."""
+    steps, s = [], float(speed)
+    while s > 2.0 + 1e-9:
+        steps.append(2.0)
+        s /= 2.0
+    while s < 0.5 - 1e-9:
+        steps.append(0.5)
+        s /= 0.5
+    steps.append(s)
+    return ",".join(f"atempo={x:.5f}" for x in steps)
+
+
+def _audio_filters(i: int, m: dict, src_seconds: float, volume: float, speed: float = 1.0, fade_in: float = 0.0, fade_out: float = 0.0) -> str:
+    """The sound of input i (src_seconds of the video) as [a<i>]: at its volume and speed, as long as the piece lasts on the finished video, with short fades when a transition asks."""
+    seconds = src_seconds / speed
     if m.get("audio"):
-        return (f"[{i}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={volume:g},"
-                f"apad=whole_dur={seconds:.3f},atrim=duration={seconds:.3f},asetpts=N/SR/TB[a{i}]")
-    return f"anullsrc=r=48000:cl=stereo,atrim=duration={seconds:.3f},asetpts=N/SR/TB[a{i}]"
+        steps = ["aresample=48000", "aformat=sample_fmts=fltp:channel_layouts=stereo", f"volume={volume:g}"]
+        if abs(speed - 1.0) > 1e-6:
+            steps.append(_atempo(speed))
+        steps += [f"apad=whole_dur={seconds:.3f}", f"atrim=duration={seconds:.3f}"]
+    else:
+        return f"anullsrc=r=48000:cl=stereo,atrim=duration={seconds:.3f},asetpts=N/SR/TB[a{i}]"
+    if fade_in > 0:
+        steps.append(f"afade=t=in:st=0:d={fade_in:.3f}")
+    if fade_out > 0:
+        steps.append(f"afade=t=out:st={max(0.0, seconds - fade_out):.3f}:d={fade_out:.3f}")
+    return f"[{i}:a:0]" + ",".join(steps) + f",asetpts=N/SR/TB[a{i}]"
+
+
+def _piece_fx(i: int, p: dict, nxt: dict | None, secs: float, size: tuple[int, int]) -> dict:
+    """What a piece needs besides cutting: its colour look, how it starts (a transition into it), how it ends (the next piece's fade comes out of this one).
+    Returns {"extra": filters for the picture, "slide": seconds or 0, "fade_in"/"fade_out": seconds of sound fade}."""
+    from .render import GRADE_FILTERS
+    w, h = size
+    extra, fade_in, fade_out, slide = [], 0.0, 0.0, 0.0
+    if p.get("filter") in GRADE_FILTERS:
+        extra.append(GRADE_FILTERS[p["filter"]])
+    b, c, s = float(p.get("bright", 0.0)), float(p.get("contrast", 1.0)), float(p.get("sat", 1.0))
+    if abs(b) > 1e-6 or abs(c - 1.0) > 1e-6 or abs(s - 1.0) > 1e-6:
+        extra.append(f"eq=brightness={b:g}:contrast={c:g}:saturation={s:g}")
+    kind, length = (p.get("trans") or "none") if i > 0 else "none", float(p.get("trans_len", 0.6))
+    if kind in ("fade", "flash"):                                          # dip through black or white: half of it ends the clip before, half starts this one
+        half = min(length / 2, secs / 3)
+        extra.append(f"fade=t=in:st=0:d={half:.3f}:color={'black' if kind == 'fade' else 'white'}")
+        fade_in = half if kind == "fade" else 0.0
+    elif kind == "zoom":
+        d = min(length, secs / 2)
+        grow = f"(1+0.3*max(0,1-t/{d:.3f}))"
+        extra.append(f"scale=w='trunc({w}*{grow}/2)*2':h='trunc({h}*{grow}/2)*2':eval=frame,crop={w}:{h},fade=t=in:st=0:d=0.12:color=white")
+    elif kind == "slide":
+        slide = min(length, secs / 2)
+    nk = (nxt.get("trans") or "none") if nxt else "none"
+    if nk in ("fade", "flash"):
+        half = min(float(nxt.get("trans_len", 0.6)) / 2, secs / 3)
+        extra.append(f"fade=t=out:st={max(0.0, secs - half):.3f}:d={half:.3f}:color={'black' if nk == 'fade' else 'white'}")
+        fade_out = half if nk == "fade" else 0.0
+    return {"extra": ",".join(extra), "slide": slide, "fade_in": fade_in, "fade_out": fade_out}
 
 
 def _pop(start: float) -> str:
@@ -111,10 +168,10 @@ def speech_wav(doc: dict, wav) -> float:
         m = doc["media"].get(p["media"])
         if not m or not Path(m["path"]).is_file():
             raise ExportError(f"The video \"{(m or {}).get('name', 'a clip')}\" is not on this computer any more.")
-        secs = piece_seconds(p)
-        total += secs
-        cmd += ["-ss", f"{p['in']:.3f}", "-t", f"{secs:.3f}", "-i", str(Path(m["path"]).resolve())]
-        parts.append(_audio_filters(i, m, secs, 1.0))
+        src_secs = float(p["out"]) - float(p["in"])
+        total += piece_seconds(p)
+        cmd += ["-ss", f"{p['in']:.3f}", "-t", f"{src_secs:.3f}", "-i", str(Path(m["path"]).resolve())]
+        parts.append(_audio_filters(i, m, src_secs, 1.0, float(p.get("speed") or 1.0)))
         joined += f"[a{i}]"
     graph = ";".join(parts) + f";{joined}concat=n={len(pieces)}:v=0:a=1[a]"
     r = subprocess.run(cmd + ["-filter_complex", graph, "-map", "[a]", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)], capture_output=True, text=True, errors="replace")
@@ -137,10 +194,17 @@ def build(doc: dict, out_path, ass_name: str | list | None = None) -> tuple[list
         m = doc["media"].get(p["media"])
         if not m or not Path(m["path"]).is_file():
             raise ExportError(f"The video \"{(m or {}).get('name', 'a clip')}\" is not on this computer any more, so the edit can't be exported. Remove it from the timeline.")
-        secs = piece_seconds(p)
+        src_secs, secs, speed = float(p["out"]) - float(p["in"]), piece_seconds(p), float(p.get("speed") or 1.0)
         total += secs
-        cmd += ["-ss", f"{p['in']:.3f}", "-t", f"{secs:.3f}", "-i", str(Path(m["path"]).resolve())]
-        parts += [_fit_filters(i, m, size, doc.get("fit", "blur")), _audio_filters(i, m, secs, float(p.get("volume", 1.0)))]
+        cmd += ["-ss", f"{p['in']:.3f}", "-t", f"{src_secs:.3f}", "-i", str(Path(m["path"]).resolve())]
+        fx = _piece_fx(i, p, pieces[i + 1] if i + 1 < len(pieces) else None, secs, size)
+        if fx["slide"]:                                                    # slides in from the right over black: the picture is made first, then laid on a black screen that moves it
+            parts += [_fit_filters(i, m, size, doc.get("fit", "blur"), speed, fx["extra"], f"q{i}"),
+                      f"color=c=black:s={size[0]}x{size[1]}:r={FPS}:d={secs:.3f}[bk{i}]",
+                      f"[bk{i}][q{i}]overlay=x='if(lt(t,{fx['slide']:.3f}),W*(1-t/{fx['slide']:.3f}),0)':y=0:eval=frame:shortest=1,format=yuv420p[v{i}]"]
+        else:
+            parts.append(_fit_filters(i, m, size, doc.get("fit", "blur"), speed, fx["extra"]))
+        parts.append(_audio_filters(i, m, src_secs, float(p.get("volume", 1.0)), speed, fx["fade_in"], fx["fade_out"]))
         joined += f"[v{i}][a{i}]"
     pictures = [o for o in doc.get("overlays") or [] if o.get("kind") == "image" and kind_of(doc["media"].get(o.get("media"))) == "image"
                 and Path(doc["media"][o["media"]]["path"]).is_file()]
