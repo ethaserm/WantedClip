@@ -23,6 +23,8 @@ window.WantedVideoEditor = (D) => {
   const EMOJI = ['🔥', '💀', '😂', '😭', '👀', '🎮', '🏆', '⚡', '💯', '❤️', '👑', '🤯', '😱', '🙌', '👍', '👎', '🚨', '💥', '✨', '🎯', '🚗', '🚓', '🌴', '💰', '😎', '🤣', '😡', '🥶', '🤔', '👏', '🙏', '💪'];
   const BADGES = [['live', 'LIVE', '#D7141A', '#FFFFFF'], ['subscribe', 'SUBSCRIBE', '#D7141A', '#FFFFFF'], ['like', 'LIKE', '#1877F2', '#FFFFFF'], ['wow', 'WOW!', '#FFD400', '#111111'],
     ['omg', 'OMG', '#8E24AA', '#FFFFFF'], ['new', 'NEW', '#16A34A', '#FFFFFF'], ['arrow', 'Arrow'], ['circle', 'Circle']];
+  const aid = () => 'a' + Array.from(crypto.getRandomValues(new Uint8Array(3)), (b) => b.toString(16).padStart(2, '0')).join('');
+  const AUDIO_NAMES = { music: 'Music', sfx: 'Sound effect', voice: 'Voice-over' };
   const oid = () => 'o' + Array.from(crypto.getRandomValues(new Uint8Array(3)), (b) => b.toString(16).padStart(2, '0')).join('');
   const rid = () => 'c' + Array.from(crypto.getRandomValues(new Uint8Array(3)), (b) => b.toString(16).padStart(2, '0')).join('');
   const r3 = (x) => Math.round(x * 1000) / 1000;
@@ -72,12 +74,12 @@ window.WantedVideoEditor = (D) => {
 
   /* ------------------------------------------------------------------ one edit */
   function editView(eid) {
-    const st = { doc: null, sel: null, selOv: null, head: 0, pps: 70, playing: false, hist: [], redo: [], tab: 'clips', lib: null, busy: new Set() };
+    const st = { doc: null, sel: null, selOv: null, selAu: null, head: 0, pps: 70, playing: false, hist: [], redo: [], tab: 'clips', lib: null, busy: new Set() };
     let dead = false, saveTimer = null, savingNow = Promise.resolve(), pollTimer = null, raf = 0, loaded = false;
     const root = h('div', { class: 've' });
 
     /* --- history: every change keeps the way things were before it, so Undo and Redo work as many times as you like */
-    const snapshot = () => JSON.stringify({ main: st.doc.main, overlays: st.doc.overlays, format: st.doc.format, res: st.doc.res, fit: st.doc.fit });
+    const snapshot = () => JSON.stringify({ main: st.doc.main, overlays: st.doc.overlays, audio: st.doc.audio, format: st.doc.format, res: st.doc.res, fit: st.doc.fit });
     const restore = (s) => { const o = JSON.parse(s); Object.assign(st.doc, o); };
     const pushHistory = (before) => { st.hist.push(before); if (st.hist.length > 100) st.hist.shift(); st.redo.length = 0; };
     function change(fn) {
@@ -88,6 +90,7 @@ window.WantedVideoEditor = (D) => {
     function afterChange() {
       if (st.sel && !st.doc.main.some((p) => p.id === st.sel)) st.sel = null;
       if (st.selOv && !st.doc.overlays.some((o) => o.id === st.selOv)) st.selOv = null;
+      if (st.selAu && !st.doc.audio.some((a) => a.id === st.selAu)) st.selAu = null;
       st.head = clamp(st.head, 0, total());
       renderTimeline(); renderInspector(); renderControls(); showAt(st.head); scheduleSave();
     }
@@ -97,7 +100,7 @@ window.WantedVideoEditor = (D) => {
     /* --- saving: a moment after the last change, and when you leave */
     const statusEl = h('span', { class: 've-status hint' }, '');
     function scheduleSave() { statusEl.textContent = 'Saving...'; clearTimeout(saveTimer); saveTimer = setTimeout(save, 500); }
-    function body() { return { name: nameIn.value, format: st.doc.format, res: st.doc.res, fit: st.doc.fit, main: st.doc.main, overlays: st.doc.overlays }; }
+    function body() { return { name: nameIn.value, format: st.doc.format, res: st.doc.res, fit: st.doc.fit, main: st.doc.main, overlays: st.doc.overlays, audio: st.doc.audio }; }
     function save() {
       clearTimeout(saveTimer); saveTimer = null;
       if (!st.doc) return Promise.resolve();
@@ -113,7 +116,8 @@ window.WantedVideoEditor = (D) => {
       let changed = false;
       for (const [id, m] of Object.entries(media)) {
         const old = st.doc.media[id];
-        if (!old || old.proxy !== m.proxy || JSON.stringify(old.strip) !== JSON.stringify(m.strip)) changed = true;
+        if (!old || old.proxy !== m.proxy || JSON.stringify(old.strip) !== JSON.stringify(m.strip) || (m.wave && !old.wave)) changed = true;
+        if (!old) st.waveTries = 0;
         st.doc.media[id] = m;
       }
       for (const id of Object.keys(st.doc.media)) if (!(id in media)) { delete st.doc.media[id]; changed = true; }
@@ -196,9 +200,10 @@ window.WantedVideoEditor = (D) => {
       st.playing = true; renderControls();
       v.play().catch(() => { st.playing = false; renderControls(); });
       syncBg(urlFor(loc.p.media), v.currentTime, true);
+      syncAudio(st.head, true);
       cancelAnimationFrame(raf); raf = requestAnimationFrame(tick);
     }
-    function pause() { st.playing = false; vids.forEach((v) => v.pause()); bgv.pause(); cancelAnimationFrame(raf); renderControls(); }
+    function pause() { st.playing = false; vids.forEach((v) => v.pause()); bgv.pause(); stopAudio(); cancelAnimationFrame(raf); renderControls(); }
     function tick() {
       if (!st.playing || dead) return;
       const L = layout(), o = L[curIdx], v = activeVid();
@@ -207,7 +212,7 @@ window.WantedVideoEditor = (D) => {
         if (curIdx + 1 < L.length) { advance(curIdx + 1); } else { st.head = total(); pause(); paintHead(); return; }
       } else if (!v.paused || v.seeking) {
         st.head = o.start + Math.max(0, v.currentTime - o.p.in);
-        paintHead();
+        paintHead(); syncAudio(st.head, true);
       }
       raf = requestAnimationFrame(tick);
     }
@@ -253,6 +258,7 @@ window.WantedVideoEditor = (D) => {
       });
     }
     function removeSelected() {
+      if (st.selAu) { const k = st.doc.audio.findIndex((a) => a.id === st.selAu); if (k >= 0) { change(() => { st.doc.audio.splice(k, 1); st.selAu = null; }); return; } }
       if (st.selOv) { const k = st.doc.overlays.findIndex((o) => o.id === st.selOv); if (k >= 0) { change(() => { st.doc.overlays.splice(k, 1); st.selOv = null; }); return; } }
       const i = selIndex();
       if (i < 0) { toast('Click a clip, a text or a sticker on the timeline first.', true); return; }
@@ -276,7 +282,7 @@ window.WantedVideoEditor = (D) => {
       fill(playBtn, icon(st.playing ? 'pause' : 'play', 17));
       undoBtn.disabled = !st.hist.length; redoBtn.disabled = !st.redo.length;
       const L = layout();
-      splitBtn.disabled = !locate(st.head) || !L.length; delBtn.disabled = selIndex() < 0 && !st.selOv;
+      splitBtn.disabled = !locate(st.head) || !L.length; delBtn.disabled = selIndex() < 0 && !st.selOv && !st.selAu;
       showTime();
     }
     function paintHead() {
@@ -355,11 +361,14 @@ window.WantedVideoEditor = (D) => {
       const L = layout();
       inner.style.width = Math.max(total() * st.pps + 260, scroll.clientWidth) + 'px';
       track = h('div', { class: 've-track' }, L.map(blockEl), marker);
-      track.addEventListener('pointerdown', (e) => { if (e.target === track) { st.sel = null; st.selOv = null; renderTimeline(); renderInspector(); renderControls(); paintOverlays(st.head); } });
+      track.addEventListener('pointerdown', (e) => { if (e.target === track) { st.sel = null; st.selOv = null; st.selAu = null; renderTimeline(); renderInspector(); renderControls(); paintOverlays(st.head); } });
       const lanes = laneAssign();
       const lanesEl = lanes.length ? h('div', { class: 've-lanes' }, lanes.map((lane) => h('div', { class: 've-lane' }, lane.map(ovBlock)))) : null;
-      if (lanesEl) lanesEl.addEventListener('pointerdown', (e) => { if (e.target.classList.contains('ve-lane')) { st.selOv = null; renderTimeline(); renderInspector(); renderControls(); paintOverlays(st.head); } });
-      fill(inner, ruler(), track, lanesEl, head);
+      if (lanesEl) lanesEl.addEventListener('pointerdown', (e) => { if (e.target.classList.contains('ve-lane')) { st.selOv = null; st.selAu = null; renderTimeline(); renderInspector(); renderControls(); paintOverlays(st.head); } });
+      const alanes = audioLaneAssign();
+      const alanesEl = alanes.length ? h('div', { class: 've-lanes' }, alanes.map((lane) => h('div', { class: 've-lane' }, lane.map(auBlock)))) : null;
+      if (alanesEl) alanesEl.addEventListener('pointerdown', (e) => { if (e.target.classList.contains('ve-lane')) { st.selAu = null; renderTimeline(); renderInspector(); renderControls(); } });
+      fill(inner, ruler(), track, lanesEl, alanesEl, head);
       head.style.left = (st.head * st.pps) + 'px';
       if (!L.length) track.append(h('div', { class: 've-empty' }, 'Your clips will appear here. Add one from the left.'));
     }
@@ -367,8 +376,8 @@ window.WantedVideoEditor = (D) => {
     /* --- dragging in the timeline: a grip trims a piece, the middle of a piece moves it */
     function pieceDown(e, b, id) {
       if (e.button !== 0) return;
-      st.sel = id; st.selOv = null; renderInspector(); renderControls(); paintOverlays(st.head);
-      document.querySelectorAll('.ve-piece.sel, .ve-ov.sel').forEach((x) => x.classList.remove('sel')); b.classList.add('sel');
+      st.sel = id; st.selOv = null; st.selAu = null; renderInspector(); renderControls(); paintOverlays(st.head);
+      document.querySelectorAll('.ve-piece.sel, .ve-ov.sel, .ve-au.sel').forEach((x) => x.classList.remove('sel')); b.classList.add('sel');
       const p = st.doc.main.find((x) => x.id === id), m = st.doc.media[p.media];
       const before = snapshot(), x0 = e.clientX;
       const grip = e.target.classList.contains('ve-grip') ? (e.target.classList.contains('l') ? 'l' : 'r') : '';
@@ -408,8 +417,8 @@ window.WantedVideoEditor = (D) => {
 
     /* --- text, stickers and pictures */
     function selectOverlay(id) {
-      st.selOv = id; st.sel = null;
-      document.querySelectorAll('.ve-piece.sel, .ve-ov.sel').forEach((x) => x.classList.remove('sel'));
+      st.selOv = id; st.sel = null; st.selAu = null;
+      document.querySelectorAll('.ve-piece.sel, .ve-ov.sel, .ve-au.sel').forEach((x) => x.classList.remove('sel'));
       document.querySelectorAll(`.ve-ov[data-oid="${id}"]`).forEach((x) => x.classList.add('sel'));
       renderInspector(); renderControls(); paintOverlays(st.head);
     }
@@ -437,6 +446,93 @@ window.WantedVideoEditor = (D) => {
       };
       b.addEventListener('pointermove', move); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
     }
+    /* --- sounds: music, sound effects and a voice-over, on rows under the clips */
+    const audioById = (id) => st.doc.audio.find((a) => a.id === id);
+    const auLen = (a) => a.out - a.in;
+    function audioLaneAssign() {
+      const items = st.doc.audio.slice().sort((a, b) => a.start - b.start), lanes = [], ends = [];
+      for (const a of items) {
+        let k = ends.findIndex((e) => e <= a.start + 1e-6);
+        if (k < 0) { k = ends.length; ends.push(0); lanes.push([]); }
+        ends[k] = a.start + auLen(a); lanes[k].push(a);
+      }
+      return lanes;
+    }
+    function drawWave(canvas, m, a) {                                      // the loudness of the part of the sound that this block plays
+      const w = canvas.width, hh = canvas.height, x = canvas.getContext('2d');
+      x.clearRect(0, 0, w, hh);
+      if (!m || !m.wave || !m.wave.length) return;
+      const n = m.wave.length;
+      x.fillStyle = 'rgba(255,255,255,.75)';
+      for (let px = 0; px < w; px++) {
+        const t0 = a.in + (px / w) * auLen(a), t1 = a.in + ((px + 1) / w) * auLen(a);
+        let top = 0;
+        for (let i = Math.floor(t0 / m.duration * n); i <= Math.min(n - 1, Math.floor(t1 / m.duration * n)); i++) top = Math.max(top, m.wave[i]);
+        const bar = Math.max(1, Math.round(top / 100 * hh));
+        x.fillRect(px, (hh - bar) / 2, 1, bar);
+      }
+    }
+    function auBlock(a) {
+      const m = st.doc.media[a.media], w = Math.max(10, auLen(a) * st.pps);
+      const canvas = h('canvas', { class: 've-wave', width: Math.min(4000, Math.round(w)), height: 22 });
+      const b = h('div', { class: 've-au ' + a.kind + (a.id === st.selAu ? ' sel' : ''), style: { left: (a.start * st.pps) + 'px', width: w + 'px' }, 'data-aid': a.id, title: (m ? m.name : 'Missing sound') },
+        canvas, h('span', { class: 've-auname' }, m ? m.name : 'Missing sound'),
+        h('span', { class: 've-grip l', title: 'Drag to cut off the start of the sound' }), h('span', { class: 've-grip r', title: 'Drag to cut off the end of the sound' }));
+      drawWave(canvas, m, a);
+      b.addEventListener('pointerdown', (e) => auDown(e, b, a.id));
+      return b;
+    }
+    function selectAudio(id) {
+      st.selAu = id; st.sel = null; st.selOv = null;
+      document.querySelectorAll('.ve-piece.sel, .ve-ov.sel, .ve-au.sel').forEach((x) => x.classList.remove('sel'));
+      document.querySelectorAll(`.ve-au[data-aid="${id}"]`).forEach((x) => x.classList.add('sel'));
+      renderInspector(); renderControls(); paintOverlays(st.head);
+    }
+    function auDown(e, b, id) {                                            // the middle moves the sound in time, the left grip cuts off its start, the right grip its end
+      if (e.button !== 0) return;
+      selectAudio(id);
+      const a = audioById(id), m = st.doc.media[a.media], before = snapshot(), x0 = e.clientX, s0 = a.start, in0 = a.in, out0 = a.out;
+      const grip = e.target.classList.contains('ve-grip') ? (e.target.classList.contains('l') ? 'l' : 'r') : '';
+      let moved = false;
+      b.setPointerCapture(e.pointerId);
+      const move = (ev) => {
+        const dt = (ev.clientX - x0) / st.pps;
+        if (!moved && Math.abs(ev.clientX - x0) < 4) return;
+        moved = true;
+        if (grip === 'l') { const d = clamp(dt, -Math.min(in0, s0), out0 - in0 - MIN); a.in = r3(in0 + d); a.start = r3(s0 + d); }       // what is left stays at the same moment of the video
+        else if (grip === 'r') a.out = r3(clamp(out0 + dt, in0 + MIN, m ? m.duration : out0));
+        else a.start = r3(Math.max(0, s0 + dt));
+        b.style.left = (a.start * st.pps) + 'px'; b.style.width = Math.max(10, auLen(a) * st.pps) + 'px';
+      };
+      const up = (ev) => {
+        b.removeEventListener('pointermove', move); b.removeEventListener('pointerup', up); b.removeEventListener('pointercancel', up);
+        if (snapshot() !== before) { pushHistory(before); afterChange(); selectAudio(id); }
+        else if (ev.type === 'pointerup') { renderControls(); }
+      };
+      b.addEventListener('pointermove', move); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
+    }
+    /* the sound in the preview: one audio element for each sound, started and stopped as the white line goes by */
+    const auEls = new Map();
+    function syncAudio(t, playing) {
+      const ids = new Set(st.doc.audio.map((a) => a.id));
+      for (const [id, el] of auEls) if (!ids.has(id)) { el.pause(); auEls.delete(id); }
+      for (const a of st.doc.audio) {
+        const m = st.doc.media[a.media];
+        if (!m) continue;
+        let el = auEls.get(a.id);
+        if (!el) { el = new Audio(); el.preload = 'auto'; el.src = mediaUrl(`/media/edit/${eid}/${a.media}`); auEls.set(a.id, el); }
+        const inside = t >= a.start - 1e-6 && t < a.start + auLen(a) - 1e-6;
+        if (playing && inside) {
+          const want = a.in + (t - a.start);
+          if (el.paused || Math.abs(el.currentTime - want) > 0.35) { try { el.currentTime = want; } catch (e) { /* not ready yet */ } el.play().catch(() => {}); }
+          let f = 1;
+          if (a.fade_in > 0) f = Math.min(f, (t - a.start) / a.fade_in);
+          if (a.fade_out > 0) f = Math.min(f, (a.start + auLen(a) - t) / a.fade_out);
+          el.volume = clamp(a.volume * clamp(f, 0, 1), 0, 1);
+        } else if (!el.paused) el.pause();
+      }
+    }
+    const stopAudio = () => { for (const el of auEls.values()) el.pause(); };
     const ovEls = new Map();                                               // the overlays that are drawn on the picture, by id
     let inspectorSync = () => {};
     function buildOvEl(o) {
@@ -564,6 +660,69 @@ window.WantedVideoEditor = (D) => {
         try { const m = await uploadPicture(f, f.name); addImageOverlay(m.id, 40); } catch (e) { toast(e.message, true); }
       }
     }
+    function addSoundItem(m, kind, at) {
+      const t = total(), dur = m.duration;
+      let start = at != null ? at : st.head, len = dur;
+      if (kind === 'music' && t > 0) { if (t - start < 1) start = 0; len = Math.min(dur, Math.max(MIN, t - start)); }          // music is put where the white line is and stops at the end of the video
+      const item = { id: aid(), kind, media: m.id, start: r3(Math.max(0, start)), in: 0, out: r3(len), volume: kind === 'music' ? 0.5 : 1, fade_in: 0, fade_out: kind === 'music' ? r3(Math.min(1, len / 2)) : 0, duck: false };
+      change(() => { st.doc.audio.push(item); });
+      selectAudio(item.id);
+      renderTimeline();
+      return item;
+    }
+    async function addSound(payload, kind, key, at) {
+      if (st.busy.has(key)) return;
+      st.busy.add(key); renderMedia();
+      try {
+        const r = await api('POST', `/api/videoeditor/${eid}/media`, payload);
+        mergeMedia(r.doc.media);
+        addSoundItem(r.doc.media[r.media.id], kind, at);
+      } catch (e) { toast(e.message, true); }
+      st.busy.delete(key); renderMedia();
+    }
+    async function uploadSound(file, kind, name, at) {
+      const r = await fetch(`/api/videoeditor/${eid}/upload?as=sound&name=` + encodeURIComponent(name || file.name), { method: 'POST', headers: { 'X-Token': TOKEN }, body: file });
+      let d = {}; try { d = await r.json(); } catch (e) { /* not json */ }
+      if (!r.ok) throw new Error(d.error || `Upload failed (${r.status})`);
+      mergeMedia(d.doc.media);
+      return addSoundItem(d.doc.media[d.media.id], kind, at);
+    }
+    async function addOwnSounds(files) {
+      for (const f of files) { try { await uploadSound(f, 'music'); } catch (e) { toast(e.message, true); } }
+    }
+    const listen = new Audio();                                            // the little play buttons of the lists
+    let listening = '';
+    const stopListening = () => { listen.pause(); listening = ''; document.querySelectorAll('.ve-listen.on').forEach((b) => b.classList.remove('on')); };
+    function listenTo(url, key, btn) {
+      const was = listening === key;
+      stopListening();
+      if (was) return;
+      listening = key; listen.src = url; listen.play().catch(() => { stopListening(); });
+      btn.classList.add('on');
+      listen.onended = stopListening;
+    }
+    let rec = null;                                                        // a voice-over being recorded: { recorder, stream, chunks, at, timer, button }
+    async function toggleRecording(btn) {
+      if (rec) { rec.recorder.stop(); return; }
+      if (!navigator.mediaDevices || !window.MediaRecorder) { toast('This browser cannot record. Use the newest Chrome or Edge.', true); return; }
+      let stream;
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { toast('The microphone is not available. Allow it in the browser, then try again.', true); return; }
+      const recorder = new MediaRecorder(stream), chunks = [];
+      rec = { recorder, stream, chunks, at: st.head, started: Date.now(), button: btn };
+      recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+      recorder.onstop = async () => {
+        const mine = rec; rec = null; clearInterval(mine.timer);
+        stream.getTracks().forEach((t) => t.stop());
+        pause(); renderMedia();
+        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        if (blob.size < 500) { toast('Nothing was recorded.', true); return; }
+        try { await uploadSound(blob, 'voice', 'voice-over.webm', mine.at); toast('The voice-over is on the timeline.'); } catch (e) { toast(e.message, true); }
+      };
+      recorder.start();
+      rec.timer = setInterval(() => { const b = mediaBox.querySelector('.ve-recbtn'); if (rec && b) b.textContent = `Stop (${fmtLen((Date.now() - rec.started) / 1000)})`; }, 500);
+      if (total() > 0) play();                                             // the video plays while you talk
+      renderMedia();
+    }
     const emojiId = (e) => Array.from(e).map((c) => c.codePointAt(0).toString(16)).filter((c) => c !== 'fe0f').join('-');
 
     /* --- the left side: where clips come from */
@@ -606,7 +765,7 @@ window.WantedVideoEditor = (D) => {
       h('button', { class: 'btn icon small', title: 'Add to the timeline', 'aria-label': 'Add ' + title, disabled: st.busy.has(key), onclick: () => addVideo(payload, title, key) }, st.busy.has(key) ? h('span', { class: 'spinner' }) : icon('plus', 15)));
     function renderMedia() {
       if (!st.doc) return;
-      const tabs = [['clips', 'My clips'], ['downloads', 'Downloads'], ['computer', 'This computer'], ['text', 'Text'], ['stickers', 'Stickers']];
+      const tabs = [['clips', 'Clips'], ['downloads', 'Downloads'], ['computer', 'Computer'], ['text', 'Text'], ['stickers', 'Stickers'], ['music', 'Music'], ['sounds', 'Sounds']];
       const body = [];
       if (st.tab === 'clips') {
         if (!st.lib) body.push(h('div', { class: 'hint' }, 'Looking for your clips...'));
@@ -626,6 +785,25 @@ window.WantedVideoEditor = (D) => {
             else if (o.outline) { sample.style.webkitTextStroke = '3px ' + o.outline; sample.style.paintOrder = 'stroke fill'; }
             return h('button', { class: 've-preset', title: 'Add "' + name + '" text', onclick: () => addText(o) }, sample, h('small', {}, name));
           })));
+      } else if (st.tab === 'music') {
+        const row = (sg) => h('div', { class: 've-tile' }, h('button', { class: 'btn icon small ve-listen', title: 'Listen', 'aria-label': 'Listen to ' + sg.name, onclick: (ev) => listenTo(mediaUrl('/media/music/' + sg.id), 'm' + sg.id, ev.currentTarget) }, icon('play', 13)),
+          h('div', { class: 've-tmeta' }, h('b', {}, sg.name), h('small', {}, (sg.about || (sg.builtin ? 'Made by the app' : 'Your song')) + (sg.seconds ? ' · ' + fmtLen(sg.seconds) : ''))),
+          h('button', { class: 'btn icon small', title: 'Put it on the timeline', 'aria-label': 'Add ' + sg.name, disabled: st.busy.has('s' + sg.id), onclick: () => addSound({ song: sg.id }, 'music', 's' + sg.id) }, st.busy.has('s' + sg.id) ? h('span', { class: 'spinner' }) : icon('plus', 15)));
+        const own = h('input', { type: 'file', accept: 'audio/*,.mp3,.wav,.m4a,.ogg,.flac', multiple: true, hidden: true });
+        own.addEventListener('change', () => { const f = [...own.files]; own.value = ''; addOwnSounds(f); });
+        body.push(h('div', { class: 'hint' }, 'Press + to put a song on the timeline at the white line. It stops at the end of the video and fades out. Your own songs are added on the Music page.'),
+          !st.lib ? h('div', { class: 'hint' }, 'Looking...') : (st.lib.songs || []).map(row),
+          h('div', { class: 'dhead' }, 'A song from your computer'), h('button', { class: 'btn small', onclick: () => own.click() }, icon('upload', 14), 'Add a sound file...'), own);
+      } else if (st.tab === 'sounds') {
+        const fx = (label, payload, key, url) => h('div', { class: 've-tile' }, h('button', { class: 'btn icon small ve-listen', title: 'Listen', 'aria-label': 'Listen to ' + label, onclick: (ev) => listenTo(url, 'x' + key, ev.currentTarget) }, icon('play', 13)),
+          h('div', { class: 've-tmeta' }, h('b', {}, label)),
+          h('button', { class: 'btn icon small', title: 'Put it on the timeline', 'aria-label': 'Add ' + label, disabled: st.busy.has(key), onclick: () => addSound(payload, 'sfx', key) }, st.busy.has(key) ? h('span', { class: 'spinner' }) : icon('plus', 15)));
+        const lib = st.lib && st.lib.sfx;
+        body.push(h('div', { class: 'dhead' }, 'Voice-over'),
+          h('button', { class: 'btn small ve-recbtn' + (rec ? ' primary' : ''), onclick: (ev) => toggleRecording(ev.currentTarget) }, rec ? `Stop (${fmtLen((Date.now() - rec.started) / 1000)})` : '● Record'),
+          h('div', { class: 'hint' }, 'The video plays while you talk, and your voice goes on the timeline where the white line was. Use headphones so the video is not recorded too.'),
+          h('div', { class: 'dhead' }, 'Sound effects'), !lib ? h('div', { class: 'hint' }, 'Looking...') : lib.library.map((e) => fx(e.label.split(' (')[0], { sfx: e.name }, 'f' + e.name, mediaUrl('/media/sfx/' + e.name))),
+          lib && lib.custom.length ? [h('div', { class: 'dhead' }, 'Your sounds'), lib.custom.map((n) => fx(n.replace(/\.[A-Za-z0-9]+$/, ''), { sfxc: n }, 'u' + n, mediaUrl('/media/sfxc/' + encodeURIComponent(n))))] : null);
       } else if (st.tab === 'stickers') {
         const pic = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
         pic.addEventListener('change', () => { const f = [...pic.files]; pic.value = ''; addOwnPictures(f); });
@@ -647,15 +825,15 @@ window.WantedVideoEditor = (D) => {
       }
       const used = Object.values(st.doc.media);
       fill(mediaBox,
-        h('div', { class: 've-tabs' }, tabs.map(([k, t]) => h('button', { class: 've-tab' + (st.tab === k ? ' on' : ''), onclick: () => { st.tab = k; renderMedia(); } }, t))),
+        h('div', { class: 've-tabs' }, tabs.map(([k, t]) => h('button', { class: 've-tab' + (st.tab === k ? ' on' : ''), onclick: () => { st.tab = k; stopListening(); renderMedia(); } }, t))),
         h('div', { class: 've-tiles-list' }, body),
         used.length ? h('div', { class: 've-used' }, h('div', { class: 'dhead' }, 'In this edit'),
           used.map((m) => h('div', { class: 've-urow' }, m.kind === 'image' ? h('img', { class: 've-uthumb', alt: '', src: mediaUrl(`/media/edit/${eid}/${m.id}`) }) : null,
-            h('span', { class: 've-uname', title: m.name }, m.kind === 'image' ? 'Picture' : m.name), h('small', {}, m.kind === 'image' ? '' : fmtLen(m.duration) + (m.proxy === 'pending' ? ' · preparing' : '')),
-            h('button', { class: 'btn icon ghost small', title: m.kind === 'image' ? 'Put it on the picture again' : 'Add it to the timeline again', 'aria-label': 'Add ' + m.name + ' again', onclick: () => (m.kind === 'image' ? addImageOverlay(m.id, 30) : addPiece(m.id)) }, icon('plus', 14)),
+            h('span', { class: 've-uname', title: m.name }, m.kind === 'image' ? 'Picture' : m.name), h('small', {}, m.kind === 'image' ? '' : fmtLen(m.duration) + (m.proxy === 'pending' ? ' · preparing' : '') + (m.kind === 'audio' ? ' · sound' : '')),
+            h('button', { class: 'btn icon ghost small', title: m.kind === 'image' ? 'Put it on the picture again' : 'Add it to the timeline again', 'aria-label': 'Add ' + m.name + ' again', onclick: () => (m.kind === 'image' ? addImageOverlay(m.id, 30) : m.kind === 'audio' ? addSoundItem(m, m.duration > 8 ? 'music' : 'sfx') : addPiece(m.id)) }, icon('plus', 14)),
             h('button', { class: 'btn icon ghost small', title: 'Take it out of this edit (and its clips on the timeline)', 'aria-label': 'Remove ' + m.name, onclick: async () => {
-              if (!confirm(m.kind === 'image' ? 'Take this picture out of the edit? Where it is on the timeline goes too.' : `Take "${m.name}" out of this edit? Its clips on the timeline go too. The original file is not deleted.`)) return;
-              try { await save(); const r = await api('DELETE', `/api/videoeditor/${eid}/media/${m.id}`); change(() => { st.doc.main = st.doc.main.filter((p) => p.media !== m.id); st.doc.overlays = st.doc.overlays.filter((o) => o.media !== m.id); }); mergeMedia(r.doc.media); } catch (e) { toast(e.message, true); }
+              if (!confirm(m.kind === 'image' || m.kind === 'audio' ? 'Take this picture or sound out of the edit? Where it is on the timeline goes too.' : `Take "${m.name}" out of this edit? Its clips on the timeline go too. The original file is not deleted.`)) return;
+              try { await save(); const r = await api('DELETE', `/api/videoeditor/${eid}/media/${m.id}`); change(() => { st.doc.main = st.doc.main.filter((p) => p.media !== m.id); st.doc.overlays = st.doc.overlays.filter((o) => o.media !== m.id); st.doc.audio = st.doc.audio.filter((a) => a.media !== m.id); }); mergeMedia(r.doc.media); } catch (e) { toast(e.message, true); }
             } }, icon('x', 14))))) : null);
     }
 
@@ -667,6 +845,47 @@ window.WantedVideoEditor = (D) => {
       return h('div', { class: 'dfield' }, h('label', {}, label), s, hint ? h('div', { class: 'hint' }, hint) : null);
     };
     let volBurst = null;
+    function audioInspector(a) {
+      const m = st.doc.media[a.media];
+      let burst = null;
+      const live = (fn) => { if (!burst) burst = snapshot(); fn(); statusEl.textContent = 'Saving...'; };
+      const commit = () => { if (burst && snapshot() !== burst) { pushHistory(burst); renderTimeline(); renderControls(); scheduleSave(); } burst = null; };
+      const range = (label, key, min, max, step, fmt, k = 1) => {                  // k: how many slider steps are one unit of the value (the volume is kept as 0 to 2 and shown as 0 to 200)
+        const inp = h('input', { type: 'range', min, max, step, value: a[key] * k, 'aria-label': label }), num = h('b', {}, fmt(a[key] * k));
+        inp.addEventListener('input', () => live(() => { a[key] = Number(inp.value) / k; num.textContent = fmt(a[key] * k); }));
+        inp.addEventListener('change', commit);
+        return h('div', { class: 'dfield' }, h('label', {}, label), h('div', { class: 'rangerow' }, inp, num));
+      };
+      const num = (label, get, set) => {
+        const inp = h('input', { type: 'number', min: 0, step: 0.1, value: r3(get()), class: 'ednum', 'aria-label': label });
+        inp.addEventListener('change', () => change(() => set(Number(inp.value) || 0)));
+        return h('div', { class: 'dfield' }, h('label', {}, label), inp);
+      };
+      const maxFade = Math.max(0.1, Math.min(10, auLen(a) / 2));
+      const duck = h('input', { type: 'checkbox', checked: !!a.duck, 'aria-label': 'Lower it while someone talks' });
+      duck.addEventListener('change', () => change(() => { a.duck = duck.checked; }));
+      const again = () => {                                                // copies one after the other until the end of the video
+        const len = auLen(a), t = total(), copies = [];
+        for (let s = a.start + len; s < t - 0.05 && copies.length < 40; s += len) {
+          const out = Math.min(a.out, a.in + (t - s));
+          if (out - a.in >= MIN) copies.push({ ...a, id: aid(), start: r3(s), out: r3(out), fade_in: 0 });
+        }
+        if (!copies.length) { toast('It already lasts to the end of the video.', true); return; }
+        change(() => { st.doc.audio.push(...copies); });
+      };
+      return h('div', { class: 've-sect' }, h('div', { class: 'dhead' }, AUDIO_NAMES[a.kind] || 'Sound'), h('div', { class: 'hint' }, m ? m.name : 'Missing sound'),
+        range('Volume', 'volume', 0, 200, 5, (v) => Math.round(v) + '%', 100),
+        h('div', { class: 'hint' }, 'Above 100% is louder in the finished video; the preview here cannot play it louder.'),
+        h('div', { class: 'row2' }, range('Fade in', 'fade_in', 0, maxFade, 0.1, (v) => v + ' s'), range('Fade out', 'fade_out', 0, maxFade, 0.1, (v) => v + ' s')),
+        h('div', { class: 'row2' }, num('Starts at (s)', () => a.start, (v) => { a.start = Math.max(0, v); }),
+          num('Lasts (s)', () => auLen(a), (v) => { a.out = r3(Math.min(m ? m.duration : a.out, a.in + Math.max(MIN, v))); })),
+        a.kind === 'music' ? h('label', { class: 've-check' }, duck, h('span', {}, 'Lower it while someone talks')) : null,
+        a.kind === 'music' ? h('div', { class: 'hint' }, 'The finished video does this by itself; the preview here does not.') : null,
+        h('div', { class: 'wacts' },
+          a.kind === 'music' ? h('button', { class: 'btn small', title: 'Make copies one after the other until the video ends', onclick: again }, icon('refresh', 14), 'Repeat to the end') : null,
+          h('button', { class: 'btn small', onclick: () => { const c = { ...a, id: aid(), start: r3(a.start + auLen(a)) }; change(() => { st.doc.audio.push(c); }); selectAudio(c.id); } }, icon('copy', 14), 'Duplicate'),
+          h('button', { class: 'btn small', onclick: removeSelected }, icon('trash', 14), 'Delete')));
+    }
     function overlayInspector(o) {
       let burst = null;
       const live = (fn) => { if (!burst) burst = snapshot(); fn(); paintOverlays(st.head); statusEl.textContent = 'Saving...'; };
@@ -745,6 +964,8 @@ window.WantedVideoEditor = (D) => {
             h('div', { class: 'hint' }, m && !m.audio ? 'This video has no sound.' : 'Above 100% is louder in the finished video; the preview here cannot play it louder.')),
           h('div', { class: 'wacts' }, h('button', { class: 'btn small', onclick: () => change(() => { p.volume = p.volume === 0 ? 1 : 0; }) }, p.volume === 0 ? 'Unmute' : 'Mute'),
             h('button', { class: 'btn small', onclick: split }, icon('scissors', 14), 'Split here'), h('button', { class: 'btn small', onclick: removeSelected }, icon('trash', 14), 'Delete')));
+      } else if (st.selAu && audioById(st.selAu)) {
+        clip = audioInspector(audioById(st.selAu));
       } else if (st.selOv && overlayById(st.selOv)) {
         clip = overlayInspector(overlayById(st.selOv));
       } else {
@@ -755,7 +976,7 @@ window.WantedVideoEditor = (D) => {
         sel('Shape', FORMATS, st.doc.format, (v) => change(() => { st.doc.format = v; })),
         sel('Quality', [['1080', 'Full (1080)'], ['720', 'Lighter (720)']], st.doc.res, (v) => change(() => { st.doc.res = v; })),
         sel('A clip that is not that shape', FITS, st.doc.fit, (v) => change(() => { st.doc.fit = v; }), 'For example a wide video on a tall screen.'));
-      const chosen = !!(p || (st.selOv && overlayById(st.selOv)));
+      const chosen = !!(p || (st.selOv && overlayById(st.selOv)) || (st.selAu && audioById(st.selAu)));
       fill(inspector,
         ...(chosen ? [clip, video] : [video, clip]),                       // what you chose comes first
         h('div', { class: 've-sect hint' }, 'Coming in the next updates: music and sound effects, voice-over, automatic captions, speed, transitions, filters and an AI helper.'));
@@ -832,6 +1053,7 @@ window.WantedVideoEditor = (D) => {
         } catch (e) { fill(root, h('div', { class: 'page' }, h('div', { class: 'err' }, icon('alert', 22), h('div', {}, e.message)), h('a', { class: 'btn', href: '#/video' }, 'Back to my edits'))); return; }
         loaded = true;
         st.doc.overlays = st.doc.overlays || [];
+        st.doc.audio = st.doc.audio || [];
         nameIn.value = st.doc.name; statusEl.textContent = 'Saved';
         st.sel = st.doc.main[0] ? null : null;
         renderMedia(); renderInspector(); renderTimeline(); renderControls(); showAt(0);
@@ -839,14 +1061,15 @@ window.WantedVideoEditor = (D) => {
         api('GET', '/api/videoeditor/library').then((lib) => { st.lib = lib; renderMedia(); }).catch(() => { st.lib = { clips: [], downloads: [] }; renderMedia(); });
         pollTimer = setInterval(async () => {                              // the preview copy and the strips are made in the background
           if (dead || document.hidden) return;
-          const waiting = Object.values(st.doc.media).some((m) => m.kind !== 'image' && (m.proxy === 'pending' || !m.strip));
+          const waiting = Object.values(st.doc.media).some((m) => (m.kind === 'audio' ? !m.wave && (st.waveTries = (st.waveTries || 0) + 1) < 30 : m.kind !== 'image' && (m.proxy === 'pending' || !m.strip)));
           if (!waiting) return;
           try { const r = await api('GET', '/api/videoeditor/' + eid); if (!dead) mergeMedia(r.doc.media); } catch (e) { /* try again */ }
         }, 2500);
         window.addEventListener('resize', onResize);
       },
       destroy() {
-        dead = true; cancelAnimationFrame(raf); clearInterval(pollTimer); clearTimeout(saveTimer);
+        dead = true; cancelAnimationFrame(raf); clearInterval(pollTimer); clearTimeout(saveTimer); stopAudio(); stopListening();
+        if (rec) { try { rec.recorder.onstop = null; rec.recorder.stop(); rec.stream.getTracks().forEach((t) => t.stop()); } catch (e) { /* closing */ } clearInterval(rec.timer); rec = null; }
         document.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize);
         vids.forEach((v) => { v.pause(); v.removeAttribute('src'); v.load(); }); bgv.pause();
         if (loaded && saveTimer !== null) { try { fetch('/api/videoeditor/' + eid, { method: 'POST', keepalive: true, headers: { 'X-Token': TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify(body()) }); } catch (e) { /* the page is closing */ } }

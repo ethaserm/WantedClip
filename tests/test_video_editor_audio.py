@@ -1,0 +1,177 @@
+"""Music, sound effects and voice-over in the video editor: the document, the mix in the export, and adding sounds through the app."""
+import shutil
+import subprocess
+import time
+
+import numpy as np
+import pytest
+from test_gui import api, video  # noqa: F401  (the app fixtures live in test_gui.py)
+
+from wantedclip import editdoc, editrender
+from wantedclip.media import probe
+
+needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+SR = 8000
+
+
+def tone(path, hz, seconds, volume=0.8):
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency={hz}:duration={seconds}:sample_rate=44100", "-af", f"volume={volume}", str(path)], check=True)
+    return path
+
+
+def silent_doc(tmp_path, seconds=6, speech_hz=None):
+    """A black 6 second video whose own sound is silence (or, with speech_hz, a loud tone that stands for someone talking), and a 440 Hz sound file in the edit."""
+    src = tmp_path / "base.mp4"
+    audio = f"sine=frequency={speech_hz}:duration={seconds}" if speech_hz else f"anullsrc=r=44100:cl=stereo:d={seconds}"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=black:s=320x180:r=30:d={seconds}", "-f", "lavfi", "-i", audio, "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-shortest", str(src)], check=True)
+    doc = editdoc.new_doc("t")
+    info = probe(str(src))
+    doc["media"]["m000001"] = editdoc.media_entry("m000001", "base", src, owned=False, duration=info.duration, width=info.width, height=info.height, fps=info.fps, audio=True)
+    doc["media"]["m000002"] = editdoc.media_entry("m000002", "tone", tone(tmp_path / "tone.wav", 440, 4), owned=True, duration=4, width=0, height=0, fps=0, audio=True, kind="audio")
+    doc["main"] = [editdoc.piece_for(doc, "m000001")]
+    return doc
+
+
+def level(path, hz, t0, t1):
+    """How much of the tone `hz` is in the sound of the video between t0 and t1 seconds (0 when it is silent there)."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-f", "f32le", "-ac", "1", "-ar", str(SR), "-"], capture_output=True, check=True).stdout
+    x = np.frombuffer(raw, np.float32)[int(t0 * SR):int(t1 * SR)]
+    if len(x) < 100:
+        return 0.0
+    x = x * np.hanning(len(x))
+    spec = np.abs(np.fft.rfft(x)) / (len(x) / 4)
+    return float(spec[int(round(hz * len(x) / SR))])
+
+
+# ---------------------------------------------------------------- the document
+
+def test_sounds_are_cleaned_like_everything_else_from_the_browser():
+    doc = editdoc.new_doc("x")
+    doc["media"]["m000001"] = editdoc.media_entry("m000001", "song", "/secret/s.mp3", owned=True, duration=30, width=0, height=0, fps=0, audio=True, kind="audio")
+    doc["media"]["m000002"] = editdoc.media_entry("m000002", "v", "/secret/v.mp4", owned=False, duration=9, width=640, height=360, fps=30, audio=True)
+    raw = [{"media": "m000001", "kind": "sfx", "start": 2, "in": -4, "out": 99, "volume": 9, "fade_in": 99, "fade_out": "x", "duck": True, "id": "a000001", "path": "/etc/passwd"},
+           {"media": "m000001", "kind": "weird", "duck": True, "id": "a000001", "start": -1, "in": 5, "out": 5.01},
+           {"media": "m000002"}, {"media": "nope"}, "junk", {"kind": "music"}]
+    out = editdoc.clean_audio(raw, doc["media"])
+    assert len(out) == 2 and out[0]["id"] == "a000001" and out[1]["id"] != "a000001" and "path" not in out[0]
+    a, b = out
+    assert (a["kind"], a["start"], a["in"], a["out"], a["volume"], a["fade_in"], a["fade_out"], a["duck"]) == ("sfx", 2.0, 0.0, 30.0, 2.0, 10.0, 0.0, False)      # a duck on an effect means nothing
+    assert (b["kind"], b["start"], b["in"], b["duck"]) == ("music", 0.0, 5.0, True) and b["out"] - b["in"] >= editdoc.MIN_LEN - 1e-9 and b["fade_in"] == 0.0
+    assert len(editdoc.clean_audio([{"media": "m000001"}] * 200, doc["media"])) == editdoc.MAX_AUDIO
+    saved = editdoc.clean_doc({"audio": raw}, doc)
+    assert len(saved["audio"]) == 2 and editdoc.clean_doc({"name": "x"}, saved)["audio"] == saved["audio"]                  # a save without sounds keeps them
+    assert "path" not in editdoc.public_doc(saved)["media"]["m000001"] and len(editdoc.public_doc(saved)["audio"]) == 2
+    assert editdoc.piece_for(doc, "m000001") is None and editdoc.clean_main([{"media": "m000001", "in": 0, "out": 1}], doc["media"]) == []       # a sound is not a piece of the video
+    assert editdoc.clean_overlays([{"kind": "image", "media": "m000001"}], doc["media"]) == []                                              # nor a picture
+
+
+# ---------------------------------------------------------------- the mix in the export
+
+@needs_ffmpeg
+def test_a_sound_plays_from_its_start_for_its_length_at_its_volume_with_its_fades(tmp_path):
+    doc = silent_doc(tmp_path)
+    doc["audio"] = editdoc.clean_audio([{"media": "m000002", "kind": "music", "start": 1.0, "in": 0.0, "out": 2.0, "volume": 1.0, "fade_in": 0.0, "fade_out": 0.0},
+                                        {"media": "m000002", "kind": "sfx", "start": 3.5, "in": 0.0, "out": 2.0, "volume": 0.5, "fade_in": 1.0, "fade_out": 0.5}], doc["media"])
+    out = editrender.export(doc, tmp_path / "out" / "r.mp4")
+    info = probe(str(out))
+    assert info.has_audio and abs(info.duration - 6.0) < 0.3
+    unit = 0.8 * 0.125                                                                       # the test tone: a sine of 0.125 at volume 0.8
+    before, music, gap, quiet, loud = (level(out, 440, a, b) for a, b in ((0.1, 0.9), (1.2, 2.8), (3.1, 3.4), (3.6, 3.8), (4.6, 4.9)))
+    assert before < 0.005 and gap < 0.005                                                     # nothing before it starts or between the two
+    assert 0.8 * unit < music < 1.2 * unit                                                    # the first one plays at its own volume from 1 s to 3 s
+    assert 0.003 < quiet < 0.5 * loud and 0.4 * unit < loud < 0.6 * unit                      # the second is at half volume, and fading in at first
+    assert level(out, 440, 5.6, 6.0) < 0.005                                                  # ... and it has finished by the end
+
+
+@needs_ffmpeg
+def test_music_can_be_lowered_while_someone_talks(tmp_path):
+    doc = silent_doc(tmp_path, speech_hz=1000)                                                 # the video's own sound is a loud 1000 Hz tone: "speech"
+    item = {"media": "m000002", "kind": "music", "start": 0.0, "in": 0.0, "out": 4.0, "volume": 1.0}
+    doc["audio"] = editdoc.clean_audio([{**item, "duck": False}], doc["media"])
+    loud = level(editrender.export(doc, tmp_path / "a.mp4"), 440, 1.5, 3.0)
+    doc["audio"] = editdoc.clean_audio([{**item, "duck": True}], doc["media"])
+    ducked = level(editrender.export(doc, tmp_path / "b.mp4"), 440, 1.5, 3.0)
+    assert loud > 0.05 and ducked < loud * 0.5                                                  # pressed down by the speech
+    assert level(tmp_path / "b.mp4", 1000, 1.5, 3.0) > 0.05                                     # the speech itself is still there
+
+
+@needs_ffmpeg
+def test_a_sound_that_is_gone_or_starts_after_the_end_is_skipped_not_fatal(tmp_path):
+    doc = silent_doc(tmp_path)
+    doc["audio"] = editdoc.clean_audio([{"media": "m000002", "start": 30.0}, {"media": "m000002", "start": 1.0, "out": 1.0}], doc["media"])
+    out = editrender.export(doc, tmp_path / "x.mp4")                                           # one starts after the end of the 6 second video
+    assert probe(str(out)).has_audio
+    (tmp_path / "tone.wav").unlink()
+    again = editrender.export(doc, tmp_path / "y.mp4")                                         # the file is gone: the video still comes out
+    assert level(again, 440, 1.5, 2.0) < 0.005
+
+
+# ---------------------------------------------------------------- through the app
+
+def wait_for(fn, seconds=40):
+    end = time.time() + seconds
+    while time.time() < end:
+        got = fn()
+        if got:
+            return got
+        time.sleep(0.3)
+    raise AssertionError("timed out")
+
+
+@needs_ffmpeg
+def test_sounds_come_from_the_music_page_the_effects_uploads_and_a_recording(api, tmp_path):
+    eid = api.call("POST", "/api/videoeditor", {})[1]["doc"]["id"]
+    lib = api.call("GET", "/api/videoeditor/library")[1]
+    assert {s["id"] for s in lib["songs"]} >= {"p-hype", "p-dark", "p-chill"} and any(s["builtin"] for s in lib["songs"])
+    assert {e["name"] for e in lib["sfx"]["library"]} >= {"whoosh", "pop", "airhorn"} and lib["sfx"]["custom"] == []
+    # a built-in effect and a song of the Music page are copied into the edit
+    pop = api.call("POST", f"/api/videoeditor/{eid}/media", {"sfx": "pop"})[1]["media"]
+    assert pop["kind"] == "audio" and pop["duration"] > 0.05 and pop["owned"] is True and pop["name"] == "Pop" and "path" not in pop
+    wait_for(lambda: api.call("GET", f"/api/videoeditor/{eid}")[1]["doc"]["media"][pop["id"]].get("wave"))                  # the drawing of the sound appears
+    wave = api.call("GET", f"/api/videoeditor/{eid}")[1]["doc"]["media"][pop["id"]]["wave"]
+    assert len(wave) >= 20 and max(wave) == 100 and min(wave) >= 0
+    song = api.call("POST", f"/api/videoeditor/{eid}/media", {"song": "p-chill"})[1]["media"]
+    assert song["duration"] > 20 and song["name"] == "Chill"
+    code, data, hdr = api.call("GET", f"/media/edit/{eid}/{pop['id']}?t={api.token}", raw=True)
+    assert code == 200 and "audio" in hdr["Content-Type"] and len(data) > 1000
+    for bad in ({"song": "nope"}, {"sfx": "nope"}, {"sfxc": "missing.wav"}):
+        assert api.call("POST", f"/api/videoeditor/{eid}/media", bad)[0] == 404, bad
+    # an uploaded file, and a recording made by a browser (a webm with no length in it) which is turned into an .m4a whose length is known
+    up = api.call("POST", f"/api/videoeditor/{eid}/upload?name=my%20beat.mp3", tone(tmp_path / "beat.mp3", 300, 3).read_bytes())[1]["media"]
+    assert up["kind"] == "audio" and abs(up["duration"] - 3.0) < 0.2 and up["name"] == "my beat"
+    streamed = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=500:duration=2", "-c:a", "libopus", "-f", "webm", "pipe:1"], capture_output=True, check=True).stdout
+    rec = api.call("POST", f"/api/videoeditor/{eid}/upload?name=voice-over.webm&as=sound", streamed)[1]["media"]
+    assert rec["kind"] == "audio" and abs(rec["duration"] - 2.0) < 0.3
+    folder = api.app.store.root / "edits" / eid / "media"
+    assert not list(folder.glob("up_*")) and len(list(folder.glob("*_sound.*"))) == 4 and list(folder.glob(f"{rec['id']}_sound.m4a"))
+    assert api.call("POST", f"/api/videoeditor/{eid}/upload?name=x.txt&as=sound", b"hello")[0] == 400
+    assert api.call("POST", f"/api/videoeditor/{eid}/upload?name=bad.mp3", b"this is not a sound")[0] == 400
+    # they are put on the timeline, saved, and exported with the video
+    src = tmp_path / "talk.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=320x180:r=30:d=4", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo:d=4", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(src)], check=True)
+    medium = api.call("POST", f"/api/videoeditor/{eid}/media", {"path": str(src)})[1]["media"]
+    doc = api.call("GET", f"/api/videoeditor/{eid}")[1]["doc"]
+    piece = {"media": medium["id"], "in": 0, "out": 4}
+    audio = [{"media": up["id"], "kind": "music", "start": 0.5, "in": 0, "out": 3, "volume": 0.8, "fade_out": 0.5, "duck": True}, {"media": pop["id"], "kind": "sfx", "start": 2.0, "in": 0, "out": 0.2}]
+    saved = api.call("POST", f"/api/videoeditor/{eid}", {"main": [piece], "audio": audio})[1]["doc"]
+    assert [a["kind"] for a in saved["audio"]] == ["music", "sfx"] and saved["audio"][0]["duck"] is True and api.call("GET", f"/api/videoeditor/{eid}")[1]["doc"]["audio"] == saved["audio"]
+    api.call("POST", f"/api/videoeditor/{eid}/export", {})
+    st = wait_for(lambda: (s := api.call("GET", f"/api/videoeditor/{eid}/export")[1])["state"] in ("done", "error") and s)
+    assert st["state"] == "done", st
+    out = tmp_path / "result.mp4"
+    out.write_bytes(api.call("GET", f"/media/edit/{eid}/export?t={api.token}", raw=True)[1])
+    assert level(out, 300, 1.0, 2.0) > 0.04 and level(out, 300, 3.7, 4.0) < 0.01
+    # taking a sound out of the edit takes it off the timeline and deletes its file
+    body = api.call("DELETE", f"/api/videoeditor/{eid}/media/{up['id']}")[1]
+    assert [a["kind"] for a in body["doc"]["audio"]] == ["sfx"] and up["id"] not in body["doc"]["media"] and not list(folder.glob(f"{up['id']}_sound.*"))
+
+
+def test_what_the_screen_offers_for_sounds_is_what_the_server_accepts():
+    import re
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "wantedclip" / "gui" / "static" / "videoeditor.js").read_text(encoding="utf-8")
+    assert tuple(re.findall(r"(\w+): '", re.search(r"const AUDIO_NAMES = \{(.*?)\};", js).group(1))) == editdoc.AUDIO_KINDS
+    assert "as=sound" in js and "/media/music/" in js and "/media/sfx/" in js and "/media/sfxc/" in js                       # the routes the lists listen to and add from
+    assert re.search(r"fade_in: 0, fade_out: kind === 'music'", js) and "Math.min(10," in js and editdoc.FADE_MAX == 10.0

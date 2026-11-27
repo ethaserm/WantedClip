@@ -3,7 +3,8 @@
 An edit is a list of media (the video files and pictures that were added) and a main track: a row of pieces, each piece being a part (in..out, in
 seconds) of one video. The pieces play one after another, like the main track of a phone editor, so there are never gaps. On top of the main track
 sit overlays: your own text, and pictures (a sticker is a picture), each shown for a while (start..end, in seconds of the finished video) at a
-place, with a size, a turn and a way of arriving. Everything that comes from the
+place, with a size, a turn and a way of arriving. Sounds (music, sound effects, a voice-over) sit on audio rows: each plays a part (in..out) of
+one sound file from a start time, with a volume and fades. Everything that comes from the
 browser goes through clean_doc() first: only pieces of media that really exist, only times that fit inside them, only values in range.
 The browser can never name a file: media are added by the server (from a clip of the app, a download, or a file chosen on this computer).
 """
@@ -24,6 +25,10 @@ ID_RE = re.compile(r"[0-9a-f]{8}")
 MEDIA_RE = re.compile(r"m[0-9a-f]{6}")
 PIECE_RE = re.compile(r"c[0-9a-f]{6}")
 OVERLAY_RE = re.compile(r"o[0-9a-f]{6}")
+AUDIO_RE = re.compile(r"a[0-9a-f]{6}")
+AUDIO_KINDS = ("music", "sfx", "voice")
+MAX_AUDIO = 60
+FADE_MAX = 10.0                                    # longest fade in or out, seconds
 HEX_RE = re.compile(r"#[0-9a-fA-F]{6}")
 MAX_OVERLAYS = 80
 MAX_TEXT = 200
@@ -44,7 +49,7 @@ def _name(text, default: str = "New video") -> str:
 def new_doc(name: str = "New video", eid: str | None = None, now: float | None = None) -> dict:
     now = time.time() if now is None else now
     return {"v": 1, "id": eid or new_id(), "name": _name(name), "created": now, "updated": now,
-            "format": "vertical", "res": "1080", "fit": "blur", "media": {}, "main": [], "overlays": []}
+            "format": "vertical", "res": "1080", "fit": "blur", "media": {}, "main": [], "overlays": [], "audio": []}
 
 
 def new_media_id(doc: dict) -> str:
@@ -57,7 +62,7 @@ def new_media_id(doc: dict) -> str:
 def media_entry(mid: str, name: str, path: str, *, owned: bool, duration: float, width: int, height: int, fps: float, audio: bool, play: str = "", proxy: str = "",
                 kind: str = "video") -> dict:
     """What the doc keeps about one added video or picture. path is on this computer (never sent to the browser); play is a browser-friendly copy made for the preview."""
-    return {"id": mid, "name": _name(name, "video")[:80], "kind": "image" if kind == "image" else "video", "path": str(path), "owned": bool(owned),
+    return {"id": mid, "name": _name(name, "video")[:80], "kind": kind if kind in ("image", "audio") else "video", "path": str(path), "owned": bool(owned),
             "duration": round(max(0.0, float(duration)), 3), "w": int(width), "h": int(height), "fps": round(float(fps), 3) if 1 <= float(fps) <= 240 else 30.0,
             "audio": bool(audio), "play": play, "proxy": proxy}
 
@@ -145,6 +150,28 @@ def clean_overlays(raw, media: dict) -> list[dict]:
     return out
 
 
+def clean_audio(raw, media: dict) -> list[dict]:
+    """The sounds from the browser: only sound files that are in the edit, a part inside the file, a volume from 0 to 200%, fades that fit."""
+    out: list[dict] = []
+    seen: set = set()
+    for a in (raw if isinstance(raw, list) else [])[:MAX_AUDIO]:
+        if not isinstance(a, dict):
+            continue
+        m = media.get(a.get("media")) if isinstance(a.get("media"), str) else None
+        if not m or kind_of(m) != "audio" or m["duration"] < MIN_LEN:
+            continue
+        lo = _num(a.get("in"), 0.0, m["duration"] - MIN_LEN, 0.0)
+        hi = _num(a.get("out"), lo + MIN_LEN, m["duration"], m["duration"])
+        length = hi - lo
+        aid = a["id"] if isinstance(a.get("id"), str) and AUDIO_RE.fullmatch(a["id"]) and a["id"] not in seen else "a" + secrets.token_hex(3)
+        seen.add(aid)
+        kind = a["kind"] if a.get("kind") in AUDIO_KINDS else "music"
+        out.append({"id": aid, "kind": kind, "media": m["id"], "start": round(_num(a.get("start"), 0.0, 21600.0, 0.0), 3), "in": round(lo, 3), "out": round(hi, 3),
+                    "volume": round(_num(a.get("volume"), 0.0, 2.0, 1.0), 2), "fade_in": round(_num(a.get("fade_in"), 0.0, min(FADE_MAX, length / 2), 0.0), 2),
+                    "fade_out": round(_num(a.get("fade_out"), 0.0, min(FADE_MAX, length / 2), 0.0), 2), "duck": bool(a.get("duck")) if kind == "music" else False})
+    return out
+
+
 def clean_doc(raw, old: dict, now: float | None = None) -> dict:
     """The saved doc with the browser's changes on top. Media, ids and dates always stay as they were."""
     raw = raw if isinstance(raw, dict) else {}
@@ -160,6 +187,7 @@ def clean_doc(raw, old: dict, now: float | None = None) -> dict:
     if "main" in raw:
         doc["main"] = clean_main(raw["main"], old["media"])
     doc["overlays"] = clean_overlays(raw["overlays"], old["media"]) if "overlays" in raw else clean_overlays(old.get("overlays"), old["media"])
+    doc["audio"] = clean_audio(raw["audio"], old["media"]) if "audio" in raw else clean_audio(old.get("audio"), old["media"])
     doc["updated"] = time.time() if now is None else now
     return doc
 
@@ -174,12 +202,12 @@ def duration(doc: dict) -> float:
 
 def public_media(m: dict) -> dict:
     """A medium as the browser sees it: no file path on this computer."""
-    return {**{k: m[k] for k in ("id", "name", "owned", "duration", "w", "h", "fps", "audio", "proxy", "strip") if k in m}, "kind": kind_of(m)}
+    return {**{k: m[k] for k in ("id", "name", "owned", "duration", "w", "h", "fps", "audio", "proxy", "strip", "wave") if k in m}, "kind": kind_of(m)}
 
 
 def public_doc(doc: dict) -> dict:
     return {"id": doc["id"], "name": doc["name"], "created": doc["created"], "updated": doc["updated"], "format": doc["format"], "res": doc["res"], "fit": doc["fit"],
-            "media": {k: public_media(m) for k, m in doc["media"].items()}, "main": doc["main"], "overlays": doc.get("overlays", []), "duration": duration(doc)}
+            "media": {k: public_media(m) for k, m in doc["media"].items()}, "main": doc["main"], "overlays": doc.get("overlays", []), "audio": doc.get("audio", []), "duration": duration(doc)}
 
 
 def summary(doc: dict) -> dict:

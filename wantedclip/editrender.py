@@ -5,6 +5,9 @@ canvas (blurred sides, cut to fill, or black bars; nothing at all when it alread
 A piece of a video that has no sound gets silence of the same length, so the sound never drifts away from the picture.
 Then the overlays go on: pictures and stickers with ffmpeg's overlay filter (each one an input that is a looping picture, shown only between its start
 and end), and the text as a subtitle file burned in last, so text is always on top.
+The sounds (music, effects, voice-over) are mixed with the sound of the clips the way the clips' own export does it: every sound is cut to its part,
+given its volume and fades, moved to its start time and padded to the length of the video, so none ends early (when one ends, amix turns the others
+up); music that is set to duck is lowered by the speech with sidechaincompress; amix halves what it mixes, so volume=N puts that back.
 """
 from __future__ import annotations
 
@@ -85,6 +88,19 @@ def _picture_filters(n: int, k: int, o: dict, size: tuple[int, int], prev: str) 
             out)
 
 
+def _sound_filters(n: int, k: int, a: dict, total: float) -> str:
+    """The filters that turn sound item `a` (input n) into [t<k>]: cut to its part, volume, fades, moved to its start, as long as the video."""
+    length = float(a["out"]) - float(a["in"])
+    ms = int(round(float(a["start"]) * 1000))
+    steps = [f"atrim=start={a['in']:.3f}:end={a['out']:.3f}", "asetpts=PTS-STARTPTS", "aresample=48000", "aformat=sample_fmts=fltp:channel_layouts=stereo", f"volume={float(a.get('volume', 1.0)):g}"]
+    if float(a.get("fade_in") or 0) > 0:
+        steps.append(f"afade=t=in:st=0:d={float(a['fade_in']):.3f}")
+    if float(a.get("fade_out") or 0) > 0:
+        steps.append(f"afade=t=out:st={max(0.0, length - float(a['fade_out'])):.3f}:d={float(a['fade_out']):.3f}")
+    steps += [f"adelay={ms}|{ms}", "apad", f"atrim=0:{total:.3f}", "asetpts=PTS-STARTPTS"]
+    return f"[{n}:a:0]" + ",".join(steps) + f"[t{k}]"
+
+
 def build(doc: dict, out_path, ass_name: str | None = None) -> tuple[list[str], float, str]:
     """(the ffmpeg command, the length of the result in seconds, the filter graph). Raises ExportError when there is nothing to export.
     ass_name: the subtitle file (in ffmpeg's working folder) that holds the text overlays; None leaves the text out."""
@@ -114,8 +130,27 @@ def build(doc: dict, out_path, ass_name: str | None = None) -> tuple[list[str], 
         parts += filters
     if label != "v":
         parts.append(f"[{label}]ass='{ass_name}'[v]" if ass_name else f"[{label}]null[v]")
+    sounds = [a for a in doc.get("audio") or [] if kind_of(doc["media"].get(a.get("media"))) == "audio" and Path(doc["media"][a["media"]]["path"]).is_file()
+              and float(a["start"]) < total - 0.01]
+    audio_out = "a"
+    if sounds:
+        first = len(pieces) + len(pictures)
+        ducked = [k for k, a in enumerate(sounds) if a.get("duck")]
+        for k, a in enumerate(sounds):
+            cmd += ["-i", str(Path(doc["media"][a["media"]]["path"]).resolve())]
+            parts.append(_sound_filters(first + k, k, a, total))
+        base = "a"
+        if ducked:                                                           # the speech is kept as it is and also used to press the music down
+            parts.append(f"[a]asplit={1 + len(ducked)}[am]" + "".join(f"[key{k}]" for k in ducked))
+            base = "am"
+            for k in ducked:
+                parts.append(f"[t{k}][key{k}]sidechaincompress=threshold=0.02:ratio=14:attack=10:release=300[d{k}]")
+        mix = "".join([f"[{base}]"] + [f"[d{k}]" if k in ducked else f"[t{k}]" for k in range(len(sounds))])
+        n = 1 + len(sounds)
+        parts.append(f"{mix}amix=inputs={n}:duration=first:dropout_transition=0,volume={n},alimiter=limit=0.95[aout]")
+        audio_out = "aout"
     graph = ";".join(parts)
-    tail = ["-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", str(FPS),
+    tail = ["-map", "[v]", "-map", f"[{audio_out}]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", str(FPS),
             "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", str(out_path)]
     return cmd + ["-filter_complex", graph] + tail, total, graph
 

@@ -44,7 +44,7 @@ from ..preview import render_preview
 from .. import preview as preview_mod
 from .. import notes, ytupload
 from . import musicfetch
-from .edits import Edits, EditError, IMAGE_EXT as EDIT_IMAGE_EXT, VIDEO_EXT as EDIT_VIDEO_EXT
+from .edits import AUDIO_EXT as EDIT_AUDIO_EXT, Edits, EditError, IMAGE_EXT as EDIT_IMAGE_EXT, MAX_AUDIO_BYTES, VIDEO_EXT as EDIT_VIDEO_EXT
 from .. import updater as updater_mod
 from ..posttext import PLATFORMS, clean_description, clean_hashtags, clean_tags, clean_title, rule_based_post, write_post_text_with_fallbacks, FALLBACK_MODELS
 from ..titles import clip_text, make_hook, make_title, polish_text
@@ -1893,7 +1893,9 @@ class Handler(BaseHTTPRequestHandler):
                                   "seconds": round(float(c["end"]) - float(c["start"]), 1), "made": float(c.get("made") or p.get("created") or 0)})
         clips.sort(key=lambda r: -r["made"])
         downloads = [{"id": it["id"], "title": it.get("title") or it["id"], "size": it.get("size", 0)} for it in self.app.fetcher.items() if it["status"] == "done" and it["file"]]
-        self._json({"clips": clips[:300], "downloads": downloads[:100]})
+        library = [{"id": x["id"], "name": x.get("name") or x["id"], "about": x.get("about", ""), "builtin": bool(x.get("builtin")), "seconds": x.get("duration")} for x in songs(store.brand())]
+        effects = {"library": [{"name": k, "label": v} for k, v in sfx_mod.LIBRARY.items()], "custom": self._sfx_custom()}
+        self._json({"clips": clips[:300], "downloads": downloads[:100], "songs": library, "sfx": effects})
 
     def _ve_add_from(self, eid: str, body: dict) -> dict:
         """Add a video to the edit from what the browser asked for: a clip of the app, a finished download, or a file on this computer. Returns the medium."""
@@ -1919,6 +1921,24 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(404, "That download isn't finished or the file is gone.")
             it = self.app.fetcher.get(str(body["download"])) or {}
             return self._ve(ed.add_media, eid, f, it.get("title") or f.stem, owned=False)
+        if body.get("song"):
+            found = next((x for x in songs(store.brand()) if x["id"] == str(body["song"])), None)
+            f = song_file(store.brand_dir, found)
+            if not found or not f or not f.is_file():
+                raise ApiError(404, "No such song.")
+            return self._ve(ed.add_audio, eid, f, found.get("name") or "Song")
+        if body.get("sfx") or body.get("sfxc"):
+            if body.get("sfx"):
+                name = str(body["sfx"])
+                if name not in sfx_mod.LIBRARY:
+                    raise ApiError(404, "No such sound.")
+                f, label = sfx_mod.ensure(self._sfx_dirs()[0], name), name.capitalize()
+            else:
+                f = self._sfx_dirs()[1] / sfx_mod.custom_name(str(body["sfxc"]))
+                label = Path(f.name).stem
+                if not f.is_file():
+                    raise ApiError(404, "No such sound.")
+            return self._ve(ed.add_audio, eid, f, label)
         if body.get("path"):
             if self.app.public:
                 raise ApiError(501, "Adding a file from the computer is only available in the version on your own computer.")
@@ -1969,15 +1989,22 @@ class Handler(BaseHTTPRequestHandler):
         ed = self._edits()
         self._ve(ed.get, eid)
         name = re.sub(r"[^\w.\- ]+", "_", (qs.get("name") or ["video"])[0])[-120:] or "video"
-        picture = Path(name).suffix.lower() in EDIT_IMAGE_EXT
-        if not picture and Path(name).suffix.lower() not in EDIT_VIDEO_EXT:
-            raise ApiError(400, "Use a video (mp4, mov, mkv, webm...) or a picture (png, jpg, webp).")
+        ext = Path(name).suffix.lower()
+        picture = ext in EDIT_IMAGE_EXT
+        sound = not picture and ((qs.get("as") or [""])[0] == "sound" or (ext in EDIT_AUDIO_EXT and ext not in EDIT_VIDEO_EXT))      # a recording made by the browser is a .webm that is only sound
+        if sound and ext not in EDIT_AUDIO_EXT:
+            raise ApiError(400, "Use a sound file (mp3, wav, m4a, ogg, flac...).")
+        if not picture and not sound and ext not in EDIT_VIDEO_EXT:
+            raise ApiError(400, "Use a video (mp4, mov, mkv, webm...), a picture (png, jpg, webp) or a sound (mp3, wav, m4a...).")
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0:
             raise ApiError(400, "Empty upload.")
         if picture and length > 30 * 1024 * 1024:
             self.close_connection = True
             raise ApiError(413, "That picture is too big (the limit is 30 MB).")
+        if sound and length > MAX_AUDIO_BYTES:
+            self.close_connection = True
+            raise ApiError(413, f"That sound is too big (the limit is {MAX_AUDIO_BYTES // (1024 * 1024)} MB).")
         if self.app.max_upload and length > self.app.max_upload:
             self.close_connection = True
             raise ApiError(413, "That file is too big.")
@@ -1998,6 +2025,8 @@ class Handler(BaseHTTPRequestHandler):
             if picture:
                 medium = self._ve(ed.add_image, eid, dest, Path(name).stem)
                 dest.unlink(missing_ok=True)                              # the picture was kept as a png of its own
+            elif sound:
+                medium = self._ve(ed.add_audio, eid, dest, Path(name).stem, move=True)        # the sound is kept in the edit's folder as it is, or as an .m4a
             else:
                 medium = self._ve(ed.add_media, eid, dest, Path(name).stem, owned=True)
         except ApiError:

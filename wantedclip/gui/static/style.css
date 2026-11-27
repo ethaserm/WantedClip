@@ -654,3 +654,14 @@ html[data-disguise] .style-chip.on,html[data-disguise] .seg-b.on,html[data-disgu
 .ve-colorrow input[type=color]:disabled{opacity:.35}
 .ve-check{display:flex;align-items:center;gap:8px;font-size:13px;margin:6px 0;cursor:pointer}
 .ve-inspector textarea.multi{width:100%;resize:vertical}
+
+/* the video editor: sounds */
+.ve-au{position:absolute;top:2px;bottom:2px;border-radius:6px;overflow:hidden;color:#fff;cursor:grab;touch-action:none;user-select:none;border:2px solid transparent}
+.ve-au.music{background:#2f6fe4}
+.ve-au.sfx{background:#e08a1a}
+.ve-au.voice{background:#c83a6a}
+.ve-au.sel{border-color:var(--accent)}
+.ve-wave{position:absolute;left:0;top:50%;transform:translateY(-50%);width:100%;height:22px;pointer-events:none}
+.ve-auname{position:absolute;left:10px;top:1px;right:6px;font-size:10px;text-shadow:0 1px 2px rgba(0,0,0,.7);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.ve-au:hover .ve-grip,.ve-au.sel .ve-grip{background:rgba(255,255,255,.55)}
+.ve-listen.on{background:var(--accent);border-color:var(--accent);color:#fff}

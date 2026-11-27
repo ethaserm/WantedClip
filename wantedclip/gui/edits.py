@@ -25,6 +25,9 @@ PLAY_AUDIO = ("aac", "mp3", "opus", "vorbis")
 VIDEO_EXT = (".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".flv", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".3gp")
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".bmp")           # pictures and stickers
 MAX_PICTURE = 2000                                                  # the longest side kept, pixels
+AUDIO_EXT = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac", ".webm", ".wma", ".mka")
+PLAY_AUDIO_EXT = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac")      # sound files a browser plays as they are
+MAX_AUDIO_BYTES = 80 * 1024 * 1024
 STRIP_H = 64
 MAX_EDITS = 200
 
@@ -69,6 +72,38 @@ def make_strip(src, duration: float, dest) -> dict | None:
         return None
     Path(dest).write_bytes(jpg.tobytes())
     return {"n": n, "w": int(w), "h": STRIP_H}
+
+
+def audio_seconds(path) -> float:
+    """How long a sound file plays, read by ffmpeg (0 when it can't tell, which a recording made by a browser often can't)."""
+    info = _ffmpeg_info(path)
+    return float(info["duration"]) if info and info.get("has_audio") and info.get("duration") else 0.0
+
+
+def make_sound_copy(src, dest) -> bool:
+    """The sound of a file as a plain aac in an .m4a that every browser plays and whose length is known. True on success."""
+    dest = Path(dest)
+    tmp = dest.with_name(dest.stem + ".part.m4a")
+    r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-nostdin", "-i", str(src), "-vn", "-c:a", "aac", "-b:a", "160k", str(tmp)], capture_output=True, text=True, errors="replace")
+    if r.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+        tmp.unlink(missing_ok=True)
+        return False
+    tmp.replace(dest)
+    return True
+
+
+def make_wave(path, duration: float) -> list[int] | None:
+    """The loudness of a sound along its length as small whole numbers 0..100 (about 20 a second), for drawing it on the timeline."""
+    import numpy as np
+    r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-vn", "-ac", "1", "-ar", "4000", "-f", "s16le", "-"], capture_output=True, timeout=300)
+    data = np.frombuffer(r.stdout[: len(r.stdout) // 2 * 2], np.int16).astype(np.float32) / 32768.0 if r.stdout else np.zeros(0, np.float32)
+    if not len(data):
+        return None
+    n = int(max(20, min(4000, duration * 20)))
+    edges = np.linspace(0, len(data), n + 1).astype(int)
+    peaks = np.array([np.abs(data[a:b]).max() if b > a else 0.0 for a, b in zip(edges[:-1], edges[1:])])
+    top = float(peaks.max()) or 1.0
+    return [int(round(v / top * 100)) for v in peaks]
 
 
 def make_play_copy(src, dest, height: int = 540) -> bool:
@@ -219,6 +254,49 @@ class Edits:
         self._change(eid, add)
         return made
 
+    def add_audio(self, eid: str, src, name: str, *, move: bool = False) -> dict:
+        """Add a sound (a song, an effect, an upload, a voice-over) to the edit. It is kept in the edit's own folder (so changing the Music page later never
+        breaks an edit); a file a browser can't play, or one whose length is unknown (a recording), is turned into an .m4a first. Returns the medium."""
+        src = Path(src)
+        if not src.is_file():
+            raise EditError("That sound was not found.")
+        ext = src.suffix.lower()
+        if ext not in AUDIO_EXT:
+            raise EditError("Use a sound file (mp3, wav, m4a, ogg, flac...).")
+        folder = self.dir(eid) / "media"
+        folder.mkdir(parents=True, exist_ok=True)
+        made: dict = {}
+
+        def add(doc):
+            mid = editdoc.new_media_id(doc)
+            dest = folder / f"{mid}_sound{ext if ext in PLAY_AUDIO_EXT else '.m4a'}"
+            seconds = audio_seconds(src) if ext in PLAY_AUDIO_EXT else 0.0
+            if ext in PLAY_AUDIO_EXT and seconds > 0:
+                (shutil.move if move else shutil.copy2)(str(src), str(dest))
+            else:
+                if not make_sound_copy(src, dest):
+                    raise EditError("That doesn't look like a sound the app can read.")
+                if move:
+                    src.unlink(missing_ok=True)
+                seconds = audio_seconds(dest)
+            if seconds <= 0:
+                dest.unlink(missing_ok=True)
+                raise EditError("That sound has no length the app can read.")
+            doc["media"][mid] = editdoc.media_entry(mid, name or src.stem, str(dest), owned=True, duration=seconds, width=0, height=0, fps=0, audio=True, kind="audio")
+            made.update(doc["media"][mid])
+        self._change(eid, add)
+        threading.Thread(target=self._wave, args=(eid, made["id"]), daemon=True).start()
+        return made
+
+    def _wave(self, eid: str, mid: str) -> None:
+        try:
+            m = self.get(eid)["media"].get(mid)
+            got = make_wave(m["path"], m["duration"]) if m else None
+            if got:
+                self._change(eid, lambda d: d["media"][mid].update(wave=got) if mid in d["media"] else None)
+        except (EditError, OSError, subprocess.SubprocessError, ValueError):
+            pass                                                              # the drawing of the sound is nice to have
+
     def _prepare(self, eid: str, mid: str) -> None:
         """In the background: a preview copy when a browser can't play the original, then the strip of small pictures."""
         try:
@@ -251,6 +329,7 @@ class Edits:
                 removed.update(m)
             doc["main"] = [p for p in doc["main"] if p["media"] != mid]
             doc["overlays"] = [o for o in doc.get("overlays", []) if o.get("media") != mid]
+            doc["audio"] = [a for a in doc.get("audio", []) if a.get("media") != mid]
         doc = self._change(eid, drop)
         if removed:
             folder = self.dir(eid) / "media"
@@ -289,7 +368,7 @@ class Edits:
         folder = self.dir(eid) / "media"
         folder.mkdir(parents=True, exist_ok=True)
         ext = Path(name).suffix.lower()
-        dest = folder / f"up_{int(time.time() * 1000)}{ext if ext in VIDEO_EXT + IMAGE_EXT else '.mp4'}"
+        dest = folder / f"up_{int(time.time() * 1000)}{ext if ext in VIDEO_EXT + IMAGE_EXT + AUDIO_EXT else '.mp4'}"
         with open(dest, "wb") as fh:
             read_into(fh)
         return dest
