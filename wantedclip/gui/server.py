@@ -244,6 +244,8 @@ class App:
             c = dict(c)
             camp = campaigns.effective(c, exp, items)
             c["stale"] = bool(c.get("render") == "done" and c.get("rendered_with") != render_signature(c, exp, brand, screen_title(exp, p.get("title", "")), mark, camp))
+            if p.get("edit"):
+                c["stale"] = False                                          # made in the video editor: there is no original to export it from again
             c.pop("rendered_with", None)
             c["campaign_id"] = camp["id"] if camp else ""                  # the campaign it is really in ("" = not a campaign clip)
             if camp:
@@ -1671,9 +1673,9 @@ class Handler(BaseHTTPRequestHandler):
         from ..titles import video_label
         rows = []
         for p in self.app.store.all():
-            if not p.get("stream"):
+            if not (p.get("stream") or p.get("edit")):                      # clips of streams, and videos you made in the video editor
                 continue
-            streamer = video_label(p.get("title", "")) or p.get("title", "")
+            streamer = "Video editor" if p.get("edit") else (video_label(p.get("title", "")) or p.get("title", ""))
             for i, c in enumerate(p.get("clips", [])):
                 ready = c.get("render") == "done" and bool(c.get("file"))
                 rows.append({"pid": p["id"], "idx": i, "uid": c.get("uid"), "title": c.get("title", ""), "hook": c.get("hook", ""),
@@ -2114,6 +2116,43 @@ class Handler(BaseHTTPRequestHandler):
     def h_ve_export_file(self, qs, eid):
         f = self._ve(self._edits().export_file, eid)
         self._send_file(f, "video/mp4", download=f.name if (qs.get("dl") or [""])[0] == "1" else None, cache="no-store")
+
+    def h_ve_send(self, qs, eid):
+        """Put the finished video of an edit among your own clips: a project with one clip that is already exported, so it shows on the Clips page and can be
+        posted, named, put in a campaign and uploaded like any other clip. Sending again before it was posted updates the same clip."""
+        ed = self._edits()
+        doc = self._ve(ed.get, eid)
+        f = self._ve(ed.export_file, eid)                                  # "has not been exported yet" when there is no finished video
+        store = self.app.store
+        try:
+            seconds = round(float(media.probe(str(f)).duration), 2)
+        except (RuntimeError, ValueError, OSError):
+            seconds = round(float(editdoc.duration(doc)), 2)
+        name = (doc.get("name") or "My edit")[:120]
+        pid = (doc.get("sent") or {}).get("pid") or ""
+        p = store.get(pid) if pid else None
+        again = bool(p and p.get("edit") and p.get("clips") and not p["clips"][0].get("youtube"))                  # not on YouTube yet: the same clip gets the newest video
+        if not again:
+            s = clean_options({}, store.settings())
+            p = store.create(title=name, source=None, url=None, settings=s, export=export_from(s))
+            pid = p["id"]
+        folder = store.dir(pid)
+        shutil.copy2(f, folder / "clip_01.mp4")
+        caps = (doc.get("captions") or {}) if (doc.get("captions") or {}).get("lines") else {}
+        from .. import editcaptions
+        words = editcaptions.all_words(caps) if caps else []
+        (folder / "transcript.json").write_text(json.dumps({"language": "", "duration": seconds, "model": "", "words": words}, ensure_ascii=False), encoding="utf-8")        # what is said, so the post text can be written from it
+
+        def apply(q):
+            q["title"], q["duration"], q["status"], q["stage"], q["progress"], q["message"], q["edit"] = name, seconds, "ready", "done", 1.0, "", {"id": eid}
+            if again:
+                q["clips"][0].update(end=seconds, title=name, render="done", pct=1.0, file="clip_01.mp4", error="", made=time.time())
+            else:
+                q["clips"] = [{"start": 0.0, "end": seconds, "score": 100.0, "title": name, "hook": "", "reason": "Made by you in the video editor", "scores": {}, "scorer": "edit", "render": "done",
+                               "pct": 1.0, "file": "clip_01.mp4", "layout": None, "error": "", "uid": 1, "made": time.time()}]
+        store.update(pid, apply)
+        ed.remember_sent(eid, pid)
+        self._json({"pid": pid, "idx": 0, "title": name, "again": again}, 201)
 
     def h_ve_open_folder(self, qs, eid):
         ed = self._edits()
@@ -2904,11 +2943,13 @@ class Handler(BaseHTTPRequestHandler):
     def h_media_thumb(self, qs, pid):
         p = self._project(pid)
         s = _clock((qs.get("s") or ["0"])[0])
-        src = p.get("source")
+        src, at = p.get("source"), s + 1.0
+        if p.get("edit") and p.get("clips"):                               # made in the video editor: there is no original, the picture comes from the video itself
+            src, at = str(self.app.store.dir(pid) / (p["clips"][0].get("file") or "-")), min(s + 1.0, max(0.0, float(p["clips"][0]["end"]) / 2))
         if not src or not Path(src).is_file():
             raise ApiError(404, "No thumbnail.")
         f = self.app.store.dir(pid) / "thumbs" / f"{int(s * 10)}.jpg"
-        if not f.exists() and not make_thumb(src, s + 1.0, f):
+        if not f.exists() and not make_thumb(src, at, f):
             raise ApiError(404, "No thumbnail.")
         self._send_file(f, "image/jpeg", cache="private, max-age=3600")
 
@@ -2963,6 +3004,7 @@ ROUTES = [
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/export"), Handler.h_ve_export_start),
     ("GET", re.compile(r"/api/videoeditor/([0-9a-f]{8})/export"), Handler.h_ve_export_status),
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/export/cancel"), Handler.h_ve_export_cancel),
+    ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/send"), Handler.h_ve_send),
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/open-folder"), Handler.h_ve_open_folder),
     ("GET", re.compile(r"/media/edit/([0-9a-f]{8})/export"), Handler.h_ve_export_file),
     ("GET", re.compile(r"/media/edit/([0-9a-f]{8})/(m[0-9a-f]{6})/strip"), Handler.h_ve_strip),

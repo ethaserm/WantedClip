@@ -1214,7 +1214,7 @@ window.WantedVideoEditor = (D) => {
       const chosen = !!(p || (st.selOv && overlayById(st.selOv)) || (st.selAu && audioById(st.selAu)) || (st.selCap && capLine(st.selCap)));
       fill(inspector,
         ...(chosen ? [clip, video] : [video, clip]),                       // what you chose comes first
-        h('div', { class: 've-sect hint' }, 'Coming in the next update: sending a finished edit to your Clips page and to YouTube.'));
+        h('div', { class: 've-sect hint' }, 'When you export, you can also add the finished video to your Clips or post it to YouTube as Private.'));
     }
 
     /* --- the AI helper: say what you want, the app checks the operations the AI suggests, and they are done as one change that Undo takes back */
@@ -1387,7 +1387,28 @@ window.WantedVideoEditor = (D) => {
           if (s.state === 'done') {
             const extra = (s.message || '').replace(/^Done\.\s*/, '');
             msg.textContent = 'Done. Your video is ready.' + (s.saved_to ? ` A copy was also saved in ${s.saved_to}.` : '') + (extra && !/^Exported, but/.test(s.message) ? ' ' + extra : '');
+            const sendOut = async (btn, post) => {                         // put the finished video among your clips, and maybe on YouTube as Private
+              btn.disabled = true;
+              try {
+                const r = await api('POST', `/api/videoeditor/${eid}/send`, {});
+                let line = r.again ? 'Your clips have the newest video now.' : 'It is in your clips now.', queued = false;
+                if (post) {
+                  const yt = await api('GET', '/api/youtube');
+                  if (!yt.connected) line += ' To post it, connect your YouTube channel first (Settings, then YouTube channel).';
+                  else {
+                    const res = await api('POST', `/api/projects/${r.pid}/youtube`, { items: [{ idx: r.idx }], privacy: 'private' });
+                    queued = !!res.queued;
+                    line = queued ? 'Uploading to YouTube as Private. It shows under Posted on the Clips page when it is there.' : ((res.skipped || []).map((x) => x.reason).join(' ') || line);
+                  }
+                }
+                msg.textContent = line;
+                fill(acts, h('a', { class: 'btn primary small', href: '#/clips', onclick: () => m.close() }, icon('layers', 14), 'Open my Clips'),
+                  h('a', { class: 'btn small', href: '#/p/' + r.pid, onclick: () => m.close() }, 'Open it in Projects'), h('button', { class: 'btn small ghost', onclick: () => m.close() }, 'Close'));
+              } catch (e) { toast(e.message, true); btn.disabled = false; }
+            };
             fill(acts, h('a', { class: 'btn primary small', href: mediaUrl(`/media/edit/${eid}/export`, { dl: 1 }), download: '' }, icon('download', 14), 'Save the video'),
+              h('button', { class: 'btn small', title: 'Puts it on your Clips page, where you can name it, put it in a campaign and post it like your other clips', onclick: (ev) => sendOut(ev.currentTarget, false) }, icon('layers', 14), 'Add to my Clips'),
+              h('button', { class: 'btn small', title: 'Adds it to your Clips and uploads it to your YouTube channel as Private, so you can check it first', onclick: (ev) => sendOut(ev.currentTarget, true) }, icon('upload', 14), 'Post to YouTube (private)'),
               h('button', { class: 'btn small', onclick: () => api('POST', `/api/videoeditor/${eid}/open-folder`, {}).catch((e) => toast(e.message, true)) }, icon('folder', 14), 'Show in folder'),
               h('button', { class: 'btn small ghost', onclick: () => m.close() }, 'Close'));
           } else {

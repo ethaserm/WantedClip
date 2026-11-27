@@ -421,6 +421,10 @@ class Edits:
         threading.Thread(target=run, daemon=True).start()
         return self.captions_status(eid)
 
+    def remember_sent(self, eid: str, pid: str) -> None:
+        """Note which project got this edit's finished video, so sending again updates it instead of making a second one."""
+        self._change(eid, lambda d: d.update(sent={"pid": pid}))
+
     # -- export
     def export_status(self, eid: str) -> dict:
         job = self.jobs.get(eid)
