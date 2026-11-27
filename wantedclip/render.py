@@ -12,7 +12,7 @@ from .brand import apply_logo, prepare_logo, resolve_brand
 from . import watermark
 from .captions import DEFAULT_HOOK_STYLE, build_ass
 from .highlights import Clip
-from .media import VideoInfo
+from .media import VideoInfo, grab_frame
 from .reframe import FaceDetector, plan_reframe
 from .tighten import caption_timeline
 from .zoom import zoom_curve
@@ -355,12 +355,31 @@ def layout_look(mode: str, design: dict | None) -> tuple[dict | None, bool]:
     return look, True
 
 
+def true_size(src: str, info: VideoInfo, t: float, log=print) -> VideoInfo:
+    """The size the pictures of this recording really have at time t.
+
+    The size in `info` was read once, from the start of the file. A recording that changes size part-way through (a stream that switches quality
+    while it is being recorded) then has pictures of another size where the clip is, and reading them as the old size tears the picture into
+    stripes and copies. So look at a real picture at the clip's start and believe that."""
+    got = grab_frame(src, t)
+    img = cv2.imdecode(np.frombuffer(got, np.uint8), cv2.IMREAD_COLOR) if got else None
+    if img is None:
+        return info
+    h, w = img.shape[:2]
+    if (w, h) == (info.width, info.height) or min(w, h) < 16:
+        return info
+    log(f"    the picture of this recording is {w}x{h} here (it was {info.width}x{info.height} at the start): using {w}x{h}")
+    from dataclasses import replace
+    return replace(info, width=w, height=h)
+
+
 def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_path: Path,
                 work: Path, opts: RenderOptions, detector: FaceDetector | None, name: str,
                 log=print, on_progress=None) -> Rendered:
     """Render one clip to out_path. Returns the layout that was used and how much tightening removed."""
     out_w, out_h = opts.size
     src = str(Path(src).resolve())   # the encoder runs inside the work folder, so a relative path would break
+    info = true_size(src, info, clip.start, log)             # the size of the pictures where this clip is (a recording can change size part-way)
     full_dur = clip.end - clip.start
     fps = 30 if info.fps >= 29 else max(1, int(round(info.fps)))
 
@@ -446,7 +465,7 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
             for (first, count), (a, _b) in zip(spans, pieces):
                 decoder = subprocess.Popen(
                     ["ffmpeg", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{count / fps + 0.5 / fps:.3f}", "-i", src,
-                     "-an", "-vf", f"fps={fps}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
+                     "-an", "-vf", f"fps={fps},scale={info.width}:{info.height}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],      # always this size, even if the recording changes size inside the clip
                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=frame_bytes)
                 try:
                     for j in range(count):
