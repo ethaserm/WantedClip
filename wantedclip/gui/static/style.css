@@ -665,3 +665,17 @@ html[data-disguise] .style-chip.on,html[data-disguise] .seg-b.on,html[data-disgu
 .ve-auname{position:absolute;left:10px;top:1px;right:6px;font-size:10px;text-shadow:0 1px 2px rgba(0,0,0,.7);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .ve-au:hover .ve-grip,.ve-au.sel .ve-grip{background:rgba(255,255,255,.55)}
 .ve-listen.on{background:var(--accent);border-color:var(--accent);color:#fff}
+
+/* the video editor: captions */
+.ve-capv{position:absolute;left:50%;transform:translate(-50%,-50%);z-index:2;max-width:94%;text-align:center;font-weight:900;line-height:1.1;white-space:nowrap;pointer-events:none;paint-order:stroke fill}
+.ve-capv[hidden]{display:none}
+.ve-ovi.pic{z-index:1}
+.ve-ovi.text{z-index:3}
+.ve-cap{position:absolute;top:2px;bottom:2px;border-radius:6px;background:#0f8f9c;color:#fff;font-size:11px;display:flex;align-items:center;padding:0 11px;overflow:hidden;cursor:grab;touch-action:none;user-select:none;border:2px solid transparent}
+.ve-cap.sel{border-color:var(--accent)}
+.ve-capname{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.ve-cap:hover .ve-grip,.ve-cap.sel .ve-grip{background:rgba(255,255,255,.55)}
+.ve-capline{display:flex;align-items:center;gap:6px;margin:3px 0;border-radius:8px;padding:2px}
+.ve-capline.sel{background:var(--accent-soft)}
+.ve-captime{width:42px;flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
+.ve-capin{flex:1;min-width:0;padding:5px 8px;font-size:13px}

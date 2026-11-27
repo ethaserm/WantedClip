@@ -74,12 +74,12 @@ window.WantedVideoEditor = (D) => {
 
   /* ------------------------------------------------------------------ one edit */
   function editView(eid) {
-    const st = { doc: null, sel: null, selOv: null, selAu: null, head: 0, pps: 70, playing: false, hist: [], redo: [], tab: 'clips', lib: null, busy: new Set() };
+    const st = { doc: null, sel: null, selOv: null, selAu: null, selCap: null, head: 0, pps: 70, playing: false, hist: [], redo: [], tab: 'clips', lib: null, busy: new Set() };
     let dead = false, saveTimer = null, savingNow = Promise.resolve(), pollTimer = null, raf = 0, loaded = false;
     const root = h('div', { class: 've' });
 
     /* --- history: every change keeps the way things were before it, so Undo and Redo work as many times as you like */
-    const snapshot = () => JSON.stringify({ main: st.doc.main, overlays: st.doc.overlays, audio: st.doc.audio, format: st.doc.format, res: st.doc.res, fit: st.doc.fit });
+    const snapshot = () => JSON.stringify({ main: st.doc.main, overlays: st.doc.overlays, audio: st.doc.audio, captions: st.doc.captions || null, format: st.doc.format, res: st.doc.res, fit: st.doc.fit });
     const restore = (s) => { const o = JSON.parse(s); Object.assign(st.doc, o); };
     const pushHistory = (before) => { st.hist.push(before); if (st.hist.length > 100) st.hist.shift(); st.redo.length = 0; };
     function change(fn) {
@@ -90,7 +90,8 @@ window.WantedVideoEditor = (D) => {
     function afterChange() {
       if (st.sel && !st.doc.main.some((p) => p.id === st.sel)) st.sel = null;
       if (st.selOv && !st.doc.overlays.some((o) => o.id === st.selOv)) st.selOv = null;
-      if (st.selAu && !st.doc.audio.some((a) => a.id === st.selAu)) st.selAu = null;
+      if (st.selAu && !st.doc.audio.some((a) => a.id === st.selAu)) st.selAu = null; st.selCap = null;
+      if (st.selCap && !(st.doc.captions && st.doc.captions.lines.some((l) => l.id === st.selCap))) st.selCap = null;
       st.head = clamp(st.head, 0, total());
       renderTimeline(); renderInspector(); renderControls(); showAt(st.head); scheduleSave();
     }
@@ -100,7 +101,7 @@ window.WantedVideoEditor = (D) => {
     /* --- saving: a moment after the last change, and when you leave */
     const statusEl = h('span', { class: 've-status hint' }, '');
     function scheduleSave() { statusEl.textContent = 'Saving...'; clearTimeout(saveTimer); saveTimer = setTimeout(save, 500); }
-    function body() { return { name: nameIn.value, format: st.doc.format, res: st.doc.res, fit: st.doc.fit, main: st.doc.main, overlays: st.doc.overlays, audio: st.doc.audio }; }
+    function body() { return { name: nameIn.value, format: st.doc.format, res: st.doc.res, fit: st.doc.fit, main: st.doc.main, overlays: st.doc.overlays, audio: st.doc.audio, captions: st.doc.captions || undefined }; }
     function save() {
       clearTimeout(saveTimer); saveTimer = null;
       if (!st.doc) return Promise.resolve();
@@ -140,7 +141,8 @@ window.WantedVideoEditor = (D) => {
     bgv.muted = true;
     const note = h('div', { class: 've-note', hidden: true });
     const ovLayer = h('div', { class: 've-ovlayer' });
-    const stage = h('div', { class: 've-stage' }, bgv, vids[0], vids[1], ovLayer, note);
+    const capv = h('div', { class: 've-capv', hidden: true });
+    const stage = h('div', { class: 've-stage' }, bgv, vids[0], vids[1], capv, ovLayer, note);
     const stageBox = h('div', { class: 've-stagebox' }, stage);
     let cur = 0, curIdx = -1;
     const urlFor = (mid) => { const m = st.doc.media[mid]; return !m || m.proxy === 'pending' ? '' : `/media/edit/${eid}/${mid}?` + new URLSearchParams({ t: TOKEN, v: m.proxy || 'o' }); };
@@ -258,7 +260,8 @@ window.WantedVideoEditor = (D) => {
       });
     }
     function removeSelected() {
-      if (st.selAu) { const k = st.doc.audio.findIndex((a) => a.id === st.selAu); if (k >= 0) { change(() => { st.doc.audio.splice(k, 1); st.selAu = null; }); return; } }
+      if (st.selCap && st.doc.captions) { const k = st.doc.captions.lines.findIndex((l) => l.id === st.selCap); if (k >= 0) { change(() => { st.doc.captions.lines.splice(k, 1); st.selCap = null; }); return; } }
+      if (st.selAu) { const k = st.doc.audio.findIndex((a) => a.id === st.selAu); if (k >= 0) { change(() => { st.doc.audio.splice(k, 1); st.selAu = null; st.selCap = null; }); return; } }
       if (st.selOv) { const k = st.doc.overlays.findIndex((o) => o.id === st.selOv); if (k >= 0) { change(() => { st.doc.overlays.splice(k, 1); st.selOv = null; }); return; } }
       const i = selIndex();
       if (i < 0) { toast('Click a clip, a text or a sticker on the timeline first.', true); return; }
@@ -282,13 +285,13 @@ window.WantedVideoEditor = (D) => {
       fill(playBtn, icon(st.playing ? 'pause' : 'play', 17));
       undoBtn.disabled = !st.hist.length; redoBtn.disabled = !st.redo.length;
       const L = layout();
-      splitBtn.disabled = !locate(st.head) || !L.length; delBtn.disabled = selIndex() < 0 && !st.selOv && !st.selAu;
+      splitBtn.disabled = !locate(st.head) || !L.length; delBtn.disabled = selIndex() < 0 && !st.selOv && !st.selAu && !st.selCap;
       showTime();
     }
     function paintHead() {
       head.style.left = (st.head * st.pps) + 'px';
       showTime();
-      paintOverlays(st.head);
+      paintOverlays(st.head); paintCaptions(st.head);
       if (st.playing) scrollToHead(false);
     }
     function scrollToHead(center) {
@@ -361,14 +364,17 @@ window.WantedVideoEditor = (D) => {
       const L = layout();
       inner.style.width = Math.max(total() * st.pps + 260, scroll.clientWidth) + 'px';
       track = h('div', { class: 've-track' }, L.map(blockEl), marker);
-      track.addEventListener('pointerdown', (e) => { if (e.target === track) { st.sel = null; st.selOv = null; st.selAu = null; renderTimeline(); renderInspector(); renderControls(); paintOverlays(st.head); } });
+      track.addEventListener('pointerdown', (e) => { if (e.target === track) { st.sel = null; st.selOv = null; st.selAu = null; st.selCap = null; renderTimeline(); renderInspector(); renderControls(); paintOverlays(st.head); } });
       const lanes = laneAssign();
       const lanesEl = lanes.length ? h('div', { class: 've-lanes' }, lanes.map((lane) => h('div', { class: 've-lane' }, lane.map(ovBlock)))) : null;
-      if (lanesEl) lanesEl.addEventListener('pointerdown', (e) => { if (e.target.classList.contains('ve-lane')) { st.selOv = null; st.selAu = null; renderTimeline(); renderInspector(); renderControls(); paintOverlays(st.head); } });
+      if (lanesEl) lanesEl.addEventListener('pointerdown', (e) => { if (e.target.classList.contains('ve-lane')) { st.selOv = null; st.selAu = null; st.selCap = null; renderTimeline(); renderInspector(); renderControls(); paintOverlays(st.head); } });
       const alanes = audioLaneAssign();
       const alanesEl = alanes.length ? h('div', { class: 've-lanes' }, alanes.map((lane) => h('div', { class: 've-lane' }, lane.map(auBlock)))) : null;
-      if (alanesEl) alanesEl.addEventListener('pointerdown', (e) => { if (e.target.classList.contains('ve-lane')) { st.selAu = null; renderTimeline(); renderInspector(); renderControls(); } });
-      fill(inner, ruler(), track, lanesEl, alanesEl, head);
+      if (alanesEl) alanesEl.addEventListener('pointerdown', (e) => { if (e.target.classList.contains('ve-lane')) { st.selAu = null; st.selCap = null; renderTimeline(); renderInspector(); renderControls(); } });
+      const lines = st.doc.captions && st.doc.captions.on !== false ? st.doc.captions.lines : [];
+      const clanesEl = lines.length ? h('div', { class: 've-lanes' }, h('div', { class: 've-lane' }, lines.map(capBlock))) : null;
+      if (clanesEl) clanesEl.addEventListener('pointerdown', (e) => { if (e.target.classList.contains('ve-lane')) { st.selCap = null; renderTimeline(); renderInspector(); renderControls(); } });
+      fill(inner, ruler(), track, lanesEl, clanesEl, alanesEl, head);
       head.style.left = (st.head * st.pps) + 'px';
       if (!L.length) track.append(h('div', { class: 've-empty' }, 'Your clips will appear here. Add one from the left.'));
     }
@@ -376,8 +382,8 @@ window.WantedVideoEditor = (D) => {
     /* --- dragging in the timeline: a grip trims a piece, the middle of a piece moves it */
     function pieceDown(e, b, id) {
       if (e.button !== 0) return;
-      st.sel = id; st.selOv = null; st.selAu = null; renderInspector(); renderControls(); paintOverlays(st.head);
-      document.querySelectorAll('.ve-piece.sel, .ve-ov.sel, .ve-au.sel').forEach((x) => x.classList.remove('sel')); b.classList.add('sel');
+      st.sel = id; st.selOv = null; st.selAu = null; st.selCap = null; renderInspector(); renderControls(); paintOverlays(st.head);
+      document.querySelectorAll('.ve-piece.sel, .ve-ov.sel, .ve-au.sel, .ve-cap.sel').forEach((x) => x.classList.remove('sel')); b.classList.add('sel');
       const p = st.doc.main.find((x) => x.id === id), m = st.doc.media[p.media];
       const before = snapshot(), x0 = e.clientX;
       const grip = e.target.classList.contains('ve-grip') ? (e.target.classList.contains('l') ? 'l' : 'r') : '';
@@ -417,8 +423,8 @@ window.WantedVideoEditor = (D) => {
 
     /* --- text, stickers and pictures */
     function selectOverlay(id) {
-      st.selOv = id; st.sel = null; st.selAu = null;
-      document.querySelectorAll('.ve-piece.sel, .ve-ov.sel, .ve-au.sel').forEach((x) => x.classList.remove('sel'));
+      st.selOv = id; st.sel = null; st.selAu = null; st.selCap = null;
+      document.querySelectorAll('.ve-piece.sel, .ve-ov.sel, .ve-au.sel, .ve-cap.sel').forEach((x) => x.classList.remove('sel'));
       document.querySelectorAll(`.ve-ov[data-oid="${id}"]`).forEach((x) => x.classList.add('sel'));
       renderInspector(); renderControls(); paintOverlays(st.head);
     }
@@ -445,6 +451,149 @@ window.WantedVideoEditor = (D) => {
         else if (ev.type === 'pointerup') { const t = (ev.clientX - inner.getBoundingClientRect().left) / st.pps; seek(clamp(t, o.start, o.end - 0.01)); renderControls(); }       // a click puts the white line there, so you see it
       };
       b.addEventListener('pointermove', move); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
+    }
+    /* --- captions: lines of words that were said (or typed), drawn like the captions of the app's own clips */
+    const CAP_LOOKS = { pop: { text: '#FFFFFF', highlight: '#FFE600', outline: '#000000', upper: true, highlight_on: true }, green: { text: '#FFFFFF', highlight: '#39FF14', outline: '#000000', upper: true, highlight_on: true },
+      minimal: { text: '#FFFFFF', highlight: '#FFFFFF', outline: '#000000', upper: false, highlight_on: false } };
+    const CAP_SIZES = { small: 0.8, medium: 1, large: 1.25, xlarge: 1.5 };
+    const caps = () => st.doc.captions;
+    const ensureCaps = () => { if (!st.doc.captions) st.doc.captions = { on: true, style: 'pop', design: {}, lines: [] }; return st.doc.captions; };
+    const capLine = (id) => (caps() ? caps().lines.find((l) => l.id === id) : null);
+    const kid = () => 'k' + Array.from(crypto.getRandomValues(new Uint8Array(3)), (b) => b.toString(16).padStart(2, '0')).join('');
+    const capWords = (l) => { if (l.words && l.words.length) return l.words; const t = l.text.split(' ').filter(Boolean), span = (l.end - l.start) / Math.max(1, t.length); return t.map((w, i) => ({ w, s: l.start + i * span, e: l.start + (i + 1) * span })); };
+    function capLook() { const c = caps(), d = c.design || {}; return { ...CAP_LOOKS[c.style] || CAP_LOOKS.pop, ...d, words: d.words || 3, font: d.font || 'Arial' }; }
+    function paintCaptions(t) {                                            // the words on the picture, about as the finished video draws them
+      const c = caps();
+      const line = c && c.on !== false && c.lines.find((l) => t >= l.start - 1e-6 && t < l.end - 1e-6);
+      if (!line) { capv.hidden = true; return; }
+      const look = capLook(), ws = capWords(line);
+      let at = 0;
+      for (let i = 0; i < ws.length; i++) if (ws[i].s <= t + 1e-6) at = i;
+      const per = Math.max(1, look.words), from = Math.floor(at / per) * per, chunk = ws.slice(from, from + per);
+      const H = stage.clientHeight || 600, d = c.design || {}, fs = 0.052 * H * (CAP_SIZES[d.size || 'medium'] || 1) * ((d.caption_scale || 100) / 100);
+      const y = d.caption_y != null ? d.caption_y : ({ bottom: 69, middle: 50, top: 15 }[d.position || 'bottom']);
+      capv.hidden = false;
+      capv.style.top = y + '%'; capv.style.fontFamily = `"${look.font}", Arial, sans-serif`; capv.style.fontSize = fs + 'px'; capv.style.webkitTextStroke = (fs * 0.14) + 'px ' + look.outline;
+      fill(capv, chunk.map((w, k) => { const sp = h('span', {}, look.upper ? w.w.toUpperCase() : w.w); sp.style.color = look.highlight_on && from + k === at ? look.highlight : look.text; return [sp, ' ']; }));
+    }
+    function capBlock(l) {
+      const w = Math.max(10, (l.end - l.start) * st.pps);
+      const b = h('div', { class: 've-cap' + (l.id === st.selCap ? ' sel' : ''), style: { left: (l.start * st.pps) + 'px', width: w + 'px' }, 'data-kid': l.id, title: l.text },
+        h('span', { class: 've-capname' }, l.text), h('span', { class: 've-grip l', title: 'Drag to change when it starts' }), h('span', { class: 've-grip r', title: 'Drag to change when it ends' }));
+      b.addEventListener('pointerdown', (e) => capDown(e, b, l.id));
+      return b;
+    }
+    function selectCaption(id) {
+      st.selCap = id; st.sel = null; st.selOv = null; st.selAu = null;
+      document.querySelectorAll('.ve-piece.sel, .ve-ov.sel, .ve-au.sel, .ve-cap.sel').forEach((x) => x.classList.remove('sel'));
+      document.querySelectorAll(`.ve-cap[data-kid="${id}"]`).forEach((x) => x.classList.add('sel'));
+      renderInspector(); renderControls(); paintOverlays(st.head);
+    }
+    function capDown(e, b, id) {                                           // the middle moves a line in time, the grips change when it starts or ends
+      if (e.button !== 0) return;
+      selectCaption(id);
+      const l = capLine(id), before = snapshot(), x0 = e.clientX, s0 = l.start, e0 = l.end, w0 = l.words ? l.words.map((w) => ({ ...w })) : null;
+      const grip = e.target.classList.contains('ve-grip') ? (e.target.classList.contains('l') ? 'l' : 'r') : '';
+      let moved = false;
+      b.setPointerCapture(e.pointerId);
+      const move = (ev) => {
+        const dt = (ev.clientX - x0) / st.pps;
+        if (!moved && Math.abs(ev.clientX - x0) < 4) return;
+        moved = true;
+        if (grip === 'l') { l.start = r3(clamp(s0 + dt, 0, e0 - MIN)); delete l.words; }
+        else if (grip === 'r') { l.end = r3(Math.max(s0 + MIN, e0 + dt)); delete l.words; }
+        else { const d = Math.max(-s0, dt); l.start = r3(s0 + d); l.end = r3(e0 + d); if (w0) l.words = w0.map((w) => ({ ...w, s: r3(w.s + d), e: r3(w.e + d) })); }
+        b.style.left = (l.start * st.pps) + 'px'; b.style.width = Math.max(10, (l.end - l.start) * st.pps) + 'px';
+        paintCaptions(st.head);
+      };
+      const up = (ev) => {
+        b.removeEventListener('pointermove', move); b.removeEventListener('pointerup', up); b.removeEventListener('pointercancel', up);
+        caps().lines.sort((a, c) => a.start - c.start);
+        if (snapshot() !== before) { pushHistory(before); afterChange(); selectCaption(id); renderMedia(); }
+        else if (ev.type === 'pointerup') { const t = (ev.clientX - inner.getBoundingClientRect().left) / st.pps; seek(clamp(t, l.start, l.end - 0.01)); renderControls(); }
+      };
+      b.addEventListener('pointermove', move); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
+    }
+    let capTimer = null;
+    async function makeCaptions(translate) {                               // listen to the speech of the clips on the timeline (a background job), then take the lines it wrote
+      await save();
+      st.cap = { message: 'Getting the sound ready...' }; renderMedia();
+      try { await api('POST', `/api/videoeditor/${eid}/captions`, { translate }); } catch (e) { toast(e.message, true); st.cap = null; renderMedia(); return; }
+      clearInterval(capTimer);
+      capTimer = setInterval(async () => {
+        try {
+          const s = await api('GET', `/api/videoeditor/${eid}/captions`);
+          if (s.state === 'running') { st.cap = { message: s.message }; const el = mediaBox.querySelector('.ve-capstatus'); if (el) el.textContent = s.message; return; }
+          clearInterval(capTimer); st.cap = null;
+          if (s.state === 'done') {
+            const r = await api('GET', '/api/videoeditor/' + eid);
+            change(() => { st.doc.captions = r.doc.captions; });
+            toast(`Captions made from ${s.words} words. Fix any word by changing its line.`);
+          } else toast(s.message || 'Could not make the captions.', true);
+        } catch (e) { clearInterval(capTimer); st.cap = null; toast(e.message, true); }
+        renderMedia();
+      }, 1200);
+    }
+    function addCaptionLine() {
+      const start = startFor(), line = { id: kid(), start, end: r3(start + 2), text: 'New caption' };
+      change(() => { ensureCaps().lines.push(line); caps().lines.sort((a, c) => a.start - c.start); });
+      selectCaption(line.id); renderTimeline(); renderMedia();
+    }
+    function captionsTab(body) {
+      const c = caps(), d = c ? c.design : {};
+      const running = !!st.cap;
+      const lang = h('select', { 'aria-label': 'Which words' }, [['en', 'In English'], ['spoken', 'As spoken']].map(([v, t]) => h('option', { value: v }, t)));
+      lang.value = st.capTranslate === false ? 'spoken' : 'en';
+      lang.addEventListener('change', () => { st.capTranslate = lang.value === 'en'; });
+      body.push(h('div', { class: 'hint' }, 'The app listens to the speech of the clips on the timeline and writes it as captions, the same look as the captions of your automatic clips. You can then fix the words and change how they look.'),
+        h('div', { class: 'dfield' }, h('label', {}, 'Write the words'), lang, h('div', { class: 'hint' }, '"In English" writes English even when someone speaks another language.')),
+        h('button', { class: 'btn small primary', disabled: running || !st.doc.main.length, onclick: () => makeCaptions(lang.value === 'en') }, icon('sparkle', 14), c && c.lines.length ? 'Make them again' : 'Make captions from the speech'),
+        running ? h('div', { class: 'hint ve-capstatus' }, st.cap.message) : null,
+        c && c.lines.length ? h('div', { class: 'hint' }, 'Making them again replaces the lines below (the look stays).') : null);
+      if (!c) return;
+      let burst = null;
+      const live = (fn) => { if (!burst) burst = snapshot(); fn(); paintCaptions(st.head); statusEl.textContent = 'Saving...'; };
+      const commit = () => { if (burst && snapshot() !== burst) { pushHistory(burst); renderControls(); scheduleSave(); } burst = null; };
+      const range = (label, key, min, max, step, dflt, fmt) => {
+        const inp = h('input', { type: 'range', min, max, step, value: d[key] != null ? d[key] : dflt, 'aria-label': label }), num = h('b', {}, fmt(d[key] != null ? d[key] : dflt));
+        inp.addEventListener('input', () => live(() => { c.design[key] = Number(inp.value); num.textContent = fmt(c.design[key]); }));
+        inp.addEventListener('change', commit);
+        return h('div', { class: 'dfield' }, h('label', {}, label), h('div', { class: 'rangerow' }, inp, num));
+      };
+      const colour = (label, key) => {
+        const look = capLook(), inp = h('input', { type: 'color', value: (c.design[key] || look[key]).toLowerCase(), 'aria-label': label });
+        inp.addEventListener('input', () => live(() => { c.design[key] = inp.value.toUpperCase(); }));
+        inp.addEventListener('change', commit);
+        return h('div', { class: 've-colorrow' }, h('label', {}, label), inp);
+      };
+      const flag = (label, key, dflt) => {
+        const box = h('input', { type: 'checkbox', checked: d[key] != null ? !!d[key] : dflt, 'aria-label': label });
+        box.addEventListener('change', () => change(() => { c.design[key] = box.checked; }));
+        return h('label', { class: 've-check' }, box, h('span', {}, label));
+      };
+      const select = (label, options, value, onChange) => { const sl = h('select', { 'aria-label': label }, options.map(([v, t]) => h('option', { value: v }, t))); sl.value = value; sl.addEventListener('change', () => onChange(sl.value)); return h('div', { class: 'dfield' }, h('label', {}, label), sl); };
+      const exact = h('input', { type: 'checkbox', checked: d.caption_y != null, 'aria-label': 'Choose the height' });
+      exact.addEventListener('change', () => change(() => { if (exact.checked) c.design.caption_y = 70; else delete c.design.caption_y; renderMedia(); }));
+      body.push(h('label', { class: 've-check' }, h('input', { type: 'checkbox', checked: c.on !== false, 'aria-label': 'Show the captions', onchange: (e) => change(() => { c.on = e.target.checked; }) }), h('span', {}, 'Show the captions')),
+        h('div', { class: 'dhead' }, 'How they look'),
+        select('Style', [['pop', 'Pop (yellow word)'], ['green', 'Green word'], ['minimal', 'Minimal']], c.style || 'pop', (v) => change(() => { c.style = v; delete c.design.text; delete c.design.highlight; delete c.design.outline; renderMedia(); })),
+        select('Font', FONTS.map((f) => [f, f]), d.font || 'Arial', (v) => change(() => { c.design.font = v; })),
+        range('Size', 'caption_scale', 50, 200, 5, 100, (v) => v + '%'),
+        range('Words at once', 'words', 1, 5, 1, 3, (v) => String(v)),
+        h('label', { class: 've-check' }, exact, h('span', {}, 'Choose the height myself (else: low on the picture)')),
+        d.caption_y != null ? range('Height', 'caption_y', 5, 95, 1, 70, (v) => v + '%') : null,
+        flag('Capital letters', 'upper', capLook().upper), flag('Colour the word being said', 'highlight_on', capLook().highlight_on),
+        colour('Words', 'text'), colour('The word being said', 'highlight'), colour('Outline', 'outline'),
+        h('div', { class: 'dhead' }, `Lines (${c.lines.length})`),
+        h('div', { class: 'wacts' }, h('button', { class: 'btn small', onclick: addCaptionLine }, icon('plus', 14), 'Add a line here'),
+          c.lines.length ? h('button', { class: 'btn small ghost', onclick: () => { if (confirm('Take all the caption lines away?')) change(() => { c.lines = []; st.selCap = null; renderMedia(); }); } }, 'Clear all') : null),
+        c.lines.map((l) => {
+          const input = h('input', { type: 'text', class: 've-capin', value: l.text, maxlength: 200, 'aria-label': 'Caption at ' + fmtT(l.start) });
+          input.addEventListener('focus', () => { selectCaption(l.id); seek(clamp(l.start + 0.01, 0, total())); });
+          input.addEventListener('change', () => { const t = input.value.replace(/[{}\\<>]/g, '').replace(/\s+/g, ' ').trim(); if (!t) { input.value = l.text; toast('A caption can\'t be empty. Press the bin to take it away.', true); return; } if (t !== l.text) change(() => { l.text = t; delete l.words; }); });
+          return h('div', { class: 've-capline' + (l.id === st.selCap ? ' sel' : ''), 'data-kid': l.id }, h('small', { class: 've-captime' }, fmtT(l.start)), input,
+            h('button', { class: 'btn icon ghost small', title: 'Take this line away', 'aria-label': 'Delete the caption at ' + fmtT(l.start), onclick: () => change(() => { c.lines = c.lines.filter((x) => x.id !== l.id); if (st.selCap === l.id) st.selCap = null; renderMedia(); }) }, icon('trash', 14)));
+        }));
     }
     /* --- sounds: music, sound effects and a voice-over, on rows under the clips */
     const audioById = (id) => st.doc.audio.find((a) => a.id === id);
@@ -483,8 +632,8 @@ window.WantedVideoEditor = (D) => {
       return b;
     }
     function selectAudio(id) {
-      st.selAu = id; st.sel = null; st.selOv = null;
-      document.querySelectorAll('.ve-piece.sel, .ve-ov.sel, .ve-au.sel').forEach((x) => x.classList.remove('sel'));
+      st.selAu = id; st.sel = null; st.selOv = null; st.selCap = null;
+      document.querySelectorAll('.ve-piece.sel, .ve-ov.sel, .ve-au.sel, .ve-cap.sel').forEach((x) => x.classList.remove('sel'));
       document.querySelectorAll(`.ve-au[data-aid="${id}"]`).forEach((x) => x.classList.add('sel'));
       renderInspector(); renderControls(); paintOverlays(st.head);
     }
@@ -765,7 +914,7 @@ window.WantedVideoEditor = (D) => {
       h('button', { class: 'btn icon small', title: 'Add to the timeline', 'aria-label': 'Add ' + title, disabled: st.busy.has(key), onclick: () => addVideo(payload, title, key) }, st.busy.has(key) ? h('span', { class: 'spinner' }) : icon('plus', 15)));
     function renderMedia() {
       if (!st.doc) return;
-      const tabs = [['clips', 'Clips'], ['downloads', 'Downloads'], ['computer', 'Computer'], ['text', 'Text'], ['stickers', 'Stickers'], ['music', 'Music'], ['sounds', 'Sounds']];
+      const tabs = [['clips', 'Clips'], ['downloads', 'Downloads'], ['computer', 'Computer'], ['text', 'Text'], ['stickers', 'Stickers'], ['captions', 'Captions'], ['music', 'Music'], ['sounds', 'Sounds']];
       const body = [];
       if (st.tab === 'clips') {
         if (!st.lib) body.push(h('div', { class: 'hint' }, 'Looking for your clips...'));
@@ -785,6 +934,8 @@ window.WantedVideoEditor = (D) => {
             else if (o.outline) { sample.style.webkitTextStroke = '3px ' + o.outline; sample.style.paintOrder = 'stroke fill'; }
             return h('button', { class: 've-preset', title: 'Add "' + name + '" text', onclick: () => addText(o) }, sample, h('small', {}, name));
           })));
+      } else if (st.tab === 'captions') {
+        captionsTab(body);
       } else if (st.tab === 'music') {
         const row = (sg) => h('div', { class: 've-tile' }, h('button', { class: 'btn icon small ve-listen', title: 'Listen', 'aria-label': 'Listen to ' + sg.name, onclick: (ev) => listenTo(mediaUrl('/media/music/' + sg.id), 'm' + sg.id, ev.currentTarget) }, icon('play', 13)),
           h('div', { class: 've-tmeta' }, h('b', {}, sg.name), h('small', {}, (sg.about || (sg.builtin ? 'Made by the app' : 'Your song')) + (sg.seconds ? ' · ' + fmtLen(sg.seconds) : ''))),
@@ -823,7 +974,7 @@ window.WantedVideoEditor = (D) => {
         drop.addEventListener('drop', async (e) => { for (const f of [...e.dataTransfer.files]) await uploadFile(f); });
         body.push(drop, upNote, h('div', { class: 'hint' }, 'A video you choose stays where it is (nothing is copied). A video you drop here is copied into this edit.'));
       }
-      const used = Object.values(st.doc.media);
+      const used = Object.values(st.doc.media), scrolled = mediaBox.scrollTop;
       fill(mediaBox,
         h('div', { class: 've-tabs' }, tabs.map(([k, t]) => h('button', { class: 've-tab' + (st.tab === k ? ' on' : ''), onclick: () => { st.tab = k; stopListening(); renderMedia(); } }, t))),
         h('div', { class: 've-tiles-list' }, body),
@@ -835,6 +986,7 @@ window.WantedVideoEditor = (D) => {
               if (!confirm(m.kind === 'image' || m.kind === 'audio' ? 'Take this picture or sound out of the edit? Where it is on the timeline goes too.' : `Take "${m.name}" out of this edit? Its clips on the timeline go too. The original file is not deleted.`)) return;
               try { await save(); const r = await api('DELETE', `/api/videoeditor/${eid}/media/${m.id}`); change(() => { st.doc.main = st.doc.main.filter((p) => p.media !== m.id); st.doc.overlays = st.doc.overlays.filter((o) => o.media !== m.id); st.doc.audio = st.doc.audio.filter((a) => a.media !== m.id); }); mergeMedia(r.doc.media); } catch (e) { toast(e.message, true); }
             } }, icon('x', 14))))) : null);
+      mediaBox.scrollTop = scrolled;
     }
 
     /* --- the right side: the video's shape, and the chosen clip */
@@ -845,6 +997,21 @@ window.WantedVideoEditor = (D) => {
       return h('div', { class: 'dfield' }, h('label', {}, label), s, hint ? h('div', { class: 'hint' }, hint) : null);
     };
     let volBurst = null;
+    function captionInspector(l) {
+      const ta = h('textarea', { class: 'multi', rows: 2, maxlength: 200, 'aria-label': 'The words of this caption' }, l.text);
+      ta.addEventListener('input', () => { /* shown when you leave the box: the words' times are spread again then */ });
+      ta.addEventListener('change', () => { const t = ta.value.replace(/[{}\\<>]/g, '').replace(/\s+/g, ' ').trim(); if (!t) { ta.value = l.text; toast('A caption can\'t be empty. Press Delete to take it away.', true); return; } if (t !== l.text) change(() => { l.text = t; delete l.words; renderMedia(); }); });
+      const num = (label, get, set) => {
+        const inp = h('input', { type: 'number', min: 0, step: 0.1, value: r3(get()), class: 'ednum', 'aria-label': label });
+        inp.addEventListener('change', () => change(() => set(Number(inp.value) || 0)));
+        return h('div', { class: 'dfield' }, h('label', {}, label), inp);
+      };
+      return h('div', { class: 've-sect' }, h('div', { class: 'dhead' }, 'Caption'), h('div', { class: 'dfield' }, h('label', {}, 'The words'), ta),
+        h('div', { class: 'hint' }, 'Change a word and leave the box: the captions on the picture follow. The look of all captions is on the Captions tab.'),
+        h('div', { class: 'row2' }, num('Starts at (s)', () => l.start, (v) => { const len = l.end - l.start; l.start = Math.max(0, v); l.end = r3(l.start + len); delete l.words; }),
+          num('Lasts (s)', () => l.end - l.start, (v) => { l.end = r3(l.start + Math.max(MIN, v)); delete l.words; })),
+        h('div', { class: 'wacts' }, h('button', { class: 'btn small', onclick: removeSelected }, icon('trash', 14), 'Delete')));
+    }
     function audioInspector(a) {
       const m = st.doc.media[a.media];
       let burst = null;
@@ -964,6 +1131,8 @@ window.WantedVideoEditor = (D) => {
             h('div', { class: 'hint' }, m && !m.audio ? 'This video has no sound.' : 'Above 100% is louder in the finished video; the preview here cannot play it louder.')),
           h('div', { class: 'wacts' }, h('button', { class: 'btn small', onclick: () => change(() => { p.volume = p.volume === 0 ? 1 : 0; }) }, p.volume === 0 ? 'Unmute' : 'Mute'),
             h('button', { class: 'btn small', onclick: split }, icon('scissors', 14), 'Split here'), h('button', { class: 'btn small', onclick: removeSelected }, icon('trash', 14), 'Delete')));
+      } else if (st.selCap && capLine(st.selCap)) {
+        clip = captionInspector(capLine(st.selCap));
       } else if (st.selAu && audioById(st.selAu)) {
         clip = audioInspector(audioById(st.selAu));
       } else if (st.selOv && overlayById(st.selOv)) {
@@ -976,10 +1145,10 @@ window.WantedVideoEditor = (D) => {
         sel('Shape', FORMATS, st.doc.format, (v) => change(() => { st.doc.format = v; })),
         sel('Quality', [['1080', 'Full (1080)'], ['720', 'Lighter (720)']], st.doc.res, (v) => change(() => { st.doc.res = v; })),
         sel('A clip that is not that shape', FITS, st.doc.fit, (v) => change(() => { st.doc.fit = v; }), 'For example a wide video on a tall screen.'));
-      const chosen = !!(p || (st.selOv && overlayById(st.selOv)) || (st.selAu && audioById(st.selAu)));
+      const chosen = !!(p || (st.selOv && overlayById(st.selOv)) || (st.selAu && audioById(st.selAu)) || (st.selCap && capLine(st.selCap)));
       fill(inspector,
         ...(chosen ? [clip, video] : [video, clip]),                       // what you chose comes first
-        h('div', { class: 've-sect hint' }, 'Coming in the next updates: music and sound effects, voice-over, automatic captions, speed, transitions, filters and an AI helper.'));
+        h('div', { class: 've-sect hint' }, 'Coming in the next updates: speed, transitions, filters and an AI helper.'));
     }
 
     /* --- the top bar and the export */
@@ -1054,6 +1223,7 @@ window.WantedVideoEditor = (D) => {
         loaded = true;
         st.doc.overlays = st.doc.overlays || [];
         st.doc.audio = st.doc.audio || [];
+        st.doc.captions = st.doc.captions || null;
         nameIn.value = st.doc.name; statusEl.textContent = 'Saved';
         st.sel = st.doc.main[0] ? null : null;
         renderMedia(); renderInspector(); renderTimeline(); renderControls(); showAt(0);
@@ -1068,7 +1238,7 @@ window.WantedVideoEditor = (D) => {
         window.addEventListener('resize', onResize);
       },
       destroy() {
-        dead = true; cancelAnimationFrame(raf); clearInterval(pollTimer); clearTimeout(saveTimer); stopAudio(); stopListening();
+        dead = true; cancelAnimationFrame(raf); clearInterval(pollTimer); clearTimeout(saveTimer); clearInterval(capTimer); stopAudio(); stopListening();
         if (rec) { try { rec.recorder.onstop = null; rec.recorder.stop(); rec.stream.getTracks().forEach((t) => t.stop()); } catch (e) { /* closing */ } clearInterval(rec.timer); rec = null; }
         document.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize);
         vids.forEach((v) => { v.pause(); v.removeAttribute('src'); v.load(); }); bgv.pause();

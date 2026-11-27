@@ -18,7 +18,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from . import editoverlay
+from . import editcaptions, editoverlay
 from .editdoc import kind_of, piece_seconds
 from .media import ffmpeg_has_filter
 from .presets import output_size
@@ -101,9 +101,32 @@ def _sound_filters(n: int, k: int, a: dict, total: float) -> str:
     return f"[{n}:a:0]" + ",".join(steps) + f"[t{k}]"
 
 
-def build(doc: dict, out_path, ass_name: str | None = None) -> tuple[list[str], float, str]:
+def speech_wav(doc: dict, wav) -> float:
+    """The sound of the clips on the timeline, one after the other, as a 16 kHz mono wav (what a speech model listens to). Returns its length in seconds."""
+    pieces = doc.get("main") or []
+    if not pieces:
+        raise ExportError("There is nothing on the timeline yet. Add a clip first.")
+    cmd, parts, joined, total = ["ffmpeg", "-y", "-v", "error", "-nostdin"], [], "", 0.0
+    for i, p in enumerate(pieces):
+        m = doc["media"].get(p["media"])
+        if not m or not Path(m["path"]).is_file():
+            raise ExportError(f"The video \"{(m or {}).get('name', 'a clip')}\" is not on this computer any more.")
+        secs = piece_seconds(p)
+        total += secs
+        cmd += ["-ss", f"{p['in']:.3f}", "-t", f"{secs:.3f}", "-i", str(Path(m["path"]).resolve())]
+        parts.append(_audio_filters(i, m, secs, 1.0))
+        joined += f"[a{i}]"
+    graph = ";".join(parts) + f";{joined}concat=n={len(pieces)}:v=0:a=1[a]"
+    r = subprocess.run(cmd + ["-filter_complex", graph, "-map", "[a]", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)], capture_output=True, text=True, errors="replace")
+    if r.returncode != 0 or not Path(wav).is_file():
+        raise ExportError("Could not read the sound of the clips: " + (r.stderr or "").strip()[-200:])
+    return total
+
+
+def build(doc: dict, out_path, ass_name: str | list | None = None) -> tuple[list[str], float, str]:
     """(the ffmpeg command, the length of the result in seconds, the filter graph). Raises ExportError when there is nothing to export.
-    ass_name: the subtitle file (in ffmpeg's working folder) that holds the text overlays; None leaves the text out."""
+    ass_name: the subtitle file (or files, drawn one after the other) in ffmpeg's working folder: the captions, then the text overlays; None leaves them out."""
+    ass_files = [ass_name] if isinstance(ass_name, str) else list(ass_name or [])
     pieces = doc.get("main") or []
     if not pieces:
         raise ExportError("There is nothing on the timeline yet. Add a clip first.")
@@ -121,7 +144,7 @@ def build(doc: dict, out_path, ass_name: str | None = None) -> tuple[list[str], 
         joined += f"[v{i}][a{i}]"
     pictures = [o for o in doc.get("overlays") or [] if o.get("kind") == "image" and kind_of(doc["media"].get(o.get("media"))) == "image"
                 and Path(doc["media"][o["media"]]["path"]).is_file()]
-    label = "vc" if (pictures or ass_name) else "v"
+    label = "vc" if (pictures or ass_files) else "v"
     parts.append(f"{joined}concat=n={len(pieces)}:v=1:a=1[{label}][a]")
     for k, o in enumerate(pictures):
         n = len(pieces) + k
@@ -129,7 +152,12 @@ def build(doc: dict, out_path, ass_name: str | None = None) -> tuple[list[str], 
         filters, label = _picture_filters(n, k, o, size, label)
         parts += filters
     if label != "v":
-        parts.append(f"[{label}]ass='{ass_name}'[v]" if ass_name else f"[{label}]null[v]")
+        if not ass_files:
+            parts.append(f"[{label}]null[v]")
+        for n, name in enumerate(ass_files):
+            out = "v" if n == len(ass_files) - 1 else f"vs{n}"
+            parts.append(f"[{label}]ass='{name}'[{out}]")
+            label = out
     sounds = [a for a in doc.get("audio") or [] if kind_of(doc["media"].get(a.get("media"))) == "audio" and Path(doc["media"][a["media"]]["path"]).is_file()
               and float(a["start"]) < total - 0.01]
     audio_out = "a"
@@ -160,17 +188,19 @@ def export(doc: dict, out_path, on_progress=lambda f: None, cancel: threading.Ev
     out_path = Path(out_path).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = out_path.with_name(out_path.stem + ".part.mp4")
-    ass_text, ass_file = editoverlay.build_ass(doc, canvas(doc)), out_path.parent / "overlay.ass"
-    if ass_text and not ffmpeg_has_filter("ass"):
+    texts = [("captions.ass", editcaptions.build_ass(doc, canvas(doc))), ("overlay.ass", editoverlay.build_ass(doc, canvas(doc)))]      # the captions first, so text is on top of them
+    texts = [(name, body) for name, body in texts if body]
+    if texts and not ffmpeg_has_filter("ass"):
         if notes is not None:
-            notes.append("This copy of ffmpeg can't draw text, so the text was left out.")
-        ass_text = None
-    if ass_text:
-        ass_file.write_text(ass_text, encoding="utf-8")
+            notes.append("This copy of ffmpeg can't draw text, so the captions and the text were left out.")
+        texts = []
+    for name, body in texts:
+        (out_path.parent / name).write_text(body, encoding="utf-8")
     try:
-        return _export(doc, out_path, tmp, ass_file.name if ass_text else None, on_progress, cancel)
+        return _export(doc, out_path, tmp, [name for name, _ in texts], on_progress, cancel)
     finally:
-        ass_file.unlink(missing_ok=True)
+        for name in ("captions.ass", "overlay.ass"):
+            (out_path.parent / name).unlink(missing_ok=True)
 
 
 def _export(doc, out_path, tmp, ass_name, on_progress, cancel) -> Path:

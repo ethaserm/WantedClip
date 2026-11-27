@@ -1895,7 +1895,7 @@ class Handler(BaseHTTPRequestHandler):
         downloads = [{"id": it["id"], "title": it.get("title") or it["id"], "size": it.get("size", 0)} for it in self.app.fetcher.items() if it["status"] == "done" and it["file"]]
         library = [{"id": x["id"], "name": x.get("name") or x["id"], "about": x.get("about", ""), "builtin": bool(x.get("builtin")), "seconds": x.get("duration")} for x in songs(store.brand())]
         effects = {"library": [{"name": k, "label": v} for k, v in sfx_mod.LIBRARY.items()], "custom": self._sfx_custom()}
-        self._json({"clips": clips[:300], "downloads": downloads[:100], "songs": library, "sfx": effects})
+        self._json({"clips": clips[:300], "downloads": downloads[:100], "songs": library, "sfx": effects, "translate": bool(store.settings().get("translate", True))})
 
     def _ve_add_from(self, eid: str, body: dict) -> dict:
         """Add a video to the edit from what the browser asked for: a clip of the app, a finished download, or a file on this computer. Returns the medium."""
@@ -2061,6 +2061,25 @@ class Handler(BaseHTTPRequestHandler):
             shutil.copy2(out, dest / out.name)
             return str(dest / out.name)
         self._json(self._ve(ed.start_export, eid, copy_to), 202)
+
+    def h_ve_captions_start(self, qs, eid):
+        """Listen to the speech of the clips on the timeline and write it as caption lines (in the background)."""
+        ed = self._edits()
+        self._ve(ed.get, eid)
+        body = self._body()
+        st = self.app.store.settings()
+        translate = body["translate"] if isinstance(body.get("translate"), bool) else bool(st.get("translate", True))
+        model = st.get("whisper", "base")
+        if model not in WHISPER or WHISPER.index(model) < WHISPER.index("small"):
+            model = "small"                                            # game sound and a shouting streamer: the "base" model hears far too much wrong
+        from ..transcribe import speech_hints
+        self._json(self._ve(ed.start_captions, eid, model=model, language=st.get("language") or None, device=os.environ.get("WANTEDCLIP_DEVICE", "auto"),
+                            translate=translate, hints=speech_hints(st.get("vocabulary", ""), ""), transcribe_fn=getattr(self.app, "caption_transcribe", None)), 202)
+
+    def h_ve_captions_status(self, qs, eid):
+        ed = self._edits()
+        self._ve(ed.get, eid)
+        self._json(ed.captions_status(eid))
 
     def h_ve_export_status(self, qs, eid):
         ed = self._edits()
@@ -2919,6 +2938,8 @@ ROUTES = [
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/media"), Handler.h_ve_media_add),
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/upload"), Handler.h_ve_upload),
     ("DELETE", re.compile(r"/api/videoeditor/([0-9a-f]{8})/media/(m[0-9a-f]{6})"), Handler.h_ve_media_remove),
+    ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/captions"), Handler.h_ve_captions_start),
+    ("GET", re.compile(r"/api/videoeditor/([0-9a-f]{8})/captions"), Handler.h_ve_captions_status),
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/export"), Handler.h_ve_export_start),
     ("GET", re.compile(r"/api/videoeditor/([0-9a-f]{8})/export"), Handler.h_ve_export_status),
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/export/cancel"), Handler.h_ve_export_cancel),

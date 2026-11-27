@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from .. import editdoc, editrender
+from .. import editcaptions, editdoc, editrender
 from ..media import _ffmpeg_info, probe
 
 PLAY_EXT = (".mp4", ".m4v", ".mov", ".webm")             # containers a browser plays
@@ -129,6 +129,7 @@ class Edits:
         self.root = Path(home) / "edits"
         self.lock = threading.RLock()
         self.jobs: dict[str, dict] = {}                 # export jobs, by edit id
+        self.cap_jobs: dict[str, dict] = {}             # jobs that listen to the speech for captions, by edit id
 
     # -- the documents
     def dir(self, eid: str) -> Path:
@@ -183,6 +184,7 @@ class Edits:
     def delete(self, eid: str) -> None:
         with self.lock:
             job = self.jobs.pop(eid, None)
+            self.cap_jobs.pop(eid, None)
             if job and job.get("cancel"):
                 job["cancel"].set()
             shutil.rmtree(self.dir(eid), ignore_errors=True)
@@ -372,6 +374,52 @@ class Edits:
         with open(dest, "wb") as fh:
             read_into(fh)
         return dest
+
+    # -- captions: listen to the sound of the timeline and write what is said
+    def captions_status(self, eid: str) -> dict:
+        job = self.cap_jobs.get(eid)
+        return {k: job[k] for k in ("state", "message", "words") if k in job} if job else {"state": "none"}
+
+    def start_captions(self, eid: str, *, model: str = "small", language: str | None = None, device: str = "auto", translate: bool = False, hints: str = "",
+                       transcribe_fn=None) -> dict:
+        """Listen to the sound of the clips on the timeline in the background and put what is said on the timeline as caption lines.
+        The look of the captions (style, fonts, colours) is kept; the lines are replaced."""
+        with self.lock:
+            doc = self.get(eid)
+            if self.cap_jobs.get(eid, {}).get("state") == "running":
+                raise EditError("The speech is already being listened to.")
+            if not doc["main"]:
+                raise EditError("Add a clip to the timeline first, then make the captions.")
+            job = {"state": "running", "message": "Getting the sound ready...", "words": 0}
+            self.cap_jobs[eid] = job
+
+        def run():
+            wav = self.dir(eid) / "captions_listen.wav"
+            try:
+                total = editrender.speech_wav(doc, wav)
+                job["message"] = "Listening to the speech (the first time the speech model is downloaded, which takes a little longer)..."
+                fn = transcribe_fn
+                if fn is None:
+                    from ..transcribe import transcribe as fn
+                result = fn(str(wav), model, language, device, lambda *_: None, hints=hints, **({"translate": True} if translate else {}))
+                from . import clipasr
+                words = clipasr.tidy(result.get("words", []), total)
+                lines = editcaptions.lines_from_words(words)
+                if not lines:
+                    job.update(state="error", message="No speech was heard. Captions need someone talking in the clips.")
+                    return
+
+                def put(d):
+                    old = d.get("captions") or {}
+                    d["captions"] = editcaptions.clean_captions({**old, "on": True, "lines": lines})
+                self._change(eid, put)
+                job.update(state="done", message="Done.", words=len(words))
+            except (SystemExit, Exception) as e:  # noqa: BLE001 - tell the user in plain words, never lose the thread silently
+                job.update(state="error", message=str(e) if isinstance(e, (editrender.ExportError, EditError)) else f"Could not make the captions: {str(e)[:300]}")
+            finally:
+                wav.unlink(missing_ok=True)
+        threading.Thread(target=run, daemon=True).start()
+        return self.captions_status(eid)
 
     # -- export
     def export_status(self, eid: str) -> dict:

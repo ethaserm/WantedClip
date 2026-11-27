@@ -188,6 +188,11 @@ def clean_doc(raw, old: dict, now: float | None = None) -> dict:
         doc["main"] = clean_main(raw["main"], old["media"])
     doc["overlays"] = clean_overlays(raw["overlays"], old["media"]) if "overlays" in raw else clean_overlays(old.get("overlays"), old["media"])
     doc["audio"] = clean_audio(raw["audio"], old["media"]) if "audio" in raw else clean_audio(old.get("audio"), old["media"])
+    from . import editcaptions
+    if "captions" in raw:
+        doc["captions"] = editcaptions.clean_captions(raw["captions"])
+    elif old.get("captions"):
+        doc["captions"] = editcaptions.clean_captions(old["captions"])
     doc["updated"] = time.time() if now is None else now
     return doc
 
@@ -207,7 +212,7 @@ def public_media(m: dict) -> dict:
 
 def public_doc(doc: dict) -> dict:
     return {"id": doc["id"], "name": doc["name"], "created": doc["created"], "updated": doc["updated"], "format": doc["format"], "res": doc["res"], "fit": doc["fit"],
-            "media": {k: public_media(m) for k, m in doc["media"].items()}, "main": doc["main"], "overlays": doc.get("overlays", []), "audio": doc.get("audio", []), "duration": duration(doc)}
+            "media": {k: public_media(m) for k, m in doc["media"].items()}, "main": doc["main"], "overlays": doc.get("overlays", []), "audio": doc.get("audio", []), "captions": doc.get("captions"), "duration": duration(doc)}
 
 
 def summary(doc: dict) -> dict:
