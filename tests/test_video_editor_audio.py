@@ -174,4 +174,4 @@ def test_what_the_screen_offers_for_sounds_is_what_the_server_accepts():
     js = (Path(__file__).resolve().parent.parent / "wantedclip" / "gui" / "static" / "videoeditor.js").read_text(encoding="utf-8")
     assert tuple(re.findall(r"(\w+): '", re.search(r"const AUDIO_NAMES = \{(.*?)\};", js).group(1))) == editdoc.AUDIO_KINDS
     assert "as=sound" in js and "/media/music/" in js and "/media/sfx/" in js and "/media/sfxc/" in js                       # the routes the lists listen to and add from
-    assert re.search(r"fade_in: 0, fade_out: kind === 'music'", js) and "Math.min(10," in js and editdoc.FADE_MAX == 10.0
+    assert re.search(r"function soundItem\(m, kind, start, o = \{\}\)", js) and "fade_out: o.fade_out != null" in js and "Math.min(10," in js and editdoc.FADE_MAX == 10.0

@@ -2062,6 +2062,25 @@ class Handler(BaseHTTPRequestHandler):
             return str(dest / out.name)
         self._json(self._ve(ed.start_export, eid, copy_to), 202)
 
+    def h_ve_ask(self, qs, eid):
+        """Talk to the video editor: a sentence and a short description of the edit in, a reply and a list of checked operations out. Nothing is changed here;
+        the browser does the operations as one change that can be undone."""
+        from .. import editchat
+        ed = self._edits()
+        self._ve(ed.get, eid)
+        body = self._body()
+        message = editchat.clean_message(body.get("message"))
+        if not message:
+            raise ApiError(400, "Type what you want done first.")
+        try:
+            llm = self.app.writing_llm()
+            self._json(editchat.ask(llm, message, body.get("state"), body.get("history"), tuple(self._sfx_custom())))
+        except LLMError as e:
+            text = str(e)
+            if text.startswith("No AI is set up"):
+                raise ApiError(400, text)
+            raise ApiError(502, f"The AI couldn't answer right now: {text[:200]}")
+
     def h_ve_captions_start(self, qs, eid):
         """Listen to the speech of the clips on the timeline and write it as caption lines (in the background)."""
         ed = self._edits()
@@ -2938,6 +2957,7 @@ ROUTES = [
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/media"), Handler.h_ve_media_add),
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/upload"), Handler.h_ve_upload),
     ("DELETE", re.compile(r"/api/videoeditor/([0-9a-f]{8})/media/(m[0-9a-f]{6})"), Handler.h_ve_media_remove),
+    ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/ask"), Handler.h_ve_ask),
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/captions"), Handler.h_ve_captions_start),
     ("GET", re.compile(r"/api/videoeditor/([0-9a-f]{8})/captions"), Handler.h_ve_captions_status),
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/export"), Handler.h_ve_export_start),

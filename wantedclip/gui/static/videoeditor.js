@@ -826,15 +826,16 @@ window.WantedVideoEditor = (D) => {
       }
       return new Promise((resolve) => c.toBlob(resolve, 'image/png'));
     }
+    async function stickerMedia(spec) {                                    // the picture of a sticker: the one already in the edit, or drawn now and put there
+      const key = 'sticker-' + spec.id;
+      return Object.values(st.doc.media).find((x) => x.kind === 'image' && x.name === key) || uploadPicture(await drawSticker(spec), key + '.png');
+    }
+    const stickerSize = (spec) => (spec.emoji ? 20 : spec.id === 'arrow' || spec.id === 'circle' ? 24 : 40);
     async function addSticker(spec) {
       const key = 'sticker-' + spec.id;
       if (st.busy.has(key)) return;
       st.busy.add(key);
-      try {
-        let m = Object.values(st.doc.media).find((x) => x.kind === 'image' && x.name === key);
-        if (!m) m = await uploadPicture(await drawSticker(spec), key + '.png');
-        addImageOverlay(m.id, spec.emoji ? 20 : spec.id === 'arrow' || spec.id === 'circle' ? 24 : 40);
-      } catch (e) { toast(e.message, true); }
+      try { addImageOverlay((await stickerMedia(spec)).id, stickerSize(spec)); } catch (e) { toast(e.message, true); }
       st.busy.delete(key);
     }
     async function addOwnPictures(files) {
@@ -842,11 +843,15 @@ window.WantedVideoEditor = (D) => {
         try { const m = await uploadPicture(f, f.name); addImageOverlay(m.id, 40); } catch (e) { toast(e.message, true); }
       }
     }
-    function addSoundItem(m, kind, at) {
+    function soundItem(m, kind, start, o = {}) {                           // music stops at the end of the video; fades and volume are what a song usually wants
       const t = total(), dur = m.duration;
-      let start = at != null ? at : st.head, len = dur;
-      if (kind === 'music' && t > 0) { if (t - start < 1) start = 0; len = Math.min(dur, Math.max(MIN, t - start)); }          // music is put where the white line is and stops at the end of the video
-      const item = { id: aid(), kind, media: m.id, start: r3(Math.max(0, start)), in: 0, out: r3(len), volume: kind === 'music' ? 0.5 : 1, fade_in: 0, fade_out: kind === 'music' ? r3(Math.min(1, len / 2)) : 0, duck: false };
+      let len = dur;
+      if (kind === 'music' && t > 0) { if (t - start < 1) start = 0; len = Math.min(dur, Math.max(MIN, t - start)); }
+      return { id: aid(), kind, media: m.id, start: r3(Math.max(0, start)), in: 0, out: r3(len), volume: o.volume != null ? o.volume : (kind === 'music' ? 0.5 : 1), fade_in: o.fade_in || 0,
+        fade_out: o.fade_out != null ? o.fade_out : (kind === 'music' ? r3(Math.min(1, len / 2)) : 0), duck: kind === 'music' && !!o.duck };
+    }
+    function addSoundItem(m, kind, at) {
+      const item = soundItem(m, kind, at != null ? at : st.head);
       change(() => { st.doc.audio.push(item); });
       selectAudio(item.id);
       renderTimeline();
@@ -1209,8 +1214,157 @@ window.WantedVideoEditor = (D) => {
       const chosen = !!(p || (st.selOv && overlayById(st.selOv)) || (st.selAu && audioById(st.selAu)) || (st.selCap && capLine(st.selCap)));
       fill(inspector,
         ...(chosen ? [clip, video] : [video, clip]),                       // what you chose comes first
-        h('div', { class: 've-sect hint' }, 'Coming in the next updates: speed, transitions, filters and an AI helper.'));
+        h('div', { class: 've-sect hint' }, 'Coming in the next update: sending a finished edit to your Clips page and to YouTube.'));
     }
+
+    /* --- the AI helper: say what you want, the app checks the operations the AI suggests, and they are done as one change that Undo takes back */
+    const talk = [];                                                       // what was said, for follow-ups like "a bit more"
+    const askIn = h('input', { type: 'text', class: 've-askin', maxlength: 400, 'aria-label': 'Tell the editor what to do', placeholder: 'Tell the editor what to do, for example: cut the first 3 seconds and make it black and white' });
+    const askGo = h('button', { class: 'btn primary', type: 'button' }, icon('sparkle', 15), 'Do it');
+    const askReply = h('div', { class: 've-askreply', 'aria-live': 'polite' });
+    const describeEdit = () => ({
+      duration: r3(total()), playhead: r3(st.head), format: st.doc.format, res: st.doc.res, fit: st.doc.fit,
+      clips: layout().map((o) => ({ name: (st.doc.media[o.p.media] || {}).name || 'clip', start: r3(o.start), length: r3(o.len), speed: spd(o.p), volume: o.p.volume, filter: o.p.filter || 'none', transition: o.p.trans || 'none' })),
+      overlays: st.doc.overlays.map((o, i) => ({ index: i, kind: o.kind, text: o.text || '', start: o.start, end: o.end })),
+      sounds: st.doc.audio.map((a, i) => ({ index: i, kind: a.kind, name: (st.doc.media[a.media] || {}).name || '', start: a.start, length: r3(auLen(a)), volume: a.volume })),
+      songs: ((st.lib && st.lib.songs) || []).map((x) => ({ id: x.id, name: x.name, seconds: x.seconds })),
+      captions: st.doc.captions ? { on: st.doc.captions.on !== false, style: st.doc.captions.style || 'pop', lines: st.doc.captions.lines.length, first: (st.doc.captions.lines[0] || {}).text || '' } : null,
+    });
+    function splitMainAt(t) {                                              // cut the clip that plays at time t in two (false when t is at a cut already)
+      const loc = locate(t);
+      if (!loc || loc.off < MIN || loc.len - loc.off < MIN) return false;
+      const p = st.doc.main[loc.i], q = { ...p, id: rid(), in: r3(p.in + loc.off * spd(p)), trans: 'none' };
+      p.out = q.in; st.doc.main.splice(loc.i + 1, 0, q);
+      return true;
+    }
+    const clipAt = (t) => { const L = layout(); return (L.find((o) => t >= o.start - 1e-6 && t < o.start + o.len - 1e-6) || L[L.length - 1] || {}).p || null; };
+    const OPS_NEEDING_MEDIA = { add_music: (o) => ({ song: o.song }), add_sfx: (o) => (((st.lib && st.lib.sfx && st.lib.sfx.custom) || []).includes(o.name) ? { sfxc: o.name } : { sfx: o.name }) };
+    const badgeSpec = (id) => { const b = BADGES.find((x) => x[0] === id); return b && b[2] ? { id, label: b[1], color: b[2], ink: b[3] } : { id }; };
+    async function applyOps(ops) {                                         // returns what was done and what was not
+      const skipped = [], prep = new Map();
+      for (const [k, o] of ops.entries()) {                                // first: get the songs, effects and sticker pictures that some operations need
+        try {
+          if (OPS_NEEDING_MEDIA[o.op]) { const r = await api('POST', `/api/videoeditor/${eid}/media`, OPS_NEEDING_MEDIA[o.op](o)); mergeMedia(r.doc.media); prep.set(k, st.doc.media[r.media.id]); }
+          else if (o.op === 'add_sticker') prep.set(k, await stickerMedia(o.emoji ? { id: emojiId(o.emoji), emoji: o.emoji } : badgeSpec(o.badge)));
+        } catch (e) { skipped.push(`${o.op.replace(/_/g, ' ')} (${e.message})`); prep.set(k, null); }
+      }
+      const ovRef = st.doc.overlays.slice(), auRef = st.doc.audio.slice(), dropOv = new Set(), dropAu = new Set();      // the numbers the AI used are places in these lists as they were
+      let done = 0, captions = null;
+      const num = (v, lo, hi, d) => (v == null ? d : clamp(v, lo, hi));
+      const doOp = (o, k) => {
+        switch (o.op) {
+          case 'cut': {
+            const t = total(), from = o.from, to = o.to === 'end' ? t : Math.min(o.to, t);
+            if (from >= to - MIN || from >= t || (from <= 0.001 && to >= t - 0.001)) return false;       // nothing there, or it would take the whole video away
+            splitMainAt(to); splitMainAt(from);
+            st.doc.main = layout().filter((x) => !(x.start >= from - 1e-3 && x.start + x.len <= to + 1e-3)).map((x) => x.p);
+            return true;
+          }
+          case 'split': return splitMainAt(o.at);
+          case 'delete_clip': { const p = clipAt(o.at); if (!p) return false; st.doc.main.splice(st.doc.main.indexOf(p), 1); return true; }
+          case 'move_clip': { const p = clipAt(o.at); if (!p) return false; st.doc.main.splice(st.doc.main.indexOf(p), 1); st.doc.main.splice(clamp(o.position - 1, 0, st.doc.main.length), 0, p); return true; }
+          case 'set_clip': {
+            const targets = o.all ? st.doc.main : [clipAt(o.at)].filter(Boolean);
+            if (!targets.length) return false;
+            targets.forEach((p) => {
+              ['speed', 'volume', 'filter', 'bright', 'contrast', 'sat'].forEach((key) => { if (o[key] !== undefined) p[key] = o[key]; });
+              if (o.transition !== undefined) p.trans = o.transition;
+              if (o.transition_length !== undefined) p.trans_len = o.transition_length;
+            });
+            return true;
+          }
+          case 'set_video': ['format', 'res', 'fit'].forEach((key) => { if (o[key] !== undefined) st.doc[key] = o[key]; }); return true;
+          case 'add_text': {
+            const start = o.start != null ? o.start : 0;
+            st.doc.overlays.push({ id: oid(), kind: 'text', start: r3(start), end: r3(start + (o.length != null ? o.length : 3)), x: num(o.x, 0, 100, 50), y: num(o.y, 0, 100, 50), rot: num(o.rot, -180, 180, 0), opacity: num(o.opacity, 10, 100, 100),
+              text: o.text, font: o.font || 'Arial', size: num(o.size, TEXT_LIMITS.min, TEXT_LIMITS.max, 7), color: o.color || '#FFFFFF', outline: o.outline !== undefined ? o.outline : '#000000', bg: o.bg || '', bold: o.bold !== undefined ? o.bold : true, anim: o.anim || 'pop' });
+            return true;
+          }
+          case 'add_sticker': {
+            const m = prep.get(k);
+            if (!m) return false;
+            const start = o.start != null ? o.start : 0;
+            st.doc.overlays.push({ id: oid(), kind: 'image', media: m.id, start: r3(start), end: r3(start + (o.length != null ? o.length : 3)), x: num(o.x, 0, 100, 50), y: num(o.y, 0, 100, 50), rot: num(o.rot, -180, 180, 0), opacity: num(o.opacity, 10, 100, 100),
+              size: num(o.size, IMAGE_LIMITS.min, IMAGE_LIMITS.max, stickerSize(o.emoji ? { emoji: 1 } : { id: o.badge })), anim: o.anim || 'pop' });
+            return true;
+          }
+          case 'set_overlay': {
+            const t = ovRef[o.index];
+            if (!t || !st.doc.overlays.includes(t)) return false;
+            const lim = t.kind === 'text' ? TEXT_LIMITS : IMAGE_LIMITS;
+            if (o.text !== undefined && t.kind === 'text') t.text = o.text;
+            ['x', 'y', 'rot', 'opacity', 'color', 'outline', 'bg', 'font', 'bold', 'anim'].forEach((key) => { if (o[key] !== undefined && (t.kind === 'text' || !['color', 'outline', 'bg', 'font', 'bold'].includes(key))) t[key] = o[key]; });
+            if (o.size !== undefined) t.size = clamp(o.size, lim.min, lim.max);
+            if (o.start !== undefined || o.length !== undefined) { const len = o.length != null ? o.length : t.end - t.start; t.start = r3(o.start != null ? o.start : t.start); t.end = r3(t.start + len); }
+            return true;
+          }
+          case 'remove_overlay': { const t = ovRef[o.index]; if (!t) return false; dropOv.add(t); return true; }
+          case 'clear_overlays': { st.doc.overlays.forEach((t) => { if (o.what === 'all' || (o.what === 'text') === (t.kind === 'text')) dropOv.add(t); }); return true; }
+          case 'add_music': {
+            const m = prep.get(k);
+            if (!m) return false;
+            st.doc.audio.push(soundItem(m, 'music', o.start != null ? o.start : 0, o));
+            return true;
+          }
+          case 'add_sfx': {
+            const m = prep.get(k);
+            if (!m) return false;
+            st.doc.audio.push(soundItem(m, 'sfx', o.at, o));
+            return true;
+          }
+          case 'set_sound': {
+            const a = auRef[o.index];
+            if (!a || !st.doc.audio.includes(a)) return false;
+            ['volume', 'start', 'fade_in', 'fade_out'].forEach((key) => { if (o[key] !== undefined) a[key] = o[key]; });
+            if (o.duck !== undefined && a.kind === 'music') a.duck = o.duck;
+            return true;
+          }
+          case 'remove_sound': { const a = auRef[o.index]; if (!a) return false; dropAu.add(a); return true; }
+          case 'make_captions': captions = { english: o.english !== false }; return true;
+          case 'set_captions': {
+            const c = ensureCaps();
+            if (o.on !== undefined) c.on = o.on;
+            if (o.style !== undefined) { c.style = o.style; delete c.design.text; delete c.design.highlight; delete c.design.outline; }
+            if (o.design) Object.assign(c.design, o.design);
+            return true;
+          }
+          case 'clear_captions': if (!st.doc.captions) return false; st.doc.captions.lines = []; return true;
+          default: return false;
+        }
+      };
+      pause();
+      change(() => {
+        const say = (o) => (o.op === 'cut' ? `cut ${o.from} to ${o.to === 'end' ? 'the end' : o.to} s` : o.op.replace(/_/g, ' '));
+        ops.forEach((o, k) => { let ok = false; try { ok = doOp(o, k); } catch (e) { ok = false; } if (ok) done++; else if (!skipped.includes(say(o))) skipped.push(say(o)); });
+        if (dropOv.size) st.doc.overlays = st.doc.overlays.filter((t) => !dropOv.has(t));
+        if (dropAu.size) st.doc.audio = st.doc.audio.filter((a) => !dropAu.has(a));
+      });
+      renderMedia();
+      if (captions) makeCaptions(captions.english);                        // listening takes a while: it goes on in the background and is a change of its own when it is done
+      return { done, skipped };
+    }
+    async function askTheEditor() {
+      const text = askIn.value.trim();
+      if (!text) { askIn.focus(); return; }
+      askGo.disabled = askIn.disabled = true; askReply.classList.remove('bad'); askReply.textContent = 'Thinking...';
+      try {
+        const r = await api('POST', `/api/videoeditor/${eid}/ask`, { message: text, history: talk.slice(-6), state: describeEdit() });
+        talk.push({ role: 'user', text }, { role: 'assistant', text: r.reply });
+        let line = r.reply;
+        if (r.ops.length) {
+          const got = await applyOps(r.ops);
+          line += got.skipped.length ? ` (${got.done} done. Could not do: ${got.skipped.join(', ')}.)` : '';
+        }
+        askReply.textContent = line;
+        askIn.value = '';
+      } catch (e) { askReply.classList.add('bad'); askReply.textContent = e.message; }
+      askGo.disabled = askIn.disabled = false; askIn.focus();
+    }
+    askGo.addEventListener('click', askTheEditor);
+    askIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); askTheEditor(); } });
+    const askBox = h('div', { class: 've-ask' }, h('div', { class: 've-askrow' }, askIn, askGo),
+      h('div', { class: 've-askchips' }, ['Cut the first 3 seconds', 'Make it black and white', 'Add the text WOW at 2 seconds', 'Put the Chill music on it', 'Make captions'].map((t) => h('button', { class: 'askchip', type: 'button', onclick: () => { askIn.value = t; askIn.focus(); } }, t)),
+        h('span', { class: 've-askhint' }, 'Ctrl+Z takes it all back in one go')), askReply);
 
     /* --- the top bar and the export */
     const nameIn = h('input', { type: 'text', class: 've-name', maxlength: 60, 'aria-label': 'Name of this edit', placeholder: 'Name your video' });
@@ -1267,6 +1421,7 @@ window.WantedVideoEditor = (D) => {
     /* --- put it together */
     root.append(
       h('div', { class: 've-top' }, h('a', { class: 'btn ghost small', href: '#/video' }, icon('arrowLeft', 15), 'My edits'), nameIn, statusEl, h('span', { class: 've-grow' }), exportBtn),
+      askBox,
       h('div', { class: 've-main' },
         mediaBox,
         h('div', { class: 've-center' }, stageBox, h('div', { class: 've-controls' }, playBtn, timeEl)),

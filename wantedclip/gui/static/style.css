@@ -689,3 +689,12 @@ html[data-disguise] .style-chip.on,html[data-disguise] .seg-b.on,html[data-disgu
 .ve-pfx{position:absolute;left:6px;top:3px;font-size:12px;color:#fff;text-shadow:0 1px 2px #000;pointer-events:none}
 .ve-pmute+.ve-pfx{left:56px}
 .ve-transbox{margin:10px 0;padding:10px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface2)}
+
+/* the video editor: the AI helper */
+.ve-ask{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px}
+.ve-askrow{display:flex;gap:8px;align-items:center}
+.ve-askin{flex:1;min-width:0}
+.ve-askchips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+.ve-askhint{font-size:12px;color:var(--muted);margin-left:6px}
+.ve-askreply{margin-top:8px;font-size:14px;min-height:1.2em}
+.ve-askreply.bad{color:#c0392b}
