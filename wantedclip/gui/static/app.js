@@ -1825,7 +1825,7 @@ function projectView(pid) {
         const k = 'done|' + c.file;
         if (mediaKey !== k) {
           mediaKey = k; pctEl = null;
-          phone.replaceChildren(rank, dur, h('video', { controls: true, playsinline: true, preload: 'metadata', poster, src: mediaUrl(`/media/${pid}/clip/${idx}`, { v: c.file }) }));
+          phone.replaceChildren(rank, dur, h('video', { controls: true, playsinline: true, preload: 'metadata', poster: mediaUrl(`/media/${pid}/clipthumb/${idx}`, { v: c.file }), src: mediaUrl(`/media/${pid}/clip/${idx}`, { v: c.file }) }));
         }
       } else {
         const k = `thumb|${c.start}|${c.render}`;
@@ -2574,7 +2574,7 @@ function clipsView() {
   const inList = (r, f) => (f === 'all' ? true : f === 'posted' ? !!r.youtube : f === 'skipped' ? r.skipped : !r.youtube && !r.skipped);
   async function load() {
     try { rows = (await api('GET', '/api/clips/day')).clips; paint(); }
-    catch (e) { if (!/fetch|network|load failed/i.test(e.message)) fill(grid, h('div', { class: 'err' }, icon('alert', 22), h('div', {}, e.message))); }
+    catch (e) { painted = ''; if (!/fetch|network|load failed/i.test(e.message)) fill(grid, h('div', { class: 'err' }, icon('alert', 22), h('div', {}, e.message))); }
   }
   async function post(r, btn) {
     btn.disabled = true;
@@ -2588,7 +2588,7 @@ function clipsView() {
   }
   async function exportIt(r, btn) {
     btn.disabled = true;
-    try { await api('POST', `/api/projects/${r.pid}/export`, { indexes: [r.idx] }); toast('Exporting. It appears here when it is ready.'); } catch (e) { toast(e.message, true); }
+    try { await api('POST', `/api/projects/${r.pid}/export`, { indexes: [r.idx] }); toast('Exporting. It appears here when it is ready.'); } catch (e) { toast(e.message, true); btn.disabled = false; }
     load();
   }
   function editIt(r) {
@@ -2613,7 +2613,7 @@ function clipsView() {
   const ytWhenAny = (y) => (y.restricted ? 'kept private by YouTube' : y.publish_at ? 'goes public ' + new Date(y.publish_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : y.privacy || 'uploaded');
   function card(r) {
     const thumb = mediaUrl(`/media/${r.pid}/thumb`, { s: r.start });
-    const media = r.ready ? h('video', { controls: true, playsinline: true, preload: 'metadata', poster: thumb, src: mediaUrl(`/media/${r.pid}/clip/${r.idx}`, { v: r.file }) })
+    const media = r.ready ? h('video', { controls: true, playsinline: true, preload: 'metadata', poster: mediaUrl(`/media/${r.pid}/clipthumb/${r.idx}`, { v: r.file }), src: mediaUrl(`/media/${r.pid}/clip/${r.idx}`, { v: r.file }) })
       : h('div', { class: 'clipmedia-empty' }, h('img', { src: thumb, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }),
         h('span', {}, r.render === 'queued' || r.render === 'rendering' ? 'Exporting...' : r.render === 'error' ? 'Export failed' : 'Not exported yet'));
     const exportBtn = !r.ready && !['queued', 'rendering'].includes(r.render) ? h('button', { class: 'btn small', onclick: (e) => exportIt(r, e.target) }, 'Export') : null;
@@ -2622,7 +2622,7 @@ function clipsView() {
       h('div', { class: 'clipinfo' },
         h('div', { class: 'wt' }, h('span', { class: 'n' }, r.title || '(no title yet)')),
         r.hook ? h('div', { class: 'cliphook' }, '“' + r.hook + '”') : null,
-        h('div', { class: 'wstats' }, h('span', {}, r.streamer), h('span', {}, 'Rating ' + r.rating), h('span', {}, Math.round(r.seconds) + ' s'), h('span', {}, ago(r.made))),
+        h('div', { class: 'wstats' }, h('span', {}, r.streamer), h('span', {}, 'Rating ' + r.rating), h('span', {}, Math.round(r.seconds) + ' s'), h('span', { 'data-made': r.made }, ago(r.made))),
         r.reason ? h('div', { class: 'hint', style: { margin: 0 } }, r.reason) : null,
         r.similar ? h('div', { class: 'tag warn', title: r.similar.title }, `Maybe the same moment as ${r.similar.streamer}'s clip (made ${r.similar.seconds} s apart)`) : null,
         r.youtube ? h('a', { class: 'tag good', href: r.youtube.url, target: '_blank', rel: 'noopener' }, icon('check', 13), 'Posted · ' + ytWhenAny(r.youtube)) : null,
@@ -2635,7 +2635,25 @@ function clipsView() {
           !r.youtube ? (r.skipped ? h('button', { class: 'btn small', onclick: () => skip(r, false) }, 'Bring back') : h('button', { class: 'btn small ghost', onclick: () => skip(r, true) }, 'Skip')) : null,
           h('a', { class: 'btn small ghost', href: '#/p/' + r.pid, title: 'Open its project to change the cut, captions or look' }, 'Open'))));
   }
+  // A card is only built again when something it shows has changed. This page looks again every 5 seconds: if it built every card (and every video) each time,
+  // a clip you are watching would start over after a few seconds and every picture would show the loading circle again.
+  const cards = new Map();                                                                     // "project:clip" -> { sig, el }
+  function cardFor(r) {
+    const key = r.pid + ':' + r.idx, sig = JSON.stringify(r), hit = cards.get(key);
+    if (hit && hit.sig === sig) { const t = hit.el.querySelector('[data-made]'); if (t) t.textContent = ago(r.made); return hit.el; }
+    const el = card(r);
+    const keep = hit && hit.el.querySelector('video'), now = el.querySelector('video');
+    if (keep && now && keep.getAttribute('src') === now.getAttribute('src')) now.replaceWith(keep);     // only the words around the video changed: the same video keeps playing
+    cards.set(key, { sig, el });
+    return el;
+  }
+  let painted = '';
   function paint() {
+    const view = JSON.stringify([rows, filter, sortBy, only]);
+    if (view === painted) return;                                                             // nothing to show differently: leave the page (and the playing video) alone
+    painted = view;
+    const live = new Set(rows.map((r) => r.pid + ':' + r.idx));
+    for (const k of [...cards.keys()]) if (!live.has(k)) cards.delete(k);
     tabs.replaceChildren(...[...FILTERS.map(([k, t]) => h('button', { class: 'btn small' + (filter === k ? ' primary' : ''), onclick: () => { filter = k; paint(); } }, `${t} (${rows.filter((r) => inList(r, k)).length})`)),
       h('span', { style: { flex: 1 } }),
       only ? h('a', { class: 'btn small ghost', href: '#/clips' }, 'Show every stream') : null,
@@ -2650,7 +2668,7 @@ function clipsView() {
       const all = rows.filter((r) => r.streamer.toLowerCase() === g[0].streamer.toLowerCase());
       return h('details', { class: 'clipgroup', open: true },
         h('summary', {}, h('b', {}, g[0].streamer), h('span', { class: 'hint' }, ` ${g.length} clip${g.length === 1 ? '' : 's'}` + ` · ${all.filter((r) => r.ready).length} exported` + (waiting(all) ? ` · ${waiting(all)} exporting or waiting` : '') + ` · best rating ${Math.max(...g.map((r) => r.rating))}`)),
-        h('div', { class: 'clipgrid' }, g.map(card)));
+        h('div', { class: 'clipgrid' }, g.map(cardFor)));
     }) : h('div', { class: 'empty' }, rows.length ? 'Nothing in this list.' : 'No clips from streams yet. They appear here as soon as a stream makes one.'));
   }
   root.append(h('div', { class: 'section-title', style: { marginTop: '8px' } }, h('h2', {}, 'Clips from streams')),

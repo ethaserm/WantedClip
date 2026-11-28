@@ -2926,6 +2926,18 @@ class Handler(BaseHTTPRequestHandler):
         dl = f.name if (qs.get("dl") or [""])[0] == "1" else None
         self._send_file(f, "video/mp4", download=dl, cache="private, max-age=60")
 
+    def h_media_clip_thumb(self, qs, pid, idx):
+        """The first picture of an exported clip, taken from the clip itself (what its card shows before it plays; the recording it came from may be gone)."""
+        p = self._project(pid)
+        c = p["clips"][self._clip_index(p, idx)]
+        f = self.app.store.dir(pid) / (c.get("file") or "-")
+        if not c.get("file") or not f.is_file():
+            raise ApiError(404, "No thumbnail.")
+        out = self.app.store.dir(pid) / "thumbs" / f"clip_{f.stem}_{int(f.stat().st_mtime)}.jpg"            # a new export has a new name, so it gets a new picture
+        if not out.exists() and not make_thumb(str(f), min(1.0, max(0.0, (float(c["end"]) - float(c["start"])) / 2)), out):
+            raise ApiError(404, "No thumbnail.")
+        self._send_file(out, "image/jpeg", cache="private, max-age=3600")
+
     def h_media_clip_preview(self, qs, pid, idx):
         """The "Preview cut" video when the original cannot be played by a browser: a small mp4 of just this clip, made on demand."""
         p = self._project(pid)
@@ -3092,6 +3104,7 @@ ROUTES = [
     ("GET", re.compile(rf"/media/{PID}/clip/(\d+)/cover"), Handler.h_media_cover),
     ("GET", re.compile(rf"/media/{PID}/clip/(\d+)"), Handler.h_media_clip),
     ("GET", re.compile(rf"/media/{PID}/thumb"), Handler.h_media_thumb),
+    ("GET", re.compile(rf"/media/{PID}/clipthumb/(\d+)"), Handler.h_media_clip_thumb),
 ]
 
 
