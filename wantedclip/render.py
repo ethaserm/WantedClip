@@ -1,7 +1,9 @@
 """Cut, reframe and caption one clip in a single pass (one ffmpeg decode -> Python -> one encode)."""
 from __future__ import annotations
 
+import queue
 import subprocess
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -373,6 +375,87 @@ def true_size(src: str, info: VideoInfo, t: float, log=print) -> VideoInfo:
     return replace(info, width=w, height=h)
 
 
+class _Prefetch:
+    """Reads fixed-size pictures from the decoder on a thread of its own, so decoding the next pictures happens while the current one is being made.
+    read(n) gives the next chunk of n bytes (what is left at the very end, then b"")."""
+
+    def __init__(self, stream, size: int, depth: int = 5):
+        self.stream, self.size = stream, size
+        self.q: queue.Queue = queue.Queue(maxsize=depth)
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True, name="decode-ahead")
+        self.thread.start()
+
+    def _run(self) -> None:
+        try:
+            while not self.stop.is_set():
+                buf = self.stream.read(self.size)
+                while not self.stop.is_set():
+                    try:
+                        self.q.put(buf, timeout=0.2)
+                        break
+                    except queue.Full:
+                        continue
+                if len(buf) < self.size:
+                    return                                       # the end (a short or empty read)
+        except (OSError, ValueError):                            # the pipe was closed under us
+            pass
+        finally:
+            try:
+                self.q.put(b"", timeout=0.2)
+            except queue.Full:
+                pass
+
+    def read(self, n: int) -> bytes:
+        while True:
+            try:
+                return self.q.get(timeout=0.2)
+            except queue.Empty:
+                if not self.thread.is_alive():
+                    return b""
+
+    def close(self) -> None:
+        self.stop.set()
+
+
+class _AsyncWriter:
+    """Sends finished pictures to the encoder on a thread of its own, so the next picture is made while the encoder takes the last one.
+    A failure of the encoder (a closed pipe) is raised by the next write() or by close()."""
+
+    def __init__(self, stream, depth: int = 5):
+        self.stream = stream
+        self.q: queue.Queue = queue.Queue(maxsize=depth)
+        self.error: BaseException | None = None
+        self.thread = threading.Thread(target=self._run, daemon=True, name="encode-behind")
+        self.thread.start()
+
+    def _run(self) -> None:
+        while True:
+            item = self.q.get()
+            if item is None:
+                return
+            if self.error is None:
+                try:
+                    self.stream.write(item)
+                except BaseException as e:  # noqa: BLE001 - re-raised on the main thread
+                    self.error = e
+
+    def write(self, data) -> None:
+        if self.error is not None:
+            raise self.error
+        self.q.put(data)
+
+    def close(self) -> None:
+        self.q.put(None)
+        self.thread.join()
+        try:
+            self.stream.close()
+        except BrokenPipeError:
+            pass
+        if self.error is not None:
+            raise self.error
+
+
 def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_path: Path,
                 work: Path, opts: RenderOptions, detector: FaceDetector | None, name: str,
                 log=print, on_progress=None) -> Rendered:
@@ -458,6 +541,7 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
     err_path = work / f"{name}.ffmpeg.log"
     with open(err_path, "wb") as err:
         encoder = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stderr=err, cwd=str(work))
+        sink = _AsyncWriter(encoder.stdin)                 # the encoder is fed from a thread of its own: the next picture is made meanwhile
         last = None
         written = 0
         first_out = None
@@ -467,9 +551,10 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
                     ["ffmpeg", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{count / fps + 0.5 / fps:.3f}", "-i", src,
                      "-an", "-vf", f"fps={fps},scale={info.width}:{info.height}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],      # always this size, even if the recording changes size inside the clip
                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=frame_bytes)
+                ahead = _Prefetch(decoder.stdout, frame_bytes)     # the decoder is read from a thread of its own: the next pictures are ready in time
                 try:
                     for j in range(count):
-                        buf = decoder.stdout.read(frame_bytes)
+                        buf = ahead.read(frame_bytes)
                         if len(buf) == frame_bytes:
                             last = np.frombuffer(buf, np.uint8).reshape(info.height, info.width, 3)
                         elif last is None:
@@ -526,14 +611,16 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
                             first_out = out.copy()
                         if use_card or use_loop:
                             out = end_effects(out, written, n_frames, fps, use_card, use_loop, first_out)
-                        encoder.stdin.write(np.ascontiguousarray(out).data)
+                        sink.write(np.ascontiguousarray(out).data)
                         written += 1
                         if on_progress and written % 8 == 0:
                             on_progress(written / n_frames)  # may raise to cancel; the finally below cleans up
                 finally:
-                    decoder.stdout.close()
-                    decoder.terminate()
+                    ahead.close()
+                    decoder.kill()                                # not terminate(): with its output pipe full a politely stopped ffmpeg waits for room and never exits (it only reads, there is no file to finish)
                     decoder.wait()
+                    ahead.thread.join(timeout=3)
+                    decoder.stdout.close()
                 if last is None:
                     break
         except BrokenPipeError:
@@ -542,9 +629,9 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
             if animated is not None:
                 animated.close()
             try:
-                encoder.stdin.close()
-            except BrokenPipeError:
-                pass
+                sink.close()                               # the pictures still waiting are sent, then the encoder's input is closed
+            except (BrokenPipeError, OSError, ValueError):
+                pass                                       # the encoder died: the error is reported below from its own log
             encoder.wait()
     if encoder.returncode != 0 or not out_path.exists():
         tail = err_path.read_text(errors="replace")[-800:]
