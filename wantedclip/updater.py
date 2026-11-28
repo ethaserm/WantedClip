@@ -86,14 +86,9 @@ def test_release():
 
 
 def _ssl_context() -> ssl.SSLContext:
-    """The computer's own trusted certificates (what the browser uses), without Python 3.13's extra-strict checks of every certificate's fine print:
-    a school network or an antivirus program that looks inside secure connections uses a certificate that fails those ("Missing Authority Key
-    Identifier"). The chain and the name of the site are still checked."""
-    ctx = ssl.create_default_context()
-    strict = getattr(ssl, "VERIFY_X509_STRICT", 0)
-    if strict:
-        ctx.verify_flags &= ~strict
-    return ctx
+    """The computer's own trusted certificates (what the browser uses), without Python 3.13's extra-strict fine-print check (see net.py)."""
+    from .net import relaxed_context
+    return relaxed_context()
 
 
 def _is_certificate_problem(error: BaseException) -> bool:

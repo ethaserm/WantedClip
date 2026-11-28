@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 
 from .media import VideoInfo
+from .net import relaxed_context
 from .winpath import ascii_path
 
 YUNET_URL = ("https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/"
@@ -36,7 +37,7 @@ def _ensure_yunet() -> Path:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".part")
     deadline = time.time() + 30                      # a stalled connection must not freeze the whole export
-    with urllib.request.urlopen(YUNET_URL, timeout=10) as resp, open(tmp, "wb") as fh:
+    with urllib.request.urlopen(YUNET_URL, timeout=10, context=relaxed_context()) as resp, open(tmp, "wb") as fh:
         while chunk := resp.read(16384):
             fh.write(chunk)
             if time.time() > deadline:

@@ -676,7 +676,8 @@ def hls_window(playlist: str, seconds: float) -> tuple[int, float, float]:
 def fetch_playlist(url: str, headers: dict | None = None, timeout: float = 20.0) -> str:
     import urllib.request
     req = urllib.request.Request(url, headers=headers or {})
-    with urllib.request.urlopen(req, timeout=timeout) as r:                       # noqa: S310 - the address comes from yt-dlp
+    from .net import relaxed_context
+    with urllib.request.urlopen(req, timeout=timeout, context=relaxed_context()) as r:                       # noqa: S310 - the address comes from yt-dlp
         return r.read().decode("utf-8", "replace")
 
 

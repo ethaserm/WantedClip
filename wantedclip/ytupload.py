@@ -13,6 +13,7 @@ How it works
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import http.client
 import json
@@ -31,6 +32,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+from .net import relaxed_context
 from .posttext import clean_description, clean_hashtags, clean_tags, clean_title
 
 SCOPES = ("https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly")
@@ -70,14 +72,16 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect)
+@functools.lru_cache(maxsize=1)
+def _opener():
+    return urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=relaxed_context()))
 
 
 def _call(method: str, url: str, headers: dict | None = None, data: bytes | None = None, timeout: float = 60):
     """(status, headers with lowercase names, body). A network problem raises OSError; an error status is just returned."""
     req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
     try:
-        with _OPENER.open(req, timeout=timeout) as r:
+        with _opener().open(req, timeout=timeout) as r:
             return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
     except urllib.error.HTTPError as e:
         try:

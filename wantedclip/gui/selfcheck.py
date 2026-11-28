@@ -14,6 +14,8 @@ import urllib.request
 from datetime import date
 from pathlib import Path
 
+from ..net import relaxed_context
+
 ZOO = "https://www.youtube.com/watch?v=jNQXAC9IVRw"        # YouTube's first video: an ordinary, always-there video to test opening a link with
 
 
@@ -103,7 +105,7 @@ def check_internet() -> dict:
     for name, url in (("YouTube", "https://www.youtube.com/generate_204"), ("Google", "https://www.google.com/generate_204")):
         t0 = time.time()
         try:
-            urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=10).read(10)
+            urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=10, context=relaxed_context()).read(10)
             results.append((name, True, f"{time.time() - t0:.1f} s"))
         except urllib.error.HTTPError as e:
             results.append((name, e.code < 500, f"answered {e.code}"))

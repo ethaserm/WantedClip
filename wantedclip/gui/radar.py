@@ -19,6 +19,7 @@ import urllib.request
 from pathlib import Path
 
 from .. import streamclip as sc
+from ..net import relaxed_context
 from .streams import ACTIVE
 
 DEFAULTS = {"on": False, "keywords": "gta 6, gta vi, grand theft auto vi", "streamers": "", "anything": False, "min_viewers": 500, "auto_watch": False, "auto_choice": False, "alert_clips": True, "alert_problems": True, "max_auto": 4,
@@ -235,7 +236,7 @@ def yt_details(url: str, extra: dict) -> dict | None:
 def _http_json(method: str, url: str, headers: dict | None = None, data: bytes | None = None, timeout: float = 20):
     req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=timeout, context=relaxed_context()) as r:
             body = r.read()
     except urllib.error.HTTPError as e:
         try:
@@ -316,7 +317,7 @@ def send_ntfy(topic: str, title: str, message: str, click: str = "") -> None:
     if click.startswith("http"):
         headers["Click"] = click
     req = urllib.request.Request(f"{NTFY}/{urllib.parse.quote(topic)}", data=message.encode("utf-8"), method="POST", headers=headers)
-    urllib.request.urlopen(req, timeout=10).read()
+    urllib.request.urlopen(req, timeout=10, context=relaxed_context()).read()
 
 
 # ------------------------------------------------------------------------------------------- the radar

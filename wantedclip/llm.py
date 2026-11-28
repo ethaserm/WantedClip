@@ -30,6 +30,7 @@ def extract_json(text: str):
 
 
 from . import __version__  # noqa: E402
+from .net import relaxed_context  # noqa: E402
 
 USER_AGENT = f"Mozilla/5.0 (compatible; WantedClip/{__version__}; +https://github.com/ethaserm/FreeOpusClip)"
 
@@ -42,7 +43,7 @@ def _request(url: str, body: dict | None, headers: dict | None, timeout: float):
         headers={"Content-Type": "application/json", "User-Agent": USER_AGENT, **(headers or {})},
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=relaxed_context()) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:500]

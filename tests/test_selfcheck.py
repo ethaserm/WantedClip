@@ -66,10 +66,10 @@ def test_the_internet_check_names_what_it_could_not_reach(monkeypatch):
     class R:
         def read(self, n=-1):
             return b""
-    monkeypatch.setattr(sc.urllib.request, "urlopen", lambda req, timeout=0: R())
+    monkeypatch.setattr(sc.urllib.request, "urlopen", lambda req, timeout=0, context=None: R())
     assert sc.check_internet()["state"] == "ok"
 
-    def blocked(req, timeout=0):
+    def blocked(req, timeout=0, context=None):
         if "youtube" in req.full_url:
             raise urllib.error.URLError("proxy refused")
         return R()
