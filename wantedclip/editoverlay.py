@@ -25,7 +25,8 @@ def _line(o: dict, size: tuple[int, int]) -> str:
     px = max(8, int(round(h * float(o["size"]) / 100.0)))
     x, y = w * float(o["x"]) / 100.0, h * float(o["y"]) / 100.0
     boxed = bool(o.get("bg"))
-    tags = [f"\\an5\\fn{o.get('font') or 'Arial'}\\fs{px}\\b{1 if o.get('bold', True) else 0}\\1c&H{_bgr(o.get('color') or '#FFFFFF')}&\\shad0"]
+    shadow = f"\\shad{max(1, int(round(px * 0.035)))}\\4c&H000000&\\4a&H80&" if o.get("shadow") else "\\shad0"        # the same soft shadow the captions have
+    tags = [f"\\an5\\fn{o.get('font') or 'Arial'}\\fs{px}\\b{1 if o.get('bold', True) else 0}\\1c&H{_bgr(o.get('color') or '#FFFFFF')}&{shadow}"]
     if boxed:
         tags.append(f"\\3c&H{_bgr(o['bg'])}&\\bord{max(2, int(round(px * 0.3)))}")
     elif o.get("outline"):
@@ -45,7 +46,8 @@ def _line(o: dict, size: tuple[int, int]) -> str:
             tags.append(f"\\fad({int(FADE * 1000)},{int(FADE * 1000)})")
         elif anim == "pop":
             tags.append("\\fscx40\\fscy40\\t(0,180,\\fscx115\\fscy115)\\t(180,320,\\fscx100\\fscy100)\\fad(0,150)")
-    text = str(o["text"]).replace("\n", "\\N")
+    text = str(o["text"]).upper() if o.get("upper") else str(o["text"])
+    text = text.replace("\n", "\\N")
     style = "Box" if boxed else "Plain"
     return f"Dialogue: 1,{_ts(float(o['start']))},{_ts(float(o['end']))},{style},,0,0,0,,{{{''.join(tags)}}}{text}"
 

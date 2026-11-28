@@ -126,6 +126,16 @@ def _hex(v, default: str, allow_none: bool = False) -> str:
     return v.upper() if isinstance(v, str) and HEX_RE.fullmatch(v) else default
 
 
+# Text that looks like the words the app puts on its own clips (white capitals with a thick black edge and a soft shadow). The editor's Text tab has the same
+# four as buttons, and the AI helper asks for them by name ("look").
+TEXT_LOOKS = {
+    "pop": {"color": "#FFFFFF", "outline": "#000000", "bg": "", "bold": True, "shadow": True, "upper": True, "size": 6.5, "anim": "pop"},
+    "pop_yellow": {"color": "#FFE600", "outline": "#000000", "bg": "", "bold": True, "shadow": True, "upper": True, "size": 6.5, "anim": "pop"},
+    "action": {"color": "#FFFFFF", "outline": "#000000", "bg": "", "bold": True, "shadow": True, "upper": True, "size": 8.0, "anim": "pop", "y": 40.0},
+    "name": {"color": "#FFFFFF", "outline": "#000000", "bg": "", "bold": True, "shadow": True, "upper": False, "size": 4.5, "anim": "none", "y": 9.0},
+}
+
+
 def clean_overlays(raw, media: dict) -> list[dict]:
     """The overlays from the browser: only real kinds, pictures that exist, a place inside the picture, sizes and times in range, colours as #RRGGBB."""
     out: list[dict] = []
@@ -147,7 +157,7 @@ def clean_overlays(raw, media: dict) -> list[dict]:
                 continue
             item.update(text=text, size=round(_num(o.get("size"), *TEXT_SIZE, 6.0), 1), font=o["font"] if o.get("font") in CAPTION_FONTS else "Arial",
                         color=_hex(o.get("color"), "#FFFFFF"), outline=_hex(o["outline"], "#000000", True) if "outline" in o else "#000000", bg=_hex(o.get("bg"), "#000000", True) if o.get("bg") else "",
-                        bold=o["bold"] if isinstance(o.get("bold"), bool) else True)
+                        bold=o["bold"] if isinstance(o.get("bold"), bool) else True, shadow=o.get("shadow") is True, upper=o.get("upper") is True)
         start = _num(o.get("start"), 0.0, 21600.0, 0.0)
         end = _num(o.get("end"), start + MIN_LEN, start + 21600.0, start + 3.0)
         oid = o["id"] if isinstance(o.get("id"), str) and OVERLAY_RE.fullmatch(o["id"]) and o["id"] not in seen else "o" + secrets.token_hex(3)

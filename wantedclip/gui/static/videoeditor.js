@@ -12,7 +12,12 @@ window.WantedVideoEditor = (D) => {
   const FONTS = ['Arial', 'Arial Black', 'Impact', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Georgia', 'Comic Sans MS', 'Courier New', 'Segoe UI'];      // the same list the server accepts
   const ANIMS = [['none', 'Just appears'], ['fade', 'Fades in and out'], ['pop', 'Pops in'], ['slide', 'Slides up']];
   const TEXT_LIMITS = { min: 2, max: 30 }, IMAGE_LIMITS = { min: 3, max: 100 };
+  const POP = { color: '#FFFFFF', outline: '#000000', bg: '', shadow: true, upper: true, anim: 'pop' };                 // the look of the captions on the app's own clips
   const TEXT_PRESETS = [
+    ['Pop', { ...POP, text: 'PUSHES', size: 6.5 }],
+    ['Pop yellow', { ...POP, text: 'THIS.', size: 6.5, color: '#FFE600' }],
+    ['Action', { ...POP, text: '*BOOM*', size: 8, y: 40 }],
+    ['Name', { ...POP, text: 'Typical Gamer', size: 4.5, upper: false, anim: 'none', y: 9 }],
     ['Title', { text: 'Your title', size: 8, color: '#FFFFFF', outline: '#000000', bg: '', anim: 'pop' }],
     ['Yellow', { text: 'Yellow text', size: 7, color: '#FFD400', outline: '#000000', bg: '', anim: 'pop' }],
     ['Subtitle', { text: 'A line of words', size: 4.5, color: '#FFFFFF', outline: '', bg: '#000000', anim: 'fade', y: 80 }],
@@ -726,6 +731,8 @@ window.WantedVideoEditor = (D) => {
         Object.assign(el.style, { fontFamily: `"${o.font}", Arial, sans-serif`, fontSize: px + 'px', fontWeight: o.bold ? '700' : '400', color: o.color });
         if (o.bg) { span.style.background = o.bg; span.style.padding = `${px * 0.22}px ${px * 0.32}px`; span.style.borderRadius = '3px'; }
         else if (o.outline) { span.style.webkitTextStroke = `${px * 0.16}px ${o.outline}`; span.style.paintOrder = 'stroke fill'; }
+        if (o.upper) span.style.textTransform = 'uppercase';
+        if (o.shadow) span.style.textShadow = `0 ${px * 0.05}px ${px * 0.06}px rgba(0,0,0,.55)`;
         el.addEventListener('dblclick', () => { const t = inspector.querySelector('textarea'); if (t) { t.focus(); t.select(); } });
       } else {
         el = h('div', { class: 've-ovi pic' }, h('img', { alt: '', draggable: 'false', src: mediaUrl(`/media/edit/${eid}/${o.media}`) }));
@@ -743,7 +750,7 @@ window.WantedVideoEditor = (D) => {
         const on = t >= o.start - 1e-6 && t < o.end - 1e-6;
         let rec = ovEls.get(o.id);
         if (!on) { if (rec) rec.el.style.display = 'none'; continue; }
-        const key = JSON.stringify([o.text, o.font, o.size, o.color, o.outline, o.bg, o.bold, o.media, o.id === st.selOv, stage.clientHeight, stage.clientWidth]);
+        const key = JSON.stringify([o.text, o.font, o.size, o.color, o.outline, o.bg, o.bold, o.shadow, o.upper, o.media, o.id === st.selOv, stage.clientHeight, stage.clientWidth]);
         if (!rec || rec.key !== key) { if (rec) rec.el.remove(); rec = { el: buildOvEl(o), key }; ovEls.set(o.id, rec); ovLayer.append(rec.el); }
         const p = t - o.start, q = o.end - t, el = rec.el, H = stage.clientHeight || 600;
         let fade = 1, grow = 1, rise = 0;
@@ -789,7 +796,7 @@ window.WantedVideoEditor = (D) => {
     }
     function addText(preset) {
       const start = startFor();
-      addOverlay({ id: oid(), kind: 'text', start, end: r3(start + 3), x: 50, y: 50, rot: 0, opacity: 100, text: 'Your text', font: 'Arial', size: 7, color: '#FFFFFF', outline: '#000000', bg: '', bold: true, anim: 'pop', ...preset });
+      addOverlay({ id: oid(), kind: 'text', start, end: r3(start + 3), x: 50, y: 50, rot: 0, opacity: 100, text: 'Your text', font: 'Arial', size: 7, color: '#FFFFFF', outline: '#000000', bg: '', bold: true, shadow: false, upper: false, anim: 'pop', ...preset });
       setTimeout(() => { const t = inspector.querySelector('textarea'); if (t) { t.focus(); t.select(); } }, 60);
     }
     function addImageOverlay(mid, size) {
@@ -970,6 +977,7 @@ window.WantedVideoEditor = (D) => {
             sample.style.color = o.color; sample.style.fontWeight = '800';
             if (o.bg) { sample.style.background = o.bg; sample.style.padding = '2px 8px'; sample.style.borderRadius = '3px'; }
             else if (o.outline) { sample.style.webkitTextStroke = '3px ' + o.outline; sample.style.paintOrder = 'stroke fill'; }
+            if (o.shadow) sample.style.textShadow = '0 2px 3px rgba(0,0,0,.6)';
             return h('button', { class: 've-preset', title: 'Add "' + name + '" text', onclick: () => addText(o) }, sample, h('small', {}, name));
           })));
       } else if (st.tab === 'captions') {
@@ -1140,10 +1148,11 @@ window.WantedVideoEditor = (D) => {
       syncs.push(() => { if (document.activeElement !== ta) ta.value = o.text; });
       const bold = h('input', { type: 'checkbox', checked: !!o.bold, 'aria-label': 'Bold' });
       bold.addEventListener('change', () => change(() => { o.bold = bold.checked; }));
+      const flag = (key, label) => { const c = h('input', { type: 'checkbox', checked: !!o[key], 'aria-label': label }); c.addEventListener('change', () => change(() => { o[key] = c.checked; })); syncs.push(() => { c.checked = !!o[key]; }); return h('label', { class: 've-check' }, c, h('span', {}, label)); };
       return h('div', { class: 've-sect' }, h('div', { class: 'dhead' }, 'Text'), h('div', { class: 'dfield' }, h('label', {}, 'The words'), ta),
         sel('Font', FONTS.map((f) => [f, f]), o.font, (v) => change(() => { o.font = v; })),
         range('Size', 'size', TEXT_LIMITS.min, TEXT_LIMITS.max, 0.5, (v) => v + '%'),
-        h('label', { class: 've-check' }, bold, h('span', {}, 'Bold')),
+        h('label', { class: 've-check' }, bold, h('span', {}, 'Bold')), flag('upper', 'All capital letters'), flag('shadow', 'Shadow'),
         colour('Colour', 'color', null, '#FFFFFF'), colour('Outline', 'outline', 'Outline', '#000000'), colour('Box behind the words', 'bg', 'Box behind the words', '#000000'), ...common);
     }
     function pieceInspector(p, m, vol, volNum) {
@@ -1277,7 +1286,7 @@ window.WantedVideoEditor = (D) => {
           case 'add_text': {
             const start = o.start != null ? o.start : 0;
             st.doc.overlays.push({ id: oid(), kind: 'text', start: r3(start), end: r3(start + (o.length != null ? o.length : 3)), x: num(o.x, 0, 100, 50), y: num(o.y, 0, 100, 50), rot: num(o.rot, -180, 180, 0), opacity: num(o.opacity, 10, 100, 100),
-              text: o.text, font: o.font || 'Arial', size: num(o.size, TEXT_LIMITS.min, TEXT_LIMITS.max, 7), color: o.color || '#FFFFFF', outline: o.outline !== undefined ? o.outline : '#000000', bg: o.bg || '', bold: o.bold !== undefined ? o.bold : true, anim: o.anim || 'pop' });
+              text: o.text, font: o.font || 'Arial', size: num(o.size, TEXT_LIMITS.min, TEXT_LIMITS.max, 7), color: o.color || '#FFFFFF', outline: o.outline !== undefined ? o.outline : '#000000', bg: o.bg || '', bold: o.bold !== undefined ? o.bold : true, shadow: !!o.shadow, upper: !!o.upper, anim: o.anim || 'pop' });
             return true;
           }
           case 'add_sticker': {
@@ -1293,7 +1302,7 @@ window.WantedVideoEditor = (D) => {
             if (!t || !st.doc.overlays.includes(t)) return false;
             const lim = t.kind === 'text' ? TEXT_LIMITS : IMAGE_LIMITS;
             if (o.text !== undefined && t.kind === 'text') t.text = o.text;
-            ['x', 'y', 'rot', 'opacity', 'color', 'outline', 'bg', 'font', 'bold', 'anim'].forEach((key) => { if (o[key] !== undefined && (t.kind === 'text' || !['color', 'outline', 'bg', 'font', 'bold'].includes(key))) t[key] = o[key]; });
+            ['x', 'y', 'rot', 'opacity', 'color', 'outline', 'bg', 'font', 'bold', 'shadow', 'upper', 'anim'].forEach((key) => { if (o[key] !== undefined && (t.kind === 'text' || !['color', 'outline', 'bg', 'font', 'bold', 'shadow', 'upper'].includes(key))) t[key] = o[key]; });
             if (o.size !== undefined) t.size = clamp(o.size, lim.min, lim.max);
             if (o.start !== undefined || o.length !== undefined) { const len = o.length != null ? o.length : t.end - t.start; t.start = r3(o.start != null ? o.start : t.start); t.end = r3(t.start + len); }
             return true;

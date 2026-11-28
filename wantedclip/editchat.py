@@ -98,7 +98,7 @@ Operations (use only these, and only the fields shown):
 - {{"op":"move_clip","at":t,"position":k}}  move the clip playing at time t to be clip number k (1 = first).
 - {{"op":"set_clip","at":t  or  "all":true, "speed":0.25-4, "volume":0-2, "filter":{list(editdoc.FILTERS)}, "bright":-0.5-0.5, "contrast":0.5-2, "sat":0-2, "transition":{list(editdoc.TRANSITIONS)}, "transition_length":0.2-2}}  change the clip at time t (or every clip). Give only what changes. "transition" is how that clip STARTS. volume 1 is normal, sat 0 is black and white.
 - {{"op":"set_video","format":{list(FORMATS)},"res":"1080" or "720","fit":{list(editdoc.FITS)}}}  the shape and quality of the whole video.
-- {{"op":"add_text","text":"...","start":s,"length":secs,"x":0-100,"y":0-100,"size":2-30,"color":"#RRGGBB","outline":"#RRGGBB" or "","bg":"#RRGGBB" or "","bold":true/false,"font":one of {list(CAPTION_FONTS)},"anim":{list(editdoc.ANIMS)},"rot":-180-180,"opacity":10-100}}  words on the picture. x and y are percent from the left and from the top of the middle of the text; size is the height of the letters in percent of the video's height (6 is normal, 10 is big). Pick fitting hex colours for colour names.
+- {{"op":"add_text","text":"...","start":s,"length":secs,"x":0-100,"y":0-100,"size":2-30,"color":"#RRGGBB","outline":"#RRGGBB" or "","bg":"#RRGGBB" or "","bold":true/false,"font":one of {list(CAPTION_FONTS)},"anim":{list(editdoc.ANIMS)},"rot":-180-180,"opacity":10-100,"look":one of {list(editdoc.TEXT_LOOKS)},"shadow":true/false,"upper":true/false}}  words on the picture. x and y are percent from the left and from the top of the middle of the text; size is the height of the letters in percent of the video's height (6 is normal, 10 is big). Pick fitting hex colours for colour names. "look" is a ready-made look that fills in the colours, edge, shadow, capitals, size and place (anything you also give wins): "pop" = the look of the captions on the app's own clips (white capitals, thick black edge, shadow), "pop_yellow" = the same in yellow (to stress a word), "action" = an action or sound word written between stars like *PUSHES* or *BOOM* (bigger, a bit above the middle), "name" = the streamer's name at the top. Use "look" when someone asks for text like the clips' captions, an action word, or the name on top.
 - {{"op":"add_sticker","emoji":one of {list(EMOJI)}  or  "badge":one of {list(BADGES)},"start":s,"length":secs,"x":0-100,"y":0-100,"size":3-100,"anim":{list(editdoc.ANIMS)},"rot":-180-180}}  a sticker (size is the width in percent of the video's width; 20 is a normal emoji).
 - {{"op":"set_overlay","index":i, ...same fields as add_text/add_sticker (not emoji/badge)... }}  change a text or sticker that is already there.
 - {{"op":"remove_overlay","index":i}}  and  {{"op":"clear_overlays","what":"text" or "stickers" or "all"}}
@@ -120,6 +120,8 @@ def _text_fields(o: dict, out: dict, allow_text: bool = True) -> None:
     """The fields that text and stickers share, checked."""
     if allow_text and isinstance(o.get("text"), str) and _line(o["text"], editdoc.MAX_TEXT):
         out["text"] = _line(o["text"], editdoc.MAX_TEXT)
+    if allow_text and o.get("look") in editdoc.TEXT_LOOKS:                       # a ready-made look: the fields below, when given, still win
+        out.update(editdoc.TEXT_LOOKS[o["look"]])
     for key, lo, hi in (("start", 0, 21600), ("length", 0.1, 3600), ("x", 0, 100), ("y", 0, 100), ("size", 2, 100), ("rot", -180, 180), ("opacity", 10, 100)):
         v = _n(o.get(key), lo, hi)
         if v is not None:
@@ -136,6 +138,9 @@ def _text_fields(o: dict, out: dict, allow_text: bool = True) -> None:
         out["anim"] = o["anim"]
     if isinstance(o.get("bold"), bool):
         out["bold"] = o["bold"]
+    for key in ("shadow", "upper"):
+        if isinstance(o.get(key), bool):
+            out[key] = o[key]
 
 
 def _sound_fields(o: dict, out: dict) -> None:

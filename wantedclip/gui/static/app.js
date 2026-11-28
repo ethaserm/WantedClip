@@ -2917,7 +2917,7 @@ function editorView() {
         layoutRow('game_zoom', 'Zoom into the game picture'),
         layoutRow('game_x', 'Move the game picture left or right'),
         layoutRow('game_y', 'Move the game picture up or down'),
-        layoutRow('face_scale', 'Width of the face panel'),
+        layoutRow('face_scale', 'Width of the face panel (smaller = a sharper face)'),
         layoutRow('face_x', 'Move the face panel left or right'),
         layoutRow('face_zoom', 'Zoom into the face'),
         layoutRow('face_focus', 'Show more of the top or the bottom of the face', '0 = the top of the webcam picture, 100 = the bottom. It only matters when the panel is wider than the webcam picture, so a little has to be cut off.'),
