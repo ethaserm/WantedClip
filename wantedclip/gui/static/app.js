@@ -2254,6 +2254,67 @@ function radarCard() {
   return { el, async refresh() { try { st = await api('GET', '/api/radar'); sync(); } catch (e) { status.textContent = e.message; } } };
 }
 
+/* ------------------------------------------------------------------ find a streamer: live now, streamed lately, posted lately */
+function streamerCard() {
+  let busy = false;
+  const q = h('input', { type: 'text', maxlength: 120, placeholder: 'A streamer\'s name or channel link, e.g. kaicenat', 'aria-label': 'Streamer to look up', autocomplete: 'off' });
+  const out = h('div', { style: { display: 'grid', gap: '8px' } });
+  const ago = (t) => {
+    const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
+    return m < 2 ? 'just now' : m < 60 ? m + ' min ago' : m < 2880 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago';
+  };
+  const length = (s) => (s ? fmtDur(s) : '');
+  const note = (text, bad) => fill(out, h('div', { class: bad ? 'err' : 'hint' }, text));
+  function row(i, r) {
+    const kind = i.kind === 'live' ? ['LIVE now', 'bad'] : i.kind === 'stream' ? ['Past stream', ''] : ['Video', ''];
+    const bits = [i.kind === 'live' ? (i.views != null ? i.views.toLocaleString() + ' watching' : '') : (i.ts ? ago(i.ts) : 'date unknown'), length(i.seconds), i.kind !== 'live' && i.views != null ? i.views.toLocaleString() + ' views' : ''].filter(Boolean).join(' · ');
+    const go = h('button', { class: 'btn small' + (i.recent ? ' primary' : ''), title: i.kind === 'live' ? 'Records it and clips the moments by itself (and what you missed, as set under the radar)' : 'Downloads it, finds the best moments and makes clips',
+      onclick: async (e) => {
+        const b = e.currentTarget; b.disabled = true;
+        try {
+          if (i.kind === 'live') { await api('POST', '/api/streamer/watch', { url: i.url, name: i.channel }); toast('Watching ' + (i.channel || 'it') + ' now. Its clips appear under Clips.'); }
+          else { const p = await api('POST', '/api/projects', { url: i.url, title: (i.channel ? i.channel + ': ' : '') + i.title }); toast('Making clips from it. It is under Projects.'); location.hash = '#/p/' + p.id; }
+        } catch (err) { toast(err.message, true); b.disabled = false; }
+      } }, i.kind === 'live' ? 'Watch live' : 'Make clips');
+    return h('div', { class: 'moment' },
+      h('span', { class: 'tag ' + kind[1] }, kind[0]), h('span', { class: 'tag' }, i.platform === 'twitch' ? 'Twitch' : 'YouTube'),
+      i.recent && i.kind !== 'live' ? h('span', { class: 'tag good' }, 'Recent') : null,
+      h('a', { href: i.url, target: '_blank', rel: 'noopener', style: { flex: '1 1 260px', color: 'inherit', textDecoration: 'none' }, title: 'Open it in a new tab' }, h('b', {}, i.title || '(no title)')),
+      h('span', { class: 'hint', style: { margin: 0 } }, bits), go);
+  }
+  function show(r) {
+    const parts = [];
+    for (const c of r.channels) parts.push(h('div', { class: 'moment' }, h('span', { class: 'tag' }, c.platform === 'twitch' ? 'Twitch' : 'YouTube'),
+      h('a', { href: c.url, target: '_blank', rel: 'noopener', style: { color: 'inherit' } }, h('b', {}, c.name)),
+      c.live ? h('span', { class: 'tag bad' }, 'LIVE now' + (c.viewers != null ? ' · ' + c.viewers.toLocaleString() + ' watching' : '')) : h('span', { class: 'tag' }, 'not live')));
+    if (r.channels.length) {
+      const live = r.items.some((i) => i.kind === 'live'), recent = r.items.filter((i) => i.kind !== 'live' && i.recent).length;
+      parts.push(h('div', { style: { fontWeight: 650 } }, live ? 'Live right now: you can watch it and clip it as it happens.'
+        : recent ? `Yes: ${recent} stream${recent === 1 ? '' : 's'} or video${recent === 1 ? '' : 's'} in the last ${r.recent_days} days. Press Make clips on one.`
+        : r.items.length ? `Nothing in the last ${r.recent_days} days. The newest is from ${ago(r.newest || 0)}.` : 'No streams or videos found on their channel.'));
+    }
+    r.notes.forEach((n) => parts.push(h('div', { class: 'hint' }, n)));
+    if (!r.channels.length) parts.push(h('div', { class: 'hint' }, 'Check the spelling, or paste the link of their Twitch or YouTube channel.'));
+    r.items.forEach((i) => parts.push(row(i, r)));
+    fill(out, parts);
+  }
+  async function look() {
+    const text = q.value.trim();
+    if (busy) return;
+    if (!text) return note('Type a streamer\'s name, or paste the link of their channel.', true);
+    busy = true; go.disabled = true; go.textContent = 'Looking...'; note('Going to their channels... this takes a few seconds.');
+    try { show(await api('POST', '/api/streamer/look', { query: text })); } catch (e) { note(e.message, true); }
+    busy = false; go.disabled = false; go.textContent = 'Look';
+  }
+  const go = h('button', { class: 'btn small primary', onclick: look }, 'Look');
+  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') look(); });
+  const el = h('div', { class: 'card', style: { padding: '16px', display: 'grid', gap: '10px', marginBottom: '18px' } },
+    h('h3', { style: { margin: 0, fontSize: '16px' } }, 'Find a streamer'),
+    h('div', { class: 'hint', style: { margin: 0 } }, 'Type a streamer\'s name or paste their channel link. The app goes to their Twitch and YouTube channels and shows if they are live, streamed lately or posted a video lately, so you can clip it.'),
+    h('div', { style: { display: 'flex', gap: '10px', flexWrap: 'wrap' } }, h('div', { style: { flex: '1 1 260px' } }, q), go), out);
+  return { el };
+}
+
 /* ------------------------------------------------------------------ keep watching (sleep, lid, shutdown) */
 function formatCard() {
   const cur = () => (lastStatus && lastStatus.stream_format) || { reframe: 'action' };
@@ -2405,6 +2466,7 @@ function streamsView() {
   const list = h('div', { class: 'watchgrid' });
   const summary = h('div', { class: 'hint', style: { margin: '0 0 8px' } });
   const radar = radarCard();
+  const finder = streamerCard();
   const power = powerCard();
   const format = formatCard();
   const start = h('button', { class: 'btn primary', onclick: async () => {
@@ -2509,6 +2571,7 @@ function streamsView() {
     h('div', { class: 'section-title', style: { marginTop: '8px' } }, h('h2', {}, 'Watching')),
     summary, list,
     h('div', { style: { margin: '0 0 14px' } }, toggle('Play a sound for new clips and problems', localStorage.getItem('wc-sound') !== '0', (v) => { try { localStorage.setItem('wc-sound', v ? '1' : '0'); } catch (e) { /* kept for this visit only */ } if (v) chime('clip'); })),
+    finder.el,
     format.el,
     radar.el,
     power.el,

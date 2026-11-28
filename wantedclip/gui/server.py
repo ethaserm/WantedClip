@@ -55,6 +55,7 @@ from ..subtitles import build_cues, to_srt, to_vtt
 from ..tighten import caption_timeline
 from . import addons, jobs
 from . import radar as radar_mod
+from . import streamerlook as streamerlook_mod
 from . import selfcheck
 from .. import power as power_mod
 from ..keepawake import KeepAwake
@@ -113,6 +114,7 @@ class App:
         self.edits = Edits(self.store.root)                  # the video editor's edits (your own computer only)
         self.streams = None if public and not tools else streams_mod.StreamWatches(self.store, self.manager)   # stream watches: your own computer only
         self.radar = radar_mod.Radar(self.store, self.streams) if self.streams is not None else None     # looks for big live streams (your own computer only)
+        self.streamer = streamerlook_mod.StreamerLook(self.store) if self.streams is not None else None     # looks a streamer up: live now, streamed lately, posted lately
         if self.streams is not None and self.radar is not None:
             self.streams.alert = self.radar.alert          # clips and problems reach your phone through the radar's phone name (ntfy)
         self.keepawake = KeepAwake(self._needs_awake)           # started by main(): keeps the computer awake while streams are watched
@@ -1514,6 +1516,28 @@ class Handler(BaseHTTPRequestHandler):
     def _radar(self):
         self._streams()
         return self.app.radar
+
+    # -- look a streamer up (live now, streamed lately, posted lately) and clip what was found
+    def h_streamer_look(self, qs):
+        self._streams()
+        query = str(self._body().get("query") or "").strip()
+        if not query:
+            raise ApiError(400, "Type a streamer's name, or paste the link of their channel.")
+        try:
+            self._json(self.app.streamer.look(query))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+
+    def h_streamer_watch(self, qs):
+        self._streams()
+        body = self._body()
+        url = str(body.get("url") or "").strip()
+        if not re.match(r"https?://", url):
+            raise ApiError(400, "That is not a link.")
+        try:
+            self._json(self.app.radar.watch_url(url, str(body.get("name") or "")), 201)
+        except ValueError as e:
+            raise ApiError(400, str(e))
 
     def h_radar_get(self, qs):
         self._json(self._radar().state())
@@ -2978,6 +3002,8 @@ ROUTES = [
     ("POST", re.compile(r"/api/open-folder"), Handler.h_open_root),
     ("GET", re.compile(r"/api/extensions"), Handler.h_extensions),
     ("GET", re.compile(r"/media/x/([a-z0-9_-]{1,40})/([A-Za-z0-9_.-]{1,80})"), Handler.h_extension_file),
+    ("POST", re.compile(r"/api/streamer/look"), Handler.h_streamer_look),
+    ("POST", re.compile(r"/api/streamer/watch"), Handler.h_streamer_watch),
     ("GET", re.compile(r"/api/radar"), Handler.h_radar_get),
     ("POST", re.compile(r"/api/radar"), Handler.h_radar_save),
     ("POST", re.compile(r"/api/radar/check"), Handler.h_radar_check),

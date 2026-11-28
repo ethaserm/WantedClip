@@ -229,8 +229,11 @@ def yt_details(url: str, extra: dict) -> dict | None:
     count = info.get("concurrent_view_count")
     if count is None and live:
         count = info.get("view_count")                       # a Twitch channel says its audience this way
+    when, length = info.get("release_timestamp") or info.get("timestamp"), info.get("duration")
     return {"live": live, "viewers": int(count) if isinstance(count, (int, float)) else None, "id": str(info.get("id") or ""), "url": str(info.get("webpage_url") or url),
-            "title": str(info.get("title") or ""), "channel": str(info.get("channel") or info.get("uploader") or "")}
+            "title": str(info.get("title") or ""), "channel": str(info.get("channel") or info.get("uploader") or ""),
+            "timestamp": float(when) if isinstance(when, (int, float)) and not isinstance(when, bool) else None,
+            "duration": float(length) if isinstance(length, (int, float)) and not isinstance(length, bool) else None}
 
 
 def _http_json(method: str, url: str, headers: dict | None = None, data: bytes | None = None, timeout: float = 20):
@@ -627,6 +630,14 @@ class Radar:
             self._event("error", f"Couldn't start watching {item['channel']}: {e}")
             return
         self._event("watching", f"Started watching {item['channel'] or item['url']}. It will record it and make the clips by itself.", item["url"])
+
+    def watch_url(self, url: str, name: str = "") -> dict:
+        """Start watching a live stream you found by searching for a streamer (with what you chose for the radar: how sensitive, and how far back to clip)."""
+        item = {"id": re.sub(r"^.*[=/]", "", url.rstrip("/")), "url": url}
+        if self._already_watched(item):
+            raise ValueError("That stream is already being watched.")
+        s = self.settings()
+        return self.streams.start(url, name=name[:60], sensitivity=s["sensitivity"], autoclip=s["autoclip"], buildup=15, auto_export=True, lookback=s["lookback"])
 
     def watch_now(self, key: str) -> dict:
         """The "Watch it" button: start watching one found stream, big enough or not."""
