@@ -215,7 +215,7 @@ def yt_search(query: str, extra: dict, limit: int = 15, sort: str = "relevance")
     return out
 
 
-def yt_details(url: str, extra: dict) -> dict | None:
+def yt_details(url: str, extra: dict, strict: bool = False) -> dict | None:
     """Is this video (or channel) live right now, and how many are watching: {live, viewers or None, id, url, title, channel}, or None when it cannot be read."""
     try:
         import yt_dlp
@@ -224,6 +224,8 @@ def yt_details(url: str, extra: dict) -> dict | None:
         with yt_dlp.YoutubeDL(opts) as y:
             info = y.extract_info(url, download=False) or {}
     except Exception:  # noqa: BLE001
+        if strict:
+            raise                                          # the caller wants to know why (offline, missing, no connection ...)
         return None
     live = bool(info.get("is_live") or info.get("live_status") == "is_live")
     count = info.get("concurrent_view_count")
@@ -341,10 +343,17 @@ class Radar:
         self.search_youtube = self._search_both
         self.details_youtube = lambda url: yt_details(url, self._ytdlp_extra())
         self.fetch_twitch = lambda cid, secret, terms, logins=(), anything=False: self.twitch.live(cid, secret, terms, logins, anything)
-        self.details_twitch = lambda url: yt_details(url, {})                                   # a Twitch channel through yt-dlp: no key needed
+        self.details_twitch = lambda url: yt_details(url, self._net_extra())                    # a Twitch channel through yt-dlp: no key needed
         self.search_streamer = lambda q: yt_search(q, self._ytdlp_extra(), 15, "relevance")   # one search is enough to find a streamer
         self.send_phone = send_ntfy
         self.free_bytes = lambda: shutil.disk_usage(self.store.root).free
+
+    def _net_extra(self) -> dict:
+        try:
+            from .ytauth import network_options
+            return network_options(self.store)
+        except Exception:  # noqa: BLE001
+            return {"compat_opts": ["no-certifi"]}
 
     def _ytdlp_extra(self) -> dict:
         try:

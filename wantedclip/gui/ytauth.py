@@ -54,6 +54,15 @@ def have_js_runtime() -> bool:
     return any(find_runtime(n) for n in RUNTIMES)
 
 
+def network_options(store) -> dict:
+    """yt-dlp options for any site that is not YouTube (Twitch ...): the computer's own list of trusted certificates, like the YouTube ones below. Without this
+    the built-in certificate bundle is used, which a school or work network (or an antivirus program) makes fail."""
+    opts: dict = {"compat_opts": ["no-certifi"]}
+    if store.settings().get("ignore_certs"):
+        opts["nocheckcertificate"] = True
+    return opts
+
+
 def auth_options(store) -> tuple[dict, str]:
     """yt-dlp options (the JavaScript runtime, and the user's YouTube login if there is one), and a name for the login
     ("cookies.txt", a browser, or "")."""

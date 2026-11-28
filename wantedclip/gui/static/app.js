@@ -2293,8 +2293,8 @@ function streamerCard() {
         : recent ? `Yes: ${recent} stream${recent === 1 ? '' : 's'} or video${recent === 1 ? '' : 's'} in the last ${r.recent_days} days. Press Make clips on one.`
         : r.items.length ? `Nothing in the last ${r.recent_days} days. The newest is from ${ago(r.newest || 0)}.` : 'No streams or videos found on their channel.'));
     }
-    r.notes.forEach((n) => parts.push(h('div', { class: 'hint' }, n)));
-    if (!r.channels.length) parts.push(h('div', { class: 'hint' }, 'Check the spelling, or paste the link of their Twitch or YouTube channel.'));
+    r.notes.forEach((n) => parts.push(h('div', { class: /^No (Twitch|YouTube) channel found/.test(n) ? 'hint' : 'err' }, n)));          // a site that did not answer is shown as a problem, a channel that is not there as a note
+    if (!r.channels.length && !r.problems) parts.push(h('div', { class: 'hint' }, 'Check the spelling, or paste the link of their Twitch or YouTube channel.'));
     r.items.forEach((i) => parts.push(row(i, r)));
     fill(out, parts);
   }
