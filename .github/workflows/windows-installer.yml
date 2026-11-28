@@ -282,6 +282,7 @@ jobs:
           Write-Host "the zip copy took the update, kept its start script, and restarted"
 
       - uses: actions/upload-artifact@v4
+        continue-on-error: true   # a spare copy only: if the account's artifact storage is full this must not stop the real release below
         with:
           name: WantedClip-Setup
           path: |
