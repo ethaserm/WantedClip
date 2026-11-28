@@ -14,6 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from wantedclip import promo
+
 from wantedclip import ytupload as yt
 from wantedclip.ytupload import Account, Endpoints, UploadQueue, YouTubeError
 
@@ -659,7 +661,11 @@ def test_the_first_clips_post_text_is_what_youtube_receives(app_api, google):
     assert c.app.uploads.wait(30)
     sn = google.insert_body["snippet"]
     assert sn["title"] == "GTA 6 Trailer 2: Cops unite" and sn["tags"] == ["gta 6", "cops"]
-    assert sn["description"] == "Cops join forces.\n\n#shorts #gta6"
+    assert sn["description"] == "Cops join forces.\n\n" + promo.CREDIT_LINE + "\n\n#shorts #gta6"                 # the line about the channel ends the description (on unless switched off in Settings)
+    c.app.store.save_settings({"credit_line": False})
+    assert c.call("POST", f"/api/projects/{pid}/youtube", {"items": [{"idx": 0}], "again": True})[0] == 200
+    assert c.app.uploads.wait(30)
+    assert google.insert_body["snippet"]["description"] == "Cops join forces.\n\n#shorts #gta6"                   # switched off: as it was written
 
 
 def test_a_locked_private_upload_is_remembered_on_the_clip(app_api, google):

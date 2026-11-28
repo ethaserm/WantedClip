@@ -277,6 +277,25 @@ document.getElementById('verline').textContent = 'WantedClip ' + (document.body.
 const NAV = { home: ['Dashboard', 'home'], projects: ['Projects', 'film'], download: ['Downloader', 'download'], video: ['Video editor', 'scissors'], streams: ['Streams', 'radio'], clips: ['Clips', 'layers'], editor: ['Editor', 'edit'], campaigns: ['Campaigns', 'tag'], music: ['Music', 'music'] };
 for (const [key, [, ic]] of Object.entries(NAV)) document.getElementById('nav-' + key).prepend(icon(ic, 18));
 
+const USAGE_TEXT = 'Once a day the app sends a small note to the person who made it: a random number (not linked to you), the app version, your Windows version, a name only if you type one, and how many times you started a project, exported a clip, watched a stream, edited a video or looked a streamer up. Never your videos, links, channels, file names or anything you typed. Off sends nothing.';
+let usageAsked = false;
+function askUsage() {                                  // once, in plain words; a "no" sends nothing ever (see stats.py)
+  const st = lastStatus && lastStatus.stats;
+  if (usageAsked || !st || !st.ask) return;
+  usageAsked = true;
+  const who = (lastStatus.promo && lastStatus.promo.name) || 'the maker';
+  const name = h('input', { type: 'text', maxlength: 40, placeholder: 'Your name (you can leave this empty)', 'aria-label': 'Your name (optional)' });
+  const answer = async (yes) => {
+    try { await api('POST', '/api/stats', { choice: yes, name: name.value }); await refreshStatus(); toast(yes ? 'Thank you!' : 'OK. Nothing is sent.'); } catch (e) { toast(e.message, true); }
+    m.close();
+  };
+  const m = openModal(h('div', {},
+    h('div', { class: 'mhead' }, h('h2', {}, 'Can the app count you as a user?')),
+    h('p', {}, `This app is free. It helps ${who} to know that people use it. ` + USAGE_TEXT),
+    h('div', { class: 'field' }, h('label', {}, 'Your name (optional)'), name),
+    h('div', { class: 'wacts', style: { marginTop: '10px' } }, h('button', { class: 'btn primary', onclick: () => answer(true) }, 'Yes, count me'), h('button', { class: 'btn', onclick: () => answer(false) }, 'No thanks')),
+    h('div', { class: 'hint' }, 'You can change this any time in Settings.')));
+}
 async function openSettings() {
   await refreshStatus();
   const s = lastStatus || { ollama: {}, home: '' };
@@ -382,6 +401,22 @@ async function openSettings() {
       sel.value = s.cookies_browser || '';
       sel.addEventListener('change', async () => { try { await api('POST', '/api/settings', { cookies_browser: sel.value }); toast('Saved.'); } catch (e) { toast(e.message, true); } });
       return row('YouTube login (age-restricted videos)', 'Only needed for videos YouTube asks you to sign in for. Pick the browser you are signed in with, and close it before downloading.', sel);
+    })(),
+    s.public || !s.promo ? null : row('Follow ' + s.promo.name, 'The channel behind this app: ' + s.promo.blurb, h('a', { class: 'btn small primary', href: s.promo.subscribe, target: '_blank', rel: 'noopener' }, 'Open the channel')),
+    s.public || !s.promo ? null : row('A line about ' + s.promo.name + ' in my YouTube descriptions', `When the app posts a clip to YouTube, its description ends with: "${s.promo.credit}". It is never added to a clip that is in a campaign (a campaign's own rules come first). Switch it off here any time.`,
+      toggle('', !!s.promo.credit_on, async (v) => { try { await api('POST', '/api/settings', { credit_line: v }); toast(v ? 'On.' : 'Off. Descriptions end as you wrote them.'); await refreshStatus(); } catch (e) { toast(e.message, true); } })),
+    s.public ? null : (() => {
+      const code = h('input', { type: 'text', placeholder: s.mark_removed ? 'The mark is off' : 'The free code', 'aria-label': 'Code to remove the WantedClip mark', autocomplete: 'off', style: { maxWidth: '200px' } });
+      const send = async (value, okText) => { try { const r = await api('POST', '/api/licence', { code: value }); await refreshStatus(); code.value = ''; code.placeholder = r.mark_removed ? 'The mark is off' : 'The free code'; toast(okText(r)); } catch (e) { toast(e.message, true); } };
+      return row('The WantedClip mark on my clips', s.mark_removed ? 'The small animated "WantedClip" mark is off. You can put it back.' : `Every clip carries a small animated "WantedClip" mark. Subscribe to ${s.promo ? s.promo.name : 'the channel'} and ask for the free code, then type it here to take the mark off (or type your own words under Watermark in the Editor).`,
+        h('div', { class: 'linkrow' }, code, h('button', { class: 'btn small', onclick: () => code.value.trim() && send(code.value.trim(), (r) => (r.mark_removed ? 'The mark is off now.' : 'Done.')) }, 'Use code'),
+          s.mark_removed ? h('button', { class: 'btn small ghost', onclick: () => send('', () => 'The mark is back on your clips.') }, 'Put the mark back') : null));
+    })(),
+    s.public || !s.stats || !s.stats.configured ? null : (() => {
+      const name = h('input', { type: 'text', value: s.stats.name || '', maxlength: 40, placeholder: 'Your name (you can leave this empty)', 'aria-label': 'Your name (optional)', style: { maxWidth: '220px' } });
+      const save = async (yes) => { try { await api('POST', '/api/stats', { choice: yes, name: name.value }); await refreshStatus(); toast(yes ? 'Saved. Thank you!' : 'Off. Nothing is sent.'); } catch (e) { toast(e.message, true); } };
+      name.addEventListener('change', () => { if (s.stats.choice === true) save(true); });
+      return row('Count me as a user', USAGE_TEXT, h('div', { class: 'linkrow' }, toggle('', s.stats.choice === true, (v) => save(v)), name));
     })(),
     row('Disguise mode', 'Changes how the whole app looks and what everything is called, so it looks like a plain study notes page. Just a look. You can also press Alt+Shift+D anywhere.',
       toggle('', window.FOCDisguise && window.FOCDisguise.on(), (v) => window.FOCDisguise && window.FOCDisguise.set(v))),
@@ -1075,6 +1110,7 @@ function projectView(pid) {
 
     const m = openModal(h('div', {},
       h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'Upload to YouTube'),
+        plan.credit ? h('div', { class: 'hint' }, `Each description ends with: "${plan.credit}" (not for clips in a campaign). Turn it off in Settings.`) : null,
         h('div', { class: 'hint' }, `Channel: ${(plan.channel && plan.channel.title) || 'your channel'}. Each clip goes with its own title, description, hashtags and tags (edit them under the clip, "Post text").`)),
         h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))),
       h('div', { class: 'opts' }, h('div', { class: 'field' }, h('label', {}, 'Who can watch'), priv), h('div', { class: 'field' }, h('label', {}, 'Category'), cat)),
@@ -3393,6 +3429,7 @@ function dashboardView() {
   const tile = (href, ic, title, sub) => h('a', { class: 'tile', href }, h('span', { class: 'tile-ic' }, icon(ic, 22)), h('span', {}, h('b', {}, title), h('small', {}, sub)));
   const stat = (label, value, sub, href) => h('a', { class: 'stat', href }, h('small', {}, label), h('b', {}, String(value)), h('span', {}, sub));
   const statsRow = h('div', { class: 'stats' });
+  const channelBox = h('div', {});
   const watchBox = h('div', { class: 'card dcard' }), postBox = h('div', { class: 'card dcard' }), campBox = h('div', { class: 'card dcard' }), projBox = h('div', { class: 'card dcard' });
   const head = (title, href, more) => h('div', { class: 'dcard-h' }, h('h2', {}, title), href ? h('a', { class: 'btn small ghost', href }, more || 'Open') : null);
   const WATCH_TEXT = { waiting: 'Waiting for it to go live', recording: 'Recording', retrying: 'Trying again', stopping: 'Stopping' };
@@ -3401,11 +3438,15 @@ function dashboardView() {
     h('div', { class: 'tiles' },
       tile('#/projects', 'film', 'Clip a video', 'Paste a link or add a file'), tile('#/streams', 'radio', 'Watch a stream', 'Record it and clip it live'),
       tile('#/campaigns', 'tag', 'Campaigns', 'Banners and posting rules'), tile('#/editor', 'edit', 'Editor', 'Change how clips look')),
-    statsRow, h('div', { class: 'dashcols' }, h('div', { class: 'dashcol' }, watchBox, postBox), h('div', { class: 'dashcol' }, campBox, projBox)));
+    channelBox, statsRow, h('div', { class: 'dashcols' }, h('div', { class: 'dashcol' }, watchBox, postBox), h('div', { class: 'dashcol' }, campBox, projBox)));
   async function load() {
     const [projects, streams, day] = await Promise.all([
       api('GET', '/api/projects').catch(() => []), api('GET', '/api/streams').catch(() => ({ watches: [] })), api('GET', '/api/clips/day').catch(() => ({ clips: [] })), loadCampaigns()]);
     if (dead) return;
+    const pr = lastStatus && !lastStatus.public && lastStatus.promo;
+    fill(channelBox, pr ? h('div', { class: 'card', style: { padding: '12px 16px', margin: '0 0 14px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' } },
+      h('div', { style: { flex: '1 1 260px' } }, h('b', {}, 'Follow ' + pr.name), h('div', { class: 'hint', style: { margin: 0 } }, 'The channel behind this app: ' + pr.blurb)),
+      h('a', { class: 'btn small primary', href: pr.subscribe, target: '_blank', rel: 'noopener' }, 'Open the channel')) : null);
     const active = (streams.watches || []).filter((w) => ['waiting', 'recording', 'retrying', 'stopping'].includes(w.status));
     const recording = active.filter((w) => w.status === 'recording').length;
     const toPost = (day.clips || []).filter((r) => !r.youtube && !r.skipped);
@@ -3473,6 +3514,7 @@ function syncNav() {
 async function route() {
   if (view && view.destroy) view.destroy();
   if (!lastStatus) await refreshStatus();  // pages adapt to the website version, so know which one this is
+  askUsage();
   const m = location.hash.match(/^#\/p\/([0-9a-f]{10})/);
   await extensionsReady;
   const x = location.hash.match(/^#\/x\/([a-z0-9_-]+)/);

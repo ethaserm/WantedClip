@@ -459,7 +459,7 @@ def parse_publish_at(text, now: datetime | None = None) -> str:
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def clip_fields(clip: dict, project_title: str = "", words: list[dict] | None = None, base_tags="", streamer: str = "") -> dict:
+def clip_fields(clip: dict, project_title: str = "", words: list[dict] | None = None, base_tags="", streamer: str = "", credit: str = "") -> dict:
     """The title, description, hashtags and tags that will go with a clip: its Post text, with a basic version made on the
     spot for anything missing. 'basic' says some of it came from that basic version (no AI wrote it)."""
     from .posttext import rule_based_post
@@ -482,6 +482,8 @@ def clip_fields(clip: dict, project_title: str = "", words: list[dict] | None = 
         description = (description + "\n\n" if description else "") + f"Clip from {streamer}'s live stream. Go and watch them live."      # credit where the clip came from
     elif streamer and "live stream" not in description.lower():
         description += f"\n\nClip from {streamer}'s live stream. Go and watch them live."
+    if credit and credit.lower() not in description.lower():              # the line about the channel behind the app (a switch in Settings; none for campaign clips)
+        description = (description + "\n\n" if description else "") + credit
     hashtags = post.get("hashtags") or fallback().get("hashtags", [])
     tags = post.get("tags") or fallback().get("tags", [])
     return {"title": title, "description": description, "hashtags": list(hashtags), "tags": list(tags),

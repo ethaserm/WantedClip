@@ -36,7 +36,8 @@ from .. import __version__, media
 from ..highlights import Clip, build_units, fmt_ts
 from ..llm import LLMError, OllamaLLM, make_llm
 from ..brand import clean_brand
-from .. import campaigns, editdoc, overlay
+from .. import campaigns, editdoc, overlay, promo
+from .. import stats as stats_mod
 from ..captions import CAPTION_FONTS, DEFAULT_HOOK_STYLE, HOOK_STYLES, SIZE_SCALE, STYLES, clean_design
 from ..layout import LIMITS as LAYOUT_LIMITS, clean_layout
 from ..presets import output_size
@@ -114,6 +115,7 @@ class App:
         self.edits = Edits(self.store.root)                  # the video editor's edits (your own computer only)
         self.streams = None if public and not tools else streams_mod.StreamWatches(self.store, self.manager)   # stream watches: your own computer only
         self.radar = radar_mod.Radar(self.store, self.streams) if self.streams is not None else None     # looks for big live streams (your own computer only)
+        self.stats = None if public else stats_mod.Stats(self.store)        # counts how the app is used, only after you said yes (and only once a form to send to is set up)
         self.streamer = streamerlook_mod.StreamerLook(self.store) if self.streams is not None else None     # looks a streamer up: live now, streamed lately, posted lately
         if self.streams is not None and self.radar is not None:
             self.streams.alert = self.radar.alert          # clips and problems reach your phone through the radar's phone name (ntfy)
@@ -196,9 +198,16 @@ class App:
             "remote": self.remote,
             "home": "" if self.public else str(self.store.root), "public": self.public, "tools": self.tools, "streams": self.streams is not None,
             "chat_helper": importlib.util.find_spec("chat_downloader") is not None,
+            "promo": promo.public(self.store.settings()), "mark_removed": False if self.public else not self._mark_on(),
+            "stats": self.stats.state() if self.stats is not None else {"configured": False, "choice": None, "name": "", "ask": False},
         }
         self._status = (time.time(), data)
         return data
+
+    @staticmethod
+    def _mark_on() -> bool:
+        from .. import watermark
+        return watermark.active()
 
     def _needs_awake(self) -> bool:
         """True while a stream is being watched (or waited for), or the radar is switched on and looking."""
@@ -600,6 +609,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(403, "This page is out of date. Reload it.")
             for m, rx, fn in (*ROUTES, *self.app.addon_routes):
                 if (m == method or (m == "GET" and method == "HEAD")) and (hit := rx.fullmatch(path)):
+                    if self.app.stats is not None:
+                        self.app.stats.note(method, path)                         # counted only for people who said yes (see stats.py)
                     return fn(self, qs, *hit.groups())
             raise ApiError(404, "Not found.")
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
@@ -768,6 +779,8 @@ class Handler(BaseHTTPRequestHandler):
             patch["autoclip_folder"] = videos
         if isinstance(body.get("ignore_certs"), bool):
             patch["ignore_certs"] = body["ignore_certs"]
+        if isinstance(body.get("credit_line"), bool):               # the line about the channel at the end of YouTube descriptions (see promo.py)
+            patch["credit_line"] = body["credit_line"]
         if "watermark_text" in body or "watermark_pos" in body:        # the animated mark on every clip: type what it should say
             from .. import watermark
             if "watermark_text" in body:
@@ -1538,6 +1551,39 @@ class Handler(BaseHTTPRequestHandler):
             self._json(self.app.radar.watch_url(url, str(body.get("name") or "")), 201)
         except ValueError as e:
             raise ApiError(400, str(e))
+
+    # -- the app's maker: the licence code that takes the WantedClip mark off, and the (optional) usage count
+    def h_licence_set(self, qs):
+        """Type the free code to take the WantedClip mark off the clips; an empty box puts the mark back."""
+        self._local_only()
+        from .. import watermark as wm
+        code = str(self._body().get("code") or "").strip()[:80]
+        files = wm.key_files()
+        if not code:
+            for f in files:
+                f.unlink(missing_ok=True)
+        else:
+            if not wm._is_the_code(code, wm.KEY_SALT, wm.KEY_ROUNDS, wm.KEY_HASH):
+                raise ApiError(400, "That code is not right. Check it and try again (capitals and dashes do not matter).")
+            files[0].parent.mkdir(parents=True, exist_ok=True)
+            files[0].write_text(code + "\n", encoding="utf-8")
+        self.app._status = None
+        self._json({"mark_removed": not wm.active()})
+
+    def h_stats_get(self, qs):
+        self._local_only()
+        self._json(self.app.stats.state())
+
+    def h_stats_set(self, qs):
+        self._local_only()
+        body = self._body()
+        if not isinstance(body.get("choice"), bool):
+            raise ApiError(400, "Say yes or no.")
+        state = self.app.stats.choose(body["choice"], str(body.get("name") or ""))
+        self.app._status = None
+        if body["choice"]:
+            self.app.stats.start()
+        self._json(state)
 
     def h_radar_get(self, qs):
         self._json(self._radar().state())
@@ -2790,7 +2836,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.app.youtube
 
     def _yt_status(self) -> dict:
-        return {**self._yt().status(), "uploads": self.app.uploads.states(), "categories": ytupload.CATEGORIES}
+        return {**self._yt().status(), "uploads": self.app.uploads.states(), "categories": ytupload.CATEGORIES, "credit": promo.credit_for(self.app.store.settings())}
 
     def h_yt_status(self, qs):
         self._json(self._yt_status())
@@ -2924,8 +2970,9 @@ class Handler(BaseHTTPRequestHandler):
                     when = ytupload.parse_publish_at(it["publish_at"])
                 except ytupload.YouTubeError as e:
                     raise ApiError(400, f"{name}: {e}")
-            fields = ytupload.clip_fields(c, p.get("title", ""), words, base_tags, streamer=_streamer_of(p))
-            fields = campaigns.apply_required(fields, campaigns.effective(c, p["export"], self.app.store.campaigns()))
+            camp = campaigns.effective(c, p["export"], self.app.store.campaigns())
+            fields = ytupload.clip_fields(c, p.get("title", ""), words, base_tags, streamer=_streamer_of(p), credit=promo.credit_for(self.app.store.settings(), camp))
+            fields = campaigns.apply_required(fields, camp)
             meta = ytupload.video_metadata(fields, category=category, privacy=privacy, publish_at=when, seconds=float(c["end"]) - float(c["start"]))
             self.app.uploads.submit(pid, c["uid"], f, meta, title=meta["snippet"]["title"])
             queued += 1
@@ -3002,6 +3049,9 @@ ROUTES = [
     ("POST", re.compile(r"/api/open-folder"), Handler.h_open_root),
     ("GET", re.compile(r"/api/extensions"), Handler.h_extensions),
     ("GET", re.compile(r"/media/x/([a-z0-9_-]{1,40})/([A-Za-z0-9_.-]{1,80})"), Handler.h_extension_file),
+    ("POST", re.compile(r"/api/licence"), Handler.h_licence_set),
+    ("GET", re.compile(r"/api/stats"), Handler.h_stats_get),
+    ("POST", re.compile(r"/api/stats"), Handler.h_stats_set),
     ("POST", re.compile(r"/api/streamer/look"), Handler.h_streamer_look),
     ("POST", re.compile(r"/api/streamer/watch"), Handler.h_streamer_watch),
     ("GET", re.compile(r"/api/radar"), Handler.h_radar_get),
@@ -3461,6 +3511,8 @@ def main(argv: list[str] | None = None) -> None:
             print(f"\n  Picked up {picked} stream watch{'es' if picked != 1 else ''} from last time.")
     if app.radar is not None:
         app.radar.resume()                          # the stream radar carries on if you left it switched on
+    if app.stats is not None:
+        app.stats.start()                           # a note about how the app is used, once a day, only if you said yes (nothing happens before that)
     print(f"\n  WantedClip is running at {url}" + ("" if local else "  (password protected)"))
     if remote:
         print("  Open it on your phone or another device (sign in with your password):")
