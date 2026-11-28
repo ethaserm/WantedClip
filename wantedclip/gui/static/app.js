@@ -2130,7 +2130,7 @@ function openLayoutPicker(current, onPick) {
 const galleryLink = (get, onPick) => h('button', { class: 'btn ghost small', type: 'button', style: { justifySelf: 'start' }, onclick: () => openLayoutPicker(get(), onPick) }, icon('film', 14), 'See what each looks like');
 
 /* ------------------------------------------------------------------ stream radar */
-// Looks for big live streams of a game (GTA 6 ...), tells you, and can start watching them by itself.
+// Looks for big live streams (a game or tag, streamers you name, or any big stream), tells you, and can start watching them by itself.
 function radarBeep() {
   try {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -2153,7 +2153,7 @@ async function radarAlerts() {
       if (ev.kind === 'live') {
         toast(ev.text, false); radarBeep();
         if ('Notification' in window && Notification.permission === 'granted') {
-          const n = new Notification('GTA stream is live', { body: ev.text });
+          const n = new Notification('Stream is live', { body: ev.text });
           n.onclick = () => { window.focus(); location.hash = '#/streams'; };
         }
       } else if (ev.kind === 'watching') toast(ev.text, false);
@@ -2164,7 +2164,7 @@ async function radarAlerts() {
 
 function radarCard() {
   let st = null, looking = false;
-  const save = async (patch) => { try { st = await api('POST', '/api/radar', patch); sync(); } catch (e) { toast(e.message, true); } };
+  const save = async (patch) => { try { st = await api('POST', '/api/radar', patch); sync(); } catch (e) { toast(e.message, true); sync(); } };       // a refused change puts the old value back
   const status = h('div', { class: 'hint' });
   const liveList = h('div');
   const eventList = h('div');
@@ -2183,7 +2183,9 @@ function radarCard() {
     const f = selectField(label, options, options[0][0], (v) => save({ [key]: Number(v) }), hint);
     return { i: f.querySelector('select'), el: f };
   };
-  const kw = text('Words to look for', 'keywords', 'Separate with commas. "gta 6" also finds GTA VI.');
+  const kw = text('Words, a game or a tag', 'keywords', 'Put a comma between them. For example: gta 6, valorant, just chatting, irl. "gta 6" also finds GTA VI.');
+  const streamers = text('Streamers', 'streamers', 'Names or channel links, with a comma between. For example: kaicenat, xqc. It finds them when they go live, whatever they play (Twitch and YouTube).', 'text', 'kaicenat, xqc');
+  const anyOn = toggle('Any big stream, any game, any streamer (needs the free Twitch key below)', false, (v) => save({ anything: v }));
   const minV = num('Alert me from this many viewers', 'min_viewers');
   const every = pick('Look every', 'every', [[2, '2 minutes'], [3, '3 minutes'], [5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes']]);
   const maxAuto = pick('Watch at once (by itself)', 'max_auto', [[1, '1 stream'], [2, '2 streams'], [3, '3 streams'], [4, '4 streams'], [6, '6 streams'], [8, '8 streams'], [10, '10 streams'], [12, '12 streams']], 'Each recording takes disk space and internet speed.');
@@ -2221,10 +2223,11 @@ function radarCard() {
     const c = st.settings;
     onBox.querySelector('input').checked = !!c.on;
     autoOn.querySelector('input').checked = !!c.auto_watch;
+    anyOn.querySelector('input').checked = !!c.anything;
     alertClips.querySelector('input').checked = c.alert_clips !== false;
     alertProblems.querySelector('input').checked = c.alert_problems !== false;
     const put = (el, v) => { if (document.activeElement !== el) el.value = v; };
-    put(kw.i, c.keywords); put(minV.i, c.min_viewers); put(every.i, c.every); put(maxAuto.i, c.max_auto); put(hours.i, c.max_hours); put(late.i, c.lookback); put(ntfy.i, c.ntfy); put(twId.i, c.twitch_id);
+    put(kw.i, c.keywords); put(streamers.i, c.streamers); put(minV.i, c.min_viewers); put(every.i, c.every); put(maxAuto.i, c.max_auto); put(hours.i, c.max_hours); put(late.i, c.lookback); put(ntfy.i, c.ntfy); put(twId.i, c.twitch_id);
     twSecret.i.placeholder = c.twitch_secret_set ? 'Saved (type to replace)' : '';
     const s = st.status;
     status.textContent = s.last
@@ -2242,9 +2245,10 @@ function radarCard() {
   const el = h('div', { class: 'card', style: { padding: '16px', display: 'grid', gap: '12px', marginBottom: '18px' } },
     h('div', { style: { display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' } }, h('h3', { style: { margin: 0, fontSize: '16px' } }, 'Stream radar'), onBox, h('span', { style: { flex: 1 } }), lookBtn, allow),
     status, h('div', { class: 'radar-live' }, liveList),
+    h('div', { class: 'opts' }, kw.el, streamers.el), anyOn,       // what to look for: not folded away, it is the first thing to choose
     h('div', { class: 'opts' }, late.el),                       // not folded away: it decides what Watch it does when you are late
     h('details', { class: 'more' }, h('summary', {}, 'Radar settings'),
-      h('div', { class: 'opts', style: { marginTop: '10px' } }, kw.el, minV.el, every.el, maxAuto.el, hours.el), autoOn,
+      h('div', { class: 'opts', style: { marginTop: '10px' } }, minV.el, every.el, maxAuto.el, hours.el), autoOn,
       h('details', { class: 'more' }, h('summary', {}, 'Phone alerts and Twitch keys'), h('div', { class: 'opts', style: { marginTop: '10px' } }, ntfy.el, twId.el, twSecret.el), h('div', { style: { display: 'grid', gap: '8px', marginTop: '10px' } }, alertClips, alertProblems))),
     eventList);
   return { el, async refresh() { try { st = await api('GET', '/api/radar'); sync(); } catch (e) { status.textContent = e.message; } } };

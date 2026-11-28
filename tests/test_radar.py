@@ -100,7 +100,7 @@ def test_a_big_matching_stream_is_announced_and_watched_once(radar):
     assert radar.found["yt:aaa111"]["big"] and not radar.found["yt:ccc333"]["big"]
     live = [e for e in radar.events if e["kind"] == "live"]
     assert len(live) == 1 and "2,000 watching" in live[0]["text"] and live[0]["url"].endswith("aaa111")
-    assert radar.sent == [("my-secret-topic-123", "GTA stream is live", live[0]["text"], live[0]["url"])]
+    assert radar.sent == [("my-secret-topic-123", "Stream is live", live[0]["text"], live[0]["url"])]
     (url, kw), = radar.streams.calls
     assert url.endswith("aaa111") and kw["auto_export"] is True and kw["lookback"] == 1000 and kw["sensitivity"] == 75 and kw["autoclip"] == 60
     assert any(e["kind"] == "watching" for e in radar.events)
@@ -165,7 +165,7 @@ def test_a_youtube_problem_is_shown_and_the_rest_carries_on(radar, tmp_path):
     def boom(q):
         raise RadarError("YouTube is asking this computer to prove it is not a robot.")
     radar.search_youtube = boom
-    radar.fetch_twitch = lambda cid, secret, terms: [{"id": "99", "url": "https://www.twitch.tv/big", "title": "GTA 6 day one", "channel": "Big", "viewers": 7000}]
+    radar.fetch_twitch = lambda cid, secret, terms, logins=(), anything=False: [{"id": "99", "url": "https://www.twitch.tv/big", "title": "GTA 6 day one", "channel": "Big", "viewers": 7000}]
     radar.save({"twitch_id": "abc", "twitch_secret": "def"})
     radar.check()
     st = radar.state()["status"]

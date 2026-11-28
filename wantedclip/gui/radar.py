@@ -1,4 +1,4 @@
-"""Stream radar: look for BIG live streams of a game (GTA 6 ...), tell you about them, and start watching them by itself.
+"""Stream radar: look for BIG live streams (a game, a tag, a streamer you name, or any big stream), tell you about them, and start watching them by itself.
 
 Every few minutes it asks YouTube (through yt-dlp, no key needed) and, if you gave it a free Twitch key, Twitch which streams are live
 and how many people are watching. A stream that matches your words and has enough viewers is a "find": you get an alert (in the app,
@@ -21,10 +21,11 @@ from pathlib import Path
 from .. import streamclip as sc
 from .streams import ACTIVE
 
-DEFAULTS = {"on": False, "keywords": "gta 6, gta vi, grand theft auto vi", "min_viewers": 500, "auto_watch": False, "auto_choice": False, "alert_clips": True, "alert_problems": True, "max_auto": 4,
+DEFAULTS = {"on": False, "keywords": "gta 6, gta vi, grand theft auto vi", "streamers": "", "anything": False, "min_viewers": 500, "auto_watch": False, "auto_choice": False, "alert_clips": True, "alert_problems": True, "max_auto": 4,
             "every": 2, "every_v": 0, "max_hours": 0, "youtube": True, "twitch_id": "", "twitch_secret": "", "ntfy": "", "sensitivity": 75, "autoclip": 60,
             "lookback": 1000}                     # when you are late: 0 off, 15 / 60 / 180 minutes, 1000 the whole stream
-EXTRA_WORDS = ("live", "early access", "gameplay", "launch")      # added to the first search word: what big streams put in their titles
+EXTRA_WORDS = ("live", "early access", "gameplay", "launch")      # added to the first search word of a big new game: what big streams put in their titles
+GENERIC_EXTRA_WORDS = ("live", "gameplay")                         # the same for any other word or tag
 MIN_FREE_BYTES = 15 * 1024 ** 3             # the radar never starts a recording when the disk has less than this free
 SYNONYMS = ("gta 6", "gta vi", "gta6", "gtavi", "grand theft auto vi", "grand theft auto 6")      # one game, many spellings
 TWITCH_API = "https://api.twitch.tv/helix"
@@ -63,6 +64,57 @@ def matches(text: str, terms: list[str]) -> bool:
     return any(re.search(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])", low) for t in terms)
 
 
+def split_streamers(text) -> list[str]:
+    """The streamers you typed (names, @names or channel links) split at commas and lines: at most 20, no repeats."""
+    out: list[str] = []
+    for part in re.split(r"[,\n]+", str(text or "")):
+        w = re.sub(r"\s+", " ", part).strip()[:120]
+        if w and w.lower() not in [o.lower() for o in out]:
+            out.append(w)
+    return out[:20]
+
+
+LOGIN = re.compile(r"[a-z0-9_]{3,25}")
+HANDLE = re.compile(r"[\w.\-]{3,40}")
+
+
+def parse_streamer(text: str) -> dict:
+    """What a typed streamer means: {"name": the words that must be in a channel's name, "twitch": a Twitch login or "", "youtube": the address that shows
+    a YouTube channel's stream or ""}. A plain name is tried as a Twitch login and searched for on YouTube. Raises ValueError, in plain words, for a link
+    that is not a Twitch or YouTube channel."""
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not t:
+        raise ValueError("A streamer needs a name.")
+    if re.match(r"(https?://|www\.|(m\.)?(twitch\.tv|youtube\.com|youtu\.be)/)", t, re.I):
+        u = urllib.parse.urlsplit(t if "://" in t else "https://" + t)
+        host = (u.hostname or "").lower()
+        host = host[4:] if host.startswith("www.") else host[2:] if host.startswith("m.") else host
+        parts = [urllib.parse.unquote(p) for p in u.path.split("/") if p]
+        if host == "twitch.tv" and parts and LOGIN.fullmatch(parts[0].lower()) and parts[0].lower() not in ("videos", "directory", "downloads"):
+            return {"name": parts[0].lower(), "twitch": parts[0].lower(), "youtube": ""}
+        if host == "youtube.com" and parts and parts[0].startswith("@") and HANDLE.fullmatch(parts[0][1:]):
+            return {"name": parts[0][1:].lower(), "twitch": "", "youtube": f"https://www.youtube.com/{parts[0]}/live"}
+        if host == "youtube.com" and len(parts) > 1 and parts[0] in ("channel", "c", "user") and HANDLE.fullmatch(parts[1]):
+            return {"name": "" if parts[0] == "channel" else parts[1].lower(), "twitch": "", "youtube": f"https://www.youtube.com/{parts[0]}/{parts[1]}/live"}
+        if host in ("youtube.com", "youtu.be", "twitch.tv"):
+            raise ValueError("That link is one video, not a streamer. Type the streamer's name, or paste the link of their channel.")
+        raise ValueError("Use the streamer's name, or the link of their Twitch or YouTube channel.")
+    name = t.lstrip("@").strip()
+    if not name or len(name) > 60:
+        raise ValueError("A streamer's name is 1 to 60 letters.")
+    flat = re.sub(r"\s+", "", name.lower())
+    handle = f"https://www.youtube.com/@{re.sub(chr(32), '', name)}/live" if t.startswith("@") and HANDLE.fullmatch(re.sub(r"\s+", "", name)) else ""
+    return {"name": name.lower(), "twitch": flat if LOGIN.fullmatch(flat) else "", "youtube": handle}
+
+
+def same_channel(name: str, channel: str) -> bool:
+    """Is this channel the streamer? Spaces, capitals and signs do not count ("kai cenat" is "Kai Cenat" and "KaiCenat Live"); a very short name must be exact."""
+    n, c = re.sub(r"[\W_]+", "", str(name or "").lower()), re.sub(r"[\W_]+", "", str(channel or "").lower())
+    if not n or not c:
+        return False
+    return n == c or (len(n) >= 4 and len(c) >= 4 and (n in c or c in n))
+
+
 # ------------------------------------------------------------------------------------------- settings
 
 def clean_settings(body: dict, old: dict) -> dict:
@@ -74,7 +126,7 @@ def clean_settings(body: dict, old: dict) -> dict:
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             s[key] = int(max(lo, min(hi, v)))
 
-    for key in ("on", "auto_watch", "youtube", "alert_clips", "alert_problems"):
+    for key in ("on", "auto_watch", "youtube", "alert_clips", "alert_problems", "anything"):
         if isinstance(body.get(key), bool):
             s[key] = body[key]
     if isinstance(body.get("auto_watch"), bool):
@@ -89,10 +141,14 @@ def clean_settings(body: dict, old: dict) -> dict:
     if not isinstance(body.get("lookback"), bool) and body.get("lookback") in (0, 15, 60, 180, 1000):
         s["lookback"] = int(body["lookback"])
     if isinstance(body.get("keywords"), str):
-        words = split_keywords(body["keywords"])
-        if not words:
-            raise ValueError("Write at least one word to look for, for example: gta 6")
-        s["keywords"] = ", ".join(words)
+        s["keywords"] = ", ".join(split_keywords(body["keywords"]))
+    if isinstance(body.get("streamers"), str):
+        names = split_streamers(body["streamers"])
+        for n in names:
+            parse_streamer(n)                         # a link that is not a streamer's channel is refused here, in plain words
+        s["streamers"] = ", ".join(names)
+    if not split_keywords(s["keywords"]) and not split_streamers(s["streamers"]) and not s["anything"]:
+        raise ValueError("Write at least one word or tag to look for (like gta 6 or valorant), or a streamer's name, or switch on \"Any big stream\".")
     if isinstance(body.get("ntfy"), str):
         topic = body["ntfy"].strip()
         if topic and not re.fullmatch(r"[A-Za-z0-9_-]{6,64}", topic):
@@ -159,7 +215,7 @@ def yt_search(query: str, extra: dict, limit: int = 15, sort: str = "relevance")
 
 
 def yt_details(url: str, extra: dict) -> dict | None:
-    """Is this video live right now, and how many are watching: {live, viewers or None, title, channel}, or None when it cannot be read."""
+    """Is this video (or channel) live right now, and how many are watching: {live, viewers or None, id, url, title, channel}, or None when it cannot be read."""
     try:
         import yt_dlp
         opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True, "socket_timeout": 20, "logger": sc._QuietLog(),
@@ -168,8 +224,11 @@ def yt_details(url: str, extra: dict) -> dict | None:
             info = y.extract_info(url, download=False) or {}
     except Exception:  # noqa: BLE001
         return None
+    live = bool(info.get("is_live") or info.get("live_status") == "is_live")
     count = info.get("concurrent_view_count")
-    return {"live": bool(info.get("is_live") or info.get("live_status") == "is_live"), "viewers": int(count) if isinstance(count, (int, float)) else None,
+    if count is None and live:
+        count = info.get("view_count")                       # a Twitch channel says its audience this way
+    return {"live": live, "viewers": int(count) if isinstance(count, (int, float)) else None, "id": str(info.get("id") or ""), "url": str(info.get("webpage_url") or url),
             "title": str(info.get("title") or ""), "channel": str(info.get("channel") or info.get("uploader") or "")}
 
 
@@ -209,26 +268,45 @@ class Twitch:
         self._token = (client_id, r["access_token"], self.clock() + int(r.get("expires_in") or 3600))
         return r["access_token"]
 
-    def live(self, client_id: str, secret: str, terms: list[str]) -> list[dict]:
-        """Live streams in the Grand Theft Auto categories, biggest first, that match a term in their title or category."""
+    def live(self, client_id: str, secret: str, terms: list[str], logins=(), anything: bool = False) -> list[dict]:
+        """Live streams that fit what you asked for: the streamers you named (Twitch lists only the ones live now), the streams of a game or category
+        that matches your words, streams with your words in their title, game or tags, and, when asked, the biggest streams of all."""
         headers = {"Client-Id": client_id, "Authorization": "Bearer " + self.token(client_id, secret)}
-        ids: dict[str, str] = {}
-        for q in list(dict.fromkeys([*terms[:3], "grand theft auto"])):
-            r = _http_json("GET", f"{self.api}/search/categories?" + urllib.parse.urlencode({"query": q, "first": 20}), headers)
-            for c in r.get("data") or []:
-                if re.search(r"grand theft auto|gta", str(c.get("name", "")), re.I):
-                    ids[str(c.get("id"))] = str(c.get("name"))
-        if not ids:
-            return []
-        query = urllib.parse.urlencode([("game_id", i) for i in list(ids)[:8]] + [("first", 100)])
-        r = _http_json("GET", f"{self.api}/streams?{query}", headers)
-        out = []
-        for s in r.get("data") or []:
-            if s.get("type", "live") != "live" or not matches(f"{s.get('title', '')} {s.get('game_name', '')}", terms):
-                continue
-            login = str(s.get("user_login") or "")
-            out.append({"id": str(s.get("id") or login), "url": f"https://www.twitch.tv/{login}", "title": str(s.get("title") or ""),
-                        "channel": str(s.get("user_name") or login), "viewers": int(s.get("viewer_count") or 0)})
+        out: list[dict] = []
+        seen: set[str] = set()
+
+        def streams(params):
+            return _http_json("GET", f"{self.api}/streams?" + urllib.parse.urlencode(params), headers).get("data") or []
+
+        def fits(s):
+            return matches(" ".join([str(s.get("title", "")), str(s.get("game_name", "")), *map(str, s.get("tags") or [])]), terms)
+
+        def take(rows, keep=lambda s: True):
+            for s in rows:
+                login = str(s.get("user_login") or "")
+                sid = str(s.get("id") or login)
+                if s.get("type", "live") != "live" or sid in seen or not keep(s):
+                    continue
+                seen.add(sid)
+                out.append({"id": sid, "url": f"https://www.twitch.tv/{login}", "title": str(s.get("title") or ""),
+                            "channel": str(s.get("user_name") or login), "viewers": int(s.get("viewer_count") or 0)})
+
+        names = list(dict.fromkeys(str(x).lower() for x in logins if x))[:100]
+        if names:
+            take(streams([("user_login", n) for n in names] + [("first", 100)]))
+        if terms:
+            gta = any(t in SYNONYMS for t in terms)
+            ids: dict[str, str] = {}
+            for q in dict.fromkeys([*terms[:3], *(["grand theft auto"] if gta else [])]):
+                r = _http_json("GET", f"{self.api}/search/categories?" + urllib.parse.urlencode({"query": q, "first": 20}), headers)
+                for c in r.get("data") or []:
+                    name = str(c.get("name", ""))
+                    if matches(name, terms) or (gta and re.search(r"grand theft auto|gta", name, re.I)):
+                        ids[str(c.get("id"))] = name
+            if ids:
+                take(streams([("game_id", i) for i in list(ids)[:8]] + [("first", 100)]), fits)
+        if terms or anything:
+            take(streams([("first", 100)]), (lambda s: True) if anything else fits)         # the biggest streams (Twitch lists them biggest first)
         return out
 
 
@@ -258,7 +336,9 @@ class Radar:
         # the parts that touch the network or the disk (tests swap them)
         self.search_youtube = self._search_both
         self.details_youtube = lambda url: yt_details(url, self._ytdlp_extra())
-        self.fetch_twitch = lambda cid, secret, terms: self.twitch.live(cid, secret, terms)
+        self.fetch_twitch = lambda cid, secret, terms, logins=(), anything=False: self.twitch.live(cid, secret, terms, logins, anything)
+        self.details_twitch = lambda url: yt_details(url, {})                                   # a Twitch channel through yt-dlp: no key needed
+        self.search_streamer = lambda q: yt_search(q, self._ytdlp_extra(), 15, "relevance")   # one search is enough to find a streamer
         self.send_phone = send_ntfy
         self.free_bytes = lambda: shutil.disk_usage(self.store.root).free
 
@@ -353,24 +433,38 @@ class Radar:
             self.status["checking"] = True
         try:
             s = self.settings()
-            terms = expand_terms(s["keywords"])
+            words = split_keywords(s["keywords"])
+            terms = expand_terms(words)
+            streamers = self._streamers(s)
             items: list[dict] = []
             if s["youtube"]:
+                got, problem = [], ""
                 try:
-                    got = self._look_youtube(split_keywords(s["keywords"]), terms)
-                    self.status["youtube"] = f"{len(got)} live" if got else "none live right now"
-                    items += got
+                    got += self._look_youtube(words, terms) if words else []
                 except RadarError as e:
-                    self.status["youtube"] = f"couldn't look: {e}"
+                    problem = str(e)
+                try:
+                    got += self._look_streamers_youtube(streamers)
+                except RadarError as e:
+                    problem = problem or str(e)
+                self.status["youtube"] = f"{len(got)} live" if got else (f"couldn't look: {problem}" if problem else "none live right now")
+                items += got
             else:
                 self.status["youtube"] = "off"
+            logins = [x["twitch"] for x in streamers if x["twitch"]]
             if s["twitch_id"] and s["twitch_secret"]:
                 try:
-                    got = [{**i, "platform": "twitch", "key": "tw:" + i["id"]} for i in self.fetch_twitch(s["twitch_id"], s["twitch_secret"], terms)]
+                    got = [{**i, "platform": "twitch", "key": "tw:" + i["id"]} for i in self.fetch_twitch(s["twitch_id"], s["twitch_secret"], terms, logins, s["anything"])]
                     self.status["twitch"] = f"{len(got)} live" if got else "none live right now"
                     items += got
                 except RadarError as e:
                     self.status["twitch"] = f"couldn't look: {e}"
+            elif logins:
+                got = self._look_twitch_by_name(logins)                      # without a key a streamer is looked up by name, one by one
+                self.status["twitch"] = (f"{len(got)} live" if got else "none live right now") + " (by name, no key)"
+                items += got
+            elif s["anything"]:
+                self.status["twitch"] = "add a free Twitch key to look at the biggest streams"
             else:
                 self.status["twitch"] = "no key (add a free Twitch key to look there too)"
             items.sort(key=lambda i: -(i["viewers"] or 0))
@@ -378,8 +472,10 @@ class Radar:
                 i["big"] = (i["viewers"] or 0) >= s["min_viewers"]
             with self.lock:
                 self.found = {i["key"]: i for i in items}
-                self.status["last"] = self.clock()
-            self._follow_up(s)
+            try:
+                self._follow_up(s)
+            finally:
+                self.status["last"] = self.clock()                  # "looked" means the alerts are in the list too (the page waits for this)
             return items
         finally:
             self.status["checking"] = False
@@ -399,7 +495,7 @@ class Radar:
     def _queries(self, words: list[str]) -> list[str]:
         """What to ask YouTube: your words, and the first one with the words big streams put in their titles (early access, gameplay, launch ...)."""
         queries = list(words[:3])
-        for extra in EXTRA_WORDS:
+        for extra in (EXTRA_WORDS if words and words[0] in SYNONYMS else GENERIC_EXTRA_WORDS):
             if words and f"{words[0]} {extra}" not in queries:
                 queries.append(f"{words[0]} {extra}")
         return queries
@@ -422,8 +518,12 @@ class Radar:
             for e in found:
                 if e["id"] not in seen and matches(e["title"], terms):
                     seen[e["id"]] = e
+        return self._with_audience(list(seen.values()))
+
+    def _with_audience(self, entries: list[dict]) -> list[dict]:
+        """The streams with their audience: a search that gave no count is asked about that one video (a few at most), and one that is not live is dropped."""
         out, lookups = [], 0
-        for e in sorted(seen.values(), key=lambda e: -(e["viewers"] or 0)):
+        for e in sorted(entries, key=lambda e: -(e["viewers"] or 0)):
             viewers = e["viewers"]
             if viewers is None and lookups < 12:                 # the search gave no audience count: ask about this one video
                 lookups += 1
@@ -436,6 +536,60 @@ class Radar:
             out.append({"key": "yt:" + e["id"], "id": e["id"], "platform": "youtube", "url": e["url"], "title": e["title"], "channel": e["channel"], "viewers": viewers})
         return out
 
+    def _streamers(self, s: dict) -> list[dict]:
+        """The streamers you named, understood (a name that cannot be read is skipped)."""
+        out = []
+        for x in split_streamers(s["streamers"]):
+            try:
+                out.append(parse_streamer(x))
+            except ValueError:
+                continue
+        return out
+
+    def _look_streamers_youtube(self, streamers: list[dict]) -> list[dict]:
+        """The named streamers on YouTube: a channel link is asked directly, a name is searched for and kept when the channel is that streamer."""
+        from concurrent.futures import ThreadPoolExecutor
+        jobs = [x for x in streamers if x["youtube"] or x["name"]]
+        if not jobs:
+            return []
+
+        def one(x):
+            try:
+                if x["youtube"]:
+                    d = self.details_youtube(x["youtube"])
+                    if not d or not d.get("live") or d.get("viewers") is None:
+                        return [], None
+                    vid = str(d.get("id") or "")
+                    return [{"id": vid, "url": d.get("url") or x["youtube"], "title": d.get("title", ""), "channel": d.get("channel") or x["name"], "viewers": d["viewers"]}] if vid else [], None
+                return [e for e in self.search_streamer(x["name"]) if same_channel(x["name"], e["channel"])], None
+            except RadarError as e:
+                return [], e
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            answers = list(pool.map(one, jobs))
+        if all(err for _, err in answers):
+            raise answers[0][1]
+        seen: dict[str, dict] = {}
+        for found, _ in answers:
+            for e in found:
+                seen.setdefault(e["id"], e)
+        return self._with_audience(list(seen.values()))
+
+    def _look_twitch_by_name(self, logins: list[str]) -> list[dict]:
+        """Twitch channels asked about one by one through yt-dlp (no key needed): the ones live now."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        def one(login):
+            try:
+                d = self.details_twitch(f"https://www.twitch.tv/{login}")
+            except Exception:  # noqa: BLE001
+                return None
+            if not d or not d.get("live"):
+                return None
+            return {"id": str(d.get("id") or login), "key": "tw:" + str(d.get("id") or login), "platform": "twitch", "url": f"https://www.twitch.tv/{login}", "title": d.get("title", ""),
+                    "channel": d.get("channel") or login, "viewers": int(d.get("viewers") or 0)}
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            return [i for i in pool.map(one, list(dict.fromkeys(logins))[:20]) if i]
+
     def _follow_up(self, s: dict) -> None:
         self._enforce_limits(s)
         for item in [i for i in self.found.values() if i["big"]]:
@@ -445,7 +599,7 @@ class Radar:
             self._save_alerted()
             text = f"{item['channel'] or 'A streamer'} is live with {item['viewers']:,} watching: {item['title'][:90]}"
             self._event("live", text, item["url"])
-            self._phone(s, "GTA stream is live", text, item["url"])
+            self._phone(s, "Stream is live", text, item["url"])
             if s["auto_watch"]:
                 self._auto_watch(item, s)
 
