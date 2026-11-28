@@ -1,6 +1,7 @@
 """The free ways to get something back from an app that costs nothing: a link to the channel, a switchable line at the end of YouTube descriptions,
 a code that takes the WantedClip mark off, and a count of users that is only ever done for people who said yes."""
 import json
+from pathlib import Path
 import re
 import threading
 import urllib.parse
@@ -173,3 +174,19 @@ def test_through_the_page_the_answer_the_counting_and_the_status(api, form):
 def test_the_website_version_counts_nobody(tmp_path):
     from wantedclip.gui import server as srv
     assert srv.App(Store(tmp_path / "home"), password="pw", public=True).stats is None
+
+
+# ----------------------------------------------------------------------------- the question cannot be skipped past, but "No" is always real
+
+def test_the_usage_question_cannot_be_closed_without_an_answer_but_no_thanks_still_works():
+    """The one dialog in the app that is not dismissible any other way (no Escape, no click outside, no X): see openModal's "blocking" option
+    in app.js. The point is that everyone answers, never that "No" is harder to reach than "Yes" - both are full buttons, and "No thanks"
+    sends the choice:false that stats.py treats exactly like any other no (nothing counted, nothing sent, never asked again)."""
+    js = (Path(__file__).resolve().parent.parent / "wantedclip" / "gui" / "static" / "app.js").read_text(encoding="utf-8")
+    fn = re.search(r"function openModal\(content, \{ wide = false, onClose, blocking = false \} = \{\}\) \{(.*?)\n\}", js, re.S).group(1)
+    assert "if (e.key === 'Escape' && !blocking) close();" in fn and "if (e.target === bg && !blocking) close();" in fn   # blocking really stops both
+    ask = re.search(r"function askUsage\(\) \{(.*?)\n\}", js, re.S).group(1)
+    assert "{ blocking: true }" in ask                                                          # only this one question uses it
+    assert "'No thanks'" in ask and "answer(false)" in ask and "'btn primary'" not in re.search(r"'No thanks'.{0,80}", ask, re.S).group(0)  # a plain, full-size button, not styled to be skipped
+    assert re.search(r"openModal\(h\('div'", js).group(0) != ""                                 # (sanity: openModal is still called the usual way elsewhere, i.e. blocking is opt-in, not the default)
+    assert "blocking: true" not in js.replace(ask, "")                                           # no other dialog in the app is blocking

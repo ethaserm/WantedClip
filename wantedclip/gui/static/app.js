@@ -108,13 +108,14 @@ async function copyText(text) {
   return ok;
 }
 
-function openModal(content, { wide = false, onClose } = {}) {
+function openModal(content, { wide = false, onClose, blocking = false } = {}) {
+  // blocking: no Escape, no click-outside, no X button - used only for the one question the app needs a real answer to before it can be used (see askUsage).
   const bg = h('div', { class: 'modal-bg' });
   const box = h('div', { class: 'modal' + (wide ? ' wide' : '') }, content);
   bg.append(box);
   const close = () => { bg.remove(); document.removeEventListener('keydown', onKey); if (onClose) onClose(); };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
-  bg.addEventListener('mousedown', (e) => { if (e.target === bg) close(); });
+  const onKey = (e) => { if (e.key === 'Escape' && !blocking) close(); };
+  bg.addEventListener('mousedown', (e) => { if (e.target === bg && !blocking) close(); });
   document.addEventListener('keydown', onKey);
   document.getElementById('modal-root').append(bg);
   return { close, box };
@@ -279,22 +280,25 @@ for (const [key, [, ic]] of Object.entries(NAV)) document.getElementById('nav-' 
 
 const USAGE_TEXT = 'Once a day the app sends a small note to the person who made it: a random number (not linked to you), the app version, your Windows version, a name only if you type one, and how many times you started a project, exported a clip, watched a stream, edited a video or looked a streamer up. Never your videos, links, channels, file names or anything you typed. Off sends nothing.';
 let usageAsked = false;
-function askUsage() {                                  // once, in plain words; a "no" sends nothing ever (see stats.py)
+function askUsage() {
+  // Shown before anything else in the app, and it cannot be closed without pressing one of the two buttons (no X, no Escape, no click-outside: see
+  // openModal's "blocking" option) - so everyone answers once. But the answer itself is always real: "No thanks" is a full-size button, does not send
+  // anything, and is never asked again. This is the one place this app is allowed to make a question impossible to skip - never the answer itself.
   const st = lastStatus && lastStatus.stats;
   if (usageAsked || !st || !st.ask) return;
   usageAsked = true;
   const who = (lastStatus.promo && lastStatus.promo.name) || 'the maker';
   const name = h('input', { type: 'text', maxlength: 40, placeholder: 'Your name (you can leave this empty)', 'aria-label': 'Your name (optional)' });
   const answer = async (yes) => {
-    try { await api('POST', '/api/stats', { choice: yes, name: name.value }); await refreshStatus(); toast(yes ? 'Thank you!' : 'OK. Nothing is sent.'); } catch (e) { toast(e.message, true); }
+    try { await api('POST', '/api/stats', { choice: yes, name: name.value }); await refreshStatus(); toast(yes ? 'Thank you!' : 'OK. Nothing is sent.'); } catch (e) { toast(e.message, true); return; }
     m.close();
   };
   const m = openModal(h('div', {},
-    h('div', { class: 'mhead' }, h('h2', {}, 'Can the app count you as a user?')),
+    h('h2', {}, 'Can the app count you as a user?'),
     h('p', {}, `This app is free. It helps ${who} to know that people use it. ` + USAGE_TEXT),
     h('div', { class: 'field' }, h('label', {}, 'Your name (optional)'), name),
     h('div', { class: 'wacts', style: { marginTop: '10px' } }, h('button', { class: 'btn primary', onclick: () => answer(true) }, 'Yes, count me'), h('button', { class: 'btn', onclick: () => answer(false) }, 'No thanks')),
-    h('div', { class: 'hint' }, 'You can change this any time in Settings.')));
+    h('div', { class: 'hint' }, 'Pick one to carry on. You can change your answer any time in Settings.')), { blocking: true });
 }
 async function openSettings() {
   await refreshStatus();
