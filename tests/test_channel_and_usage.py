@@ -100,12 +100,19 @@ def form(monkeypatch):
     f.server.shutdown()
 
 
-def test_nothing_is_asked_counted_or_sent_until_a_form_is_set_up(tmp_path):
+def test_nothing_is_asked_counted_or_sent_until_a_form_is_set_up(tmp_path, monkeypatch):
+    monkeypatch.setattr(st, "FORM_URL", "")                                                    # a fork of this app with no form of its own stays quiet
+    monkeypatch.setattr(st, "FIELDS", {"id": "", "version": "", "os": "", "name": "", "counts": ""})
     s = st.Stats(Store(tmp_path / "home"))
     assert st.configured() is False and s.state() == {"configured": False, "choice": None, "name": "", "ask": False}
     s.choose(True, "Alex")
     s.note("POST", "/api/projects")
     assert s._load()["counts"] == {} and s.send_if_due() is False
+
+
+def test_the_shipped_form_is_wired_up():
+    assert st.FORM_URL.startswith("https://docs.google.com/forms/d/e/") and st.FORM_URL.endswith("/formResponse")
+    assert all(re.fullmatch(r"entry\.\d+", v) for v in st.FIELDS.values()) and len(set(st.FIELDS.values())) == 5 and st.configured() is True
 
 
 def test_the_question_is_asked_once_and_a_no_sends_and_keeps_nothing(tmp_path, form):

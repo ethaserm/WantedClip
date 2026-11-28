@@ -5,7 +5,7 @@ What is sent: a random number made on this computer (not linked to you), the app
 part of the app was used (projects started, clips exported, streams watched, videos edited, streamers looked up). Never a video, a link, a channel, a file name or
 anything you typed. A "no" sends nothing, ever, and everything counted so far is thrown away. It can be changed in Settings at any time.
 
-Until a collecting form is set up (FORM_URL below) nothing is asked and nothing is sent."""
+A collecting form is set up below (FORM_URL/FIELDS): with these empty, nothing is asked and nothing is sent, which is how a fork of this app without its own form stays quiet."""
 from __future__ import annotations
 
 import json
@@ -17,8 +17,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
-FORM_URL = ""            # the address a Google Form takes answers at (ends in /formResponse). Empty = not set up: no question, no sending.
-FIELDS = {"id": "", "version": "", "os": "", "name": "", "counts": ""}      # the form's field names (entry.123456789), one for each thing sent
+FORM_URL = "https://docs.google.com/forms/d/e/1FAIpQLSdG1J1hmBcKcB8-Ppmzm4tn9mzOWcfoL8Ab5sWX73feuz02rg/formResponse"
+FIELDS = {"id": "entry.666610306", "version": "entry.286896404", "os": "entry.1515317687", "name": "entry.2089097576", "counts": "entry.268814057"}
 EVERY = 20 * 3600        # a note at most once in this many seconds
 CHECK = 1800             # how often a running app looks whether a note is due
 
