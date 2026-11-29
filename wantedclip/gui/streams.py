@@ -247,7 +247,7 @@ class StreamWatches:
                         self._export_retries[key] = self._export_retries.get(key, 0) + 1
                         todo.append(i)
             if todo:
-                self.manager.submit_render(pid, todo)
+                self.manager.submit_render(pid, todo, background=True)
                 queued += len(todo)
         return queued
 
@@ -347,7 +347,7 @@ class StreamWatches:
             p = self.store.get(pid) or {}
             todo = [i for i, c in enumerate(p.get("clips", [])) if c.get("render") not in ("done", "queued", "rendering")]
             if todo:
-                self.manager.submit_render(pid, todo)
+                self.manager.submit_render(pid, todo, background=True)
                 queued += len(todo)
         return queued
 
@@ -548,7 +548,7 @@ class StreamWatches:
             self._log(w, f"Same moment as clip {index['i'] + 1}: not added again.")
             return
         if w["auto_export"]:
-            self.manager.submit_render(pid, [index["i"]])
+            self.manager.submit_render(pid, [index["i"]], background=True)
         a, now = self._alerts, time.time()                                       # a phone message for the first clip, then one at most every 90 seconds ("+3 more")
         if now - a["clip_at"] >= 90.0:
             more = f" (+{a['pending']} more since)" if a["pending"] else ""

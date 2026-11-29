@@ -1171,7 +1171,7 @@ def test_a_clip_title_can_be_changed_before_it_is_posted(api):
 def test_every_stream_clip_that_is_still_waiting_for_an_export_gets_queued(api, tmp_path):
     store, sw = api.app.store, api.app.streams
     queued = []
-    def submit(pid, idx):                                                                          # like the real one: the clips are marked as queued
+    def submit(pid, idx, background=False):                                                         # like the real one: the clips are marked as queued
         queued.append((pid, list(idx)))
         store.update(pid, lambda q: [q["clips"][i].update(render="queued") for i in idx])
     sw.manager = types.SimpleNamespace(busy=lambda pid: pid in busy, submit_render=submit)
@@ -1267,7 +1267,7 @@ def test_your_phone_hears_about_new_clips_without_being_flooded_and_about_proble
     sw, store = api.app.streams, api.app.store
     sent = []
     sw.alert = lambda kind, title, text, url="": sent.append((kind, title, text))
-    sw.manager = types.SimpleNamespace(busy=lambda pid: False, submit_render=lambda pid, idx: None)
+    sw.manager = types.SimpleNamespace(busy=lambda pid: False, submit_render=lambda pid, idx, background=False: None)
     w = {"id": "w1", "name": "TGG", "url": "https://www.youtube.com/watch?v=abc", "auto_export": True, "project": None, "cur": {"video": "/nowhere.ts", "title": "TGG", "project": None},
          "parts": [], "lock": threading.RLock(), "moments": [], "status": "recording"}
     plan = lambda n: {"rec_start": 100.0 * n, "rec_end": 100.0 * n + 35.0, "rating": 70, "ratio": 3.0, "top": [("LOL", 9)], "time": 30.0 + n, "n": n, "manual": False}      # noqa: E731  (a different moment each time)

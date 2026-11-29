@@ -1,6 +1,7 @@
 """Background worker: runs one analyze/export job at a time so a laptop isn't overloaded."""
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import queue
@@ -45,7 +46,8 @@ def friendly(e: BaseException) -> str:
 class Manager:
     def __init__(self, store: Store):
         self.store = store
-        self.q: queue.Queue = queue.Queue()
+        self.q: queue.PriorityQueue = queue.PriorityQueue()        # what you start comes before the clips of watched streams that are waiting to be exported
+        self._seq = itertools.count()
         self._events: dict[str, threading.Event] = {}
         self._pending_cancel: set[str] = set()
         self._last: dict[str, float] = {}
@@ -56,24 +58,40 @@ class Manager:
         threading.Thread(target=self._loop, daemon=True, name="jobs").start()
 
     # ------------------------------------------------------------------ public
+    def _put(self, background: bool, item: tuple) -> None:
+        self.q.put((1 if background else 0, next(self._seq), *item))
+
+    def _wait_text(self, what: str, background: bool = False) -> str:
+        """"Waiting to start..." with how many jobs are in front, so a project that waits behind a stream's clips does not look stuck."""
+        with self._lock:
+            running = len(self._events)
+        ahead = running + (self.q.qsize() if background else sum(1 for e in list(self.q.queue) if e[0] == 0))
+        if not ahead:
+            return f"Waiting to {what}..."
+        return f"Waiting to {what}: {ahead} other job{'s' if ahead != 1 else ''} first (a watched stream's clips may be exporting)..."
+
     def submit_analyze(self, pid: str) -> None:
+        text = self._wait_text("start")
         self.store.update(pid, lambda p: p.update(
-            status="queued", stage="queued", progress=0.0, message="Waiting to start...", error=""))
-        self.q.put(("analyze", pid, None))
+            status="queued", stage="queued", progress=0.0, message=text, error=""))
+        self._put(False, ("analyze", pid, None))
 
     def submit_more(self, pid: str, find: str, n: int) -> None:
         """Look for more clips in a project that already has some (the transcript is reused)."""
+        text = self._wait_text("start")
         self.store.update(pid, lambda p: p.update(
-            status="queued", stage="highlights", progress=0.0, message="Waiting to start...", error=""))
-        self.q.put(("more", pid, {"find": find, "n": n}))
+            status="queued", stage="highlights", progress=0.0, message=text, error=""))
+        self._put(False, ("more", pid, {"find": find, "n": n}))
 
-    def submit_render(self, pid: str, indexes: list[int]) -> None:
+    def submit_render(self, pid: str, indexes: list[int], background: bool = False) -> None:
+        """background=True: the clips of a watched stream (they wait behind anything you started yourself)."""
+        text = self._wait_text("export", background)
         def mark(p):
             for i in indexes:
                 p["clips"][i].update(render="queued", pct=0, error="")
-            p.update(status="rendering", stage="render", progress=0.0, message="Waiting to export...", error="")
+            p.update(status="rendering", stage="render", progress=0.0, message=text, error="")
         self.store.update(pid, mark)
-        self.q.put(("render", pid, list(indexes)))
+        self._put(background, ("render", pid, list(indexes)))
 
     def cancel(self, pid: str) -> None:
         with self._lock:
@@ -106,7 +124,7 @@ class Manager:
 
     def _loop(self) -> None:
         while True:
-            kind, pid, arg = self.q.get()
+            _prio, _n, kind, pid, arg = self.q.get()
             ev = threading.Event()
             with self._lock:
                 self._events[pid] = ev
