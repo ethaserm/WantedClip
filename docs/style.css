@@ -388,6 +388,8 @@ h3{font-size:21px;letter-spacing:-.02em;line-height:1.2}
 
 .final{position:relative;overflow:hidden}
 .final .wrap{position:relative;z-index:1}
+.final-row{display:flex;flex-wrap:wrap;gap:8px 16px;justify-content:center;align-items:center}
+.final-note{margin:20px auto 0;font-size:15px}
 .rings{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
 .rings i{grid-area:1/1;width:min(900px,120vw);aspect-ratio:1;border-radius:50%;border:1px solid rgba(255,150,70,.35);opacity:0;animation:ping 7s var(--out) infinite}
 .rings i:nth-child(2){animation-delay:2.3s}
