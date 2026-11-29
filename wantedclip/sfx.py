@@ -401,3 +401,20 @@ def detect_pieces(path, level: str = "normal", total: float | None = None) -> li
             pieces.append({"start": round(a, 2), "end": round(min(b, a + MAX_PIECE), 2)})       # a very long stretch keeps its first MAX_PIECE seconds
         at = max(at, end)
     return pieces
+
+
+def rename_references(project: dict, old: str, new: str) -> bool:
+    """A sound of yours was renamed: the clips that use it (and the record of what their exported video was made from, so they are not marked as edited) follow.
+    `old` and `new` are the stored file names. True when something changed."""
+    changed = False
+    a, b = "custom:" + old, "custom:" + new
+    for clip in project.get("clips") or []:
+        for item in clip.get("sfx") or []:
+            if item.get("name") == a:
+                item["name"], changed = b, True
+        sig = clip.get("rendered_with")
+        if isinstance(sig, dict) and isinstance(sig.get("sfx"), list):
+            for entry in sig["sfx"]:
+                if isinstance(entry, list) and entry and entry[0] == a:
+                    entry[0], changed = b, True
+    return changed

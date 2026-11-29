@@ -1143,6 +1143,30 @@ class Handler(BaseHTTPRequestHandler):
             shutil.rmtree(self._sfx_pending_dir() / sid, ignore_errors=True)
         self._json({"ok": True})
 
+    def h_sfx_rename(self, qs):
+        """Give one of your sounds another name. The clips that use it keep using it (and are not marked as edited)."""
+        body = self._body()
+        d = self._sfx_dirs()[1]
+        old = sfx_mod.custom_name(str(body.get("name") or ""))
+        src = d / old
+        if not src.is_file():
+            raise ApiError(404, "That sound isn't there any more.")
+        typed = re.sub(r"\s+", " ", str(body.get("to") or "")).strip()
+        stem = sfx_mod.custom_name(typed).strip("._") if typed else ""
+        if not stem:
+            raise ApiError(400, "Type a name for the sound.")
+        new = stem[:60] + src.suffix.lower()
+        if new != old:
+            dest = d / new
+            if dest.exists() and new.lower() != old.lower():          # only the capitals changed: the same file, so that is fine
+                raise ApiError(400, "You already have a sound with that name.")
+            os.replace(src, dest)
+            tag = "custom:" + old
+            for p in self.app.store.all():
+                if tag in json.dumps([[c.get("sfx"), (c.get("rendered_with") or {}).get("sfx")] for c in p.get("clips", [])]):
+                    self.app.store.update(p["id"], lambda q: sfx_mod.rename_references(q, old, new))
+        self._json({"renamed": new, **self._sfx_public()})
+
     def h_sfx_delete(self, qs):
         name = sfx_mod.custom_name((qs.get("name") or [""])[0])
         (self._sfx_dirs()[1] / name).unlink(missing_ok=True)
@@ -3591,6 +3615,7 @@ ROUTES = [
     ("POST", re.compile(r"/api/sfx/from-link"), Handler.h_sfx_from_link),
     ("GET", re.compile(r"/api/sfx"), Handler.h_sfx_list),
     ("POST", re.compile(r"/api/sfx"), Handler.h_sfx_upload),
+    ("POST", re.compile(r"/api/sfx/rename"), Handler.h_sfx_rename),
     ("DELETE", re.compile(r"/api/sfx"), Handler.h_sfx_delete),
     ("GET", re.compile(r"/media/sfx/([a-z]{1,20})"), Handler.h_media_sfx),
     ("GET", re.compile(r"/media/sfxc/([A-Za-z0-9._-]{1,60})"), Handler.h_media_sfx_custom),

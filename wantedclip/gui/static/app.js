@@ -3683,10 +3683,24 @@ function soundsView() {
   root.addEventListener('dragover', (e) => { e.preventDefault(); root.classList.add('dropping'); });
   root.addEventListener('dragleave', (e) => { if (e.target === root) root.classList.remove('dropping'); });
   root.addEventListener('drop', (e) => { e.preventDefault(); root.classList.remove('dropping'); take([...(e.dataTransfer ? e.dataTransfer.files : [])]); });
-  const row = (key, name, sub, url, onDelete) => {
+  const row = (key, name, sub, url, onDelete, onRename) => {
     const btn = h('button', { class: 'btn icon small sfxplay', title: 'Listen', 'aria-label': 'Listen to ' + name, onclick: () => play(key, url, btn) }, icon('play', 14));
-    return h('div', { class: 'card songrow' }, h('div', { class: 'song-top' }, btn,
-      h('div', { class: 'song-name' }, h('b', {}, name), h('small', {}, sub)),
+    const label = h('b', {}, name), nameBox = h('div', { class: 'song-name' }, label, h('small', {}, sub));
+    const edit = () => {                                                  // the name turns into a box: Enter keeps it, Escape leaves it
+      const box = h('input', { type: 'text', value: name, maxlength: 60, 'aria-label': 'New name for ' + name, style: { width: '100%' } });
+      let done = false;
+      const finish = async (save) => {
+        if (done) return; done = true;
+        const value = box.value.trim();
+        if (save && value && value !== name) await onRename(value, () => { done = false; box.focus(); });
+        else fill(nameBox, label, h('small', {}, sub));
+      };
+      box.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); finish(true); } else if (ev.key === 'Escape') finish(false); });
+      box.addEventListener('blur', () => finish(true));
+      fill(nameBox, box); box.focus(); box.select();
+    };
+    return h('div', { class: 'card songrow' }, h('div', { class: 'song-top' }, btn, nameBox,
+      onRename ? h('button', { class: 'btn icon ghost small', title: 'Rename this sound', 'aria-label': 'Rename ' + name, onclick: edit }, icon('edit', 14)) : null,
       onDelete ? h('button', { class: 'btn icon ghost small', title: 'Remove this sound', 'aria-label': 'Remove ' + name, onclick: onDelete }, icon('trash', 14)) : null));
   };
   const nice = (f) => f.replace(/\.[A-Za-z0-9]+$/, '').replace(/[_-]+/g, ' ');
@@ -3697,6 +3711,8 @@ function soundsView() {
     fill(mine, mineList.length ? mineList.map((f) => row('c:' + f, nice(f), 'Mine', mediaUrl('/media/sfxc/' + encodeURIComponent(f)), async () => {
       if (!confirm(`Remove "${nice(f)}" from your sounds? Clips you already exported keep it until you export them again.`)) return;
       try { const d = await api('DELETE', '/api/sfx?name=' + encodeURIComponent(f)); info = { library: d.library, custom: d.custom }; paint(); } catch (e) { toast(e.message, true); }
+    }, async (to, retry) => {
+      try { const d = await api('POST', '/api/sfx/rename', { name: f, to }); info = { library: d.library, custom: d.custom }; paint(); toast('Renamed.'); } catch (e) { toast(e.message, true); retry(); }
     })) : [h('div', { class: 'empty small' }, (info.custom || []).length ? 'No sound of yours matches that.' : 'Nothing here yet. Press Add sounds, drop files on this page, or find some online above.')]);
     const lib = (g) => (info.library || []).filter((x) => x.group === g && match(x.label));
     fill(memes, lib('meme').map((x) => row('b:' + x.name, x.label, 'Made by the app', mediaUrl('/media/sfx/' + x.name))));

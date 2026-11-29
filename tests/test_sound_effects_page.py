@@ -4,7 +4,7 @@ import subprocess
 
 import numpy as np
 import pytest
-from test_gui import api  # noqa: F401  (the app fixtures live in test_gui.py)
+from test_gui import api, video  # noqa: F401  (the app fixtures live in test_gui.py)
 
 from wantedclip import sfx
 from wantedclip.gui import musicfetch
@@ -166,3 +166,38 @@ def test_a_youtube_video_can_be_split_too(api, tmp_path, monkeypatch):
     api.call("POST", "/api/sfx/split/cancel", {"id": d["id"]})
     js = (__import__("pathlib").Path(__file__).resolve().parent.parent / "wantedclip" / "gui" / "static" / "app.js").read_text(encoding="utf-8")
     assert "Split into sounds" in js and "Split a long file" in js
+
+
+# ----------------------------------------------------------------------------- renaming a sound of yours
+
+@needs_ffmpeg
+def test_a_sound_can_be_renamed_and_names_are_checked(api, tmp_path):
+    for n in ("a.mp3", "b.mp3"):
+        assert api.call("POST", f"/api/sfx?name={n}", tone(tmp_path / n, 1.0).read_bytes())[0] == 201
+    code, d, _ = api.call("POST", "/api/sfx/rename", {"name": "a.mp3", "to": "  Where are   you going "})
+    assert code == 200 and d["renamed"] == "Where_are_you_going.mp3" and "Where_are_you_going.mp3" in d["custom"] and "a.mp3" not in d["custom"]
+    assert api.call("GET", "/media/sfxc/Where_are_you_going.mp3", raw=True)[0] == 200 and api.call("GET", "/media/sfxc/a.mp3", raw=True)[0] == 404
+    assert api.call("POST", "/api/sfx/rename", {"name": "b.mp3", "to": "Where are you going"})[0] == 400        # that name is taken
+    assert api.call("POST", "/api/sfx/rename", {"name": "b.mp3", "to": "   "})[0] == 400
+    assert api.call("POST", "/api/sfx/rename", {"name": "gone.mp3", "to": "x"})[0] == 404
+    code, d, _ = api.call("POST", "/api/sfx/rename", {"name": "Where_are_you_going.mp3", "to": "where are you GOING"})
+    assert code == 200 and d["renamed"] == "where_are_you_GOING.mp3"                                              # only the capitals changed: fine
+    code, d, _ = api.call("POST", "/api/sfx/rename", {"name": "b.mp3", "to": "../../etc/passwd"})
+    assert code == 200 and "/" not in d["renamed"] and ".." not in d["renamed"]                                    # the name cannot leave the folder
+
+
+@needs_ffmpeg
+def test_a_renamed_sound_stays_on_the_clips_that_use_it_and_they_are_not_marked_as_edited(api, video, tmp_path):
+    from test_gui import create
+    api.call("POST", "/api/sfx?name=boom.mp3", tone(tmp_path / "boom.mp3", 1.0).read_bytes())
+    pid = create(api, video, reframe="center", res="720", n=1)
+    api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" for c in p["clips"]))
+    assert api.call("POST", f"/api/projects/{pid}/clips/0/sfx", {"items": [{"name": "custom:boom.mp3", "at": 0.5, "vol": 70}]})[0] == 200
+    api.call("POST", f"/api/projects/{pid}/export", {"indexes": [0]})
+    p = api.wait(pid, lambda p: p["clips"][0]["render"] == "done" and not p["clips"][0].get("stale"))
+    assert p["clips"][0]["sfx"][0]["name"] == "custom:boom.mp3"
+    code, d, _ = api.call("POST", "/api/sfx/rename", {"name": "boom.mp3", "to": "Big boom"})
+    assert code == 200
+    p = api.call("GET", f"/api/projects/{pid}")[1]
+    assert p["clips"][0]["sfx"][0]["name"] == "custom:Big_boom.mp3"                                                # the clip follows the new name
+    assert not p["clips"][0].get("stale")                                                                           # and its video is still up to date
