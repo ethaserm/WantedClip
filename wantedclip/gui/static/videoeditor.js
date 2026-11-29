@@ -1196,7 +1196,7 @@ window.WantedVideoEditor = (D) => {
             const r = await api('POST', `/api/videoeditor/${eid}/media/${p.media}/untitle`, {});
             mergeMedia(r.doc.media);
             change(() => { st.doc.main = r.doc.main; st.doc.overlays = r.doc.overlays; });
-            toast('The title is now a text on the timeline. Click it to change it.');
+            toast(r.covered ? 'The old picture is gone so the old title could not be removed. A black bar now covers it, with the title as text on it. Click the text to change it.' : 'The title is now a text on the timeline. Click it to change it.');
           } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = 'Make the title changeable'; }
         } }, 'Make the title changeable'), h('div', { class: 'hint' }, 'For a clip that already has its title in the picture: it is made again without it, and the words become a text.')),
         h('div', { class: 'wacts' }, h('button', { class: 'btn small', onclick: () => change(() => { p.volume = p.volume === 0 ? 1 : 0; }) }, p.volume === 0 ? 'Unmute' : 'Mute'),

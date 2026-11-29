@@ -2168,8 +2168,8 @@ class Handler(BaseHTTPRequestHandler):
         folder = ed.dir(eid) / "media"
         try:
             made = self.app.manager.render_untitled(p["id"], i, folder / f"plain_{secrets.token_hex(2)}")
-        except ValueError as e:
-            raise ApiError(400, f"The clip couldn't be made again: {e}.")
+        except ValueError:                                              # the original video is gone: cover the old title with a bar and put the new words on it
+            return self._cover_title(eid, mid, m, text)
         except Exception as e:  # noqa: BLE001 - shown to you, with the real reason
             raise ApiError(500, f"The clip couldn't be made again: {_jobs_friendly(e)}")
         if not made or not Path(made).is_file():
@@ -2194,6 +2194,39 @@ class Handler(BaseHTTPRequestHandler):
                              **{k: v for k, v in editdoc.TEXT_LOOKS["pop"].items() if k != "size"}})
         ed.save(eid, {"main": main, "overlays": overlays})
         self._json({"doc": editdoc.public_doc(self._ve(ed.remove_media, eid, mid)), "media": editdoc.public_media(new)})
+
+    def _cover_title(self, eid: str, mid: str, m: dict, text: str) -> None:
+        """When the clip can't be made again, the title stays in its pixels, so a bar is laid over the place where the app puts it and the words are written on the bar."""
+        import cv2
+        import numpy as np
+        ed = self._edits()
+        w, h = int(m.get("w") or 1080), int(m.get("h") or 1920)
+        bar_h = max(16, int(round(h * 0.17)))
+        ok, png = cv2.imencode(".png", np.zeros((bar_h, max(16, w), 4), np.uint8) + np.array([0, 0, 0, 255], np.uint8))
+        folder = ed.dir(eid) / "media"
+        folder.mkdir(parents=True, exist_ok=True)
+        tmp = folder / f"bar_{secrets.token_hex(2)}.png"
+        tmp.write_bytes(png.tobytes())
+        try:
+            bar = self._ve(ed.add_image, eid, tmp, "Title bar")
+        finally:
+            tmp.unlink(missing_ok=True)
+        doc = ed.get(eid)
+        at, start, end = 0.0, None, 0.0
+        for piece in doc["main"]:
+            length = editdoc.piece_seconds(piece)
+            if piece["media"] == mid:
+                start = at if start is None else start
+                end = at + length
+            at += length
+        overlays = list(doc.get("overlays", []))
+        if start is not None and end - start >= 0.2:
+            y = round(6 + 17 / 2, 1)                                     # the app writes titles from about 6% down; the bar is 17% of the picture high
+            overlays.append({"id": "o" + secrets.token_hex(3), "kind": "image", "media": bar["id"], "start": round(start, 3), "end": round(end, 3), "x": 50, "y": y, "size": 100, "anim": "none"})
+            overlays.append({"id": "o" + secrets.token_hex(3), "kind": "text", "text": text, "start": round(start, 3), "end": round(end, 3), "x": 50, "y": y, "size": 6.5, "font": "Arial",
+                             **{k: v for k, v in editdoc.TEXT_LOOKS["pop"].items() if k != "size"}})
+        doc = ed.save(eid, {"overlays": overlays})
+        self._json({"doc": editdoc.public_doc(doc), "media": editdoc.public_media(bar), "covered": True})
 
     def h_ve_media_remove(self, qs, eid, mid):
         self._json({"doc": editdoc.public_doc(self._ve(self._edits().remove_media, eid, mid))})

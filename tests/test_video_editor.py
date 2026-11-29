@@ -293,12 +293,16 @@ def test_a_clip_already_in_an_edit_can_get_its_title_as_text_you_can_change(api,
     assert api.call("POST", f"/api/videoeditor/{eid}/media/{new_doc['main'][0]['media']}/untitle", {})[0] == 400     # no longer a copy of an exported clip
 
 
-def test_when_a_clip_cannot_be_made_again_the_reason_is_said(api, video):
+def test_when_the_original_is_gone_the_old_title_is_covered_with_a_bar_and_the_new_words_go_on_it(api, video):
     from test_gui import create
     pid = create(api, video, reframe="center", res="720", n=1)
     api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" for c in p["clips"]))
     api.call("POST", f"/api/projects/{pid}/clips/0", {"screen_text": "GONE"})
     d = api.call("POST", "/api/videoeditor", {"add": {"clip": {"pid": pid, "idx": 0}}})[1]
     api.app.store.update(pid, lambda q: q.update(footage_deleted=True, source=str(video) + ".missing"))
-    code, r, _ = api.call("POST", f"/api/videoeditor/{d['doc']['id']}/media/{d['doc']['main'][0]['media']}/untitle", {})
-    assert code == 400 and "recording of this stream was deleted" in r["error"]
+    eid, mid = d["doc"]["id"], d["doc"]["main"][0]["media"]
+    code, r, _ = api.call("POST", f"/api/videoeditor/{eid}/media/{mid}/untitle", {})
+    assert code == 200 and r["covered"] is True
+    ov = r["doc"]["overlays"]
+    assert [o["kind"] for o in ov] == ["image", "text"] and ov[1]["text"] == "GONE" and ov[0]["size"] == 100 and ov[0]["start"] == 0
+    assert r["doc"]["main"][0]["media"] == mid                                    # the clip itself is untouched
