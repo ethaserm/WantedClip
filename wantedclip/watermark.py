@@ -23,9 +23,9 @@ from pathlib import Path
 WATERMARK_TEXT = "WantedClip"
 KEY_FILE = "watermark.key"
 # The owner's licence code is NOT in the code, only a slow, salted fingerprint of it (PBKDF2, 200,000 rounds): it cannot be worked out from here.
-KEY_SALT = "490b8c2a0f8d091b43ba00678f95387b"
+KEY_SALT = "111afb9baa2fc828d0be4fc7e976e036"
 KEY_ROUNDS = 200_000
-KEY_HASH = "ea739f5c3f05ac008bff10e317403ae8312c91583a2c206a92da73083179f0c1"
+KEY_HASH = "313fc65bcab52fa179bc5e6d88dfe7e3279bcd2b235908d901274c9e670e2597"
 
 POSITIONS = {"top-right": 9, "top-left": 7, "bottom-right": 3, "bottom-left": 1}      # where the mark sits: the ASS alignment number of each corner
 MAX_TEXT = 24
