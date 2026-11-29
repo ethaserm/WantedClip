@@ -32,6 +32,17 @@ ROUTES = [                # which actions are counted (nothing about what was in
 ]
 
 
+LABELS = {"projects": "Projects started", "exports": "Clips exported", "streams": "Streams watched", "editor_exports": "Videos finished in the video editor",
+          "streamer_lookups": "Streamers looked up"}
+
+
+def readable(counts: dict) -> str:
+    """The counts as plain words for the form, one per line: "Clips exported: 4". Nothing counted is said so (the app was only opened)."""
+    lines = [f"{LABELS.get(k, k)}: {v}" for k, v in sorted(counts.items(), key=lambda kv: list(LABELS).index(kv[0]) if kv[0] in LABELS else 99) if v]
+    total = sum(counts.values())
+    return "\n".join(lines + [f"Total: {total}"]) if lines else "Opened the app, nothing else counted."
+
+
 def configured() -> bool:
     return bool(FORM_URL and all(FIELDS.values()))
 
@@ -123,7 +134,7 @@ class Stats:
                 return False
             p = self.payload()
             try:
-                self.send(FORM_URL, {FIELDS["id"]: p["id"], FIELDS["version"]: p["version"], FIELDS["os"]: p["os"], FIELDS["name"]: p["name"], FIELDS["counts"]: json.dumps(p["counts"], sort_keys=True)})
+                self.send(FORM_URL, {FIELDS["id"]: p["id"], FIELDS["version"]: p["version"], FIELDS["os"]: p["os"], FIELDS["name"]: p["name"], FIELDS["counts"]: readable(p["counts"])})
             except Exception:  # noqa: BLE001 - no connection, the form is gone ...: try again later, say nothing
                 return False
             d = self._load()

@@ -149,12 +149,12 @@ def test_the_note_goes_once_a_day_with_exactly_what_was_promised(tmp_path, form)
     s.note("POST", "/api/streams")
     assert s.send_if_due() is True and len(form.answers) == 1
     a = form.answers[0]
-    assert a["entry.2"] == "9.9.9" and a["entry.4"] == "Alex script Smith" and json.loads(a["entry.5"]) == {"streams": 1} and a["entry.1"] == s.payload()["id"] and a["entry.3"]
+    assert a["entry.2"] == "9.9.9" and a["entry.4"] == "Alex script Smith" and a["entry.5"] == "Streams watched: 1\nTotal: 1" and a["entry.1"] == s.payload()["id"] and a["entry.3"]
     assert set(a) == {"entry.1", "entry.2", "entry.3", "entry.4", "entry.5"}                    # nothing else goes with it
     assert s.send_if_due() is False                                                            # not again the same day
     s.note("POST", "/api/projects")
     now["t"] += 21 * 3600
-    assert s.send_if_due() is True and json.loads(form.answers[1]["entry.5"]) == {"projects": 1}      # what was sent before is not sent again
+    assert s.send_if_due() is True and form.answers[1]["entry.5"] == "Projects started: 1\nTotal: 1"      # what was sent before is not sent again
     assert st.Stats(Store(tmp_path / "home")).payload()["id"] == a["entry.1"]                  # the same random number next time
 
 
@@ -197,3 +197,8 @@ def test_the_usage_question_cannot_be_closed_without_an_answer_but_no_thanks_sti
     assert "'No thanks'" in ask and "answer(false)" in ask and "'btn primary'" not in re.search(r"'No thanks'.{0,80}", ask, re.S).group(0)  # a plain, full-size button, not styled to be skipped
     assert re.search(r"openModal\(h\('div'", js).group(0) != ""                                 # (sanity: openModal is still called the usual way elsewhere, i.e. blocking is opt-in, not the default)
     assert "blocking: true" not in js.replace(ask, "")                                           # no other dialog in the app is blocking
+
+
+def test_the_counts_are_written_in_plain_words_one_per_line():
+    assert st.readable({"exports": 4, "projects": 2, "streamer_lookups": 1}) == "Projects started: 2\nClips exported: 4\nStreamers looked up: 1\nTotal: 7"
+    assert st.readable({}) == "Opened the app, nothing else counted."
