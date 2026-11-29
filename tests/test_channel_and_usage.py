@@ -202,3 +202,9 @@ def test_the_usage_question_cannot_be_closed_without_an_answer_but_no_thanks_sti
 def test_the_counts_are_written_in_plain_words_one_per_line():
     assert st.readable({"exports": 4, "projects": 2, "streamer_lookups": 1}) == "Projects started: 2\nClips exported: 4\nStreamers looked up: 1\nTotal: 7"
     assert st.readable({}) == "Opened the app, nothing else counted."
+
+
+def test_the_discord_invite_is_offered_next_to_the_channel():
+    assert promo.DISCORD_URL.startswith("https://discord.gg/") and promo.public({})["discord"] == promo.DISCORD_URL
+    js = (Path(__file__).resolve().parent.parent / "wantedclip" / "gui" / "static" / "app.js").read_text(encoding="utf-8")
+    assert js.count("Join the Discord") == 2                                                  # the Dashboard card and the Settings row

@@ -418,7 +418,7 @@ async function openSettings() {
       sel.addEventListener('change', async () => { try { await api('POST', '/api/settings', { cookies_browser: sel.value }); toast('Saved.'); } catch (e) { toast(e.message, true); } });
       return row('YouTube login (age-restricted videos)', 'Only needed for videos YouTube asks you to sign in for. Pick the browser you are signed in with, and close it before downloading.', sel);
     })(),
-    s.public || !s.promo ? null : row('Follow ' + s.promo.name, 'The channel behind this app: ' + s.promo.blurb, h('a', { class: 'btn small primary', href: s.promo.subscribe, target: '_blank', rel: 'noopener' }, 'Open the channel')),
+    s.public || !s.promo ? null : row('Follow ' + s.promo.name, 'The channel behind this app: ' + s.promo.blurb, h('div', { class: 'linkrow' }, h('a', { class: 'btn small primary', href: s.promo.subscribe, target: '_blank', rel: 'noopener' }, 'Open the channel'), s.promo.discord ? h('a', { class: 'btn small', href: s.promo.discord, target: '_blank', rel: 'noopener' }, 'Join the Discord') : null)),
     s.public || !s.promo ? null : row('A line about ' + s.promo.name + ' in my YouTube descriptions', `When the app posts a clip to YouTube, its description ends with: "${s.promo.credit}". It is never added to a clip that is in a campaign (a campaign's own rules come first). Switch it off here any time.`,
       toggle('', !!s.promo.credit_on, async (v) => { try { await api('POST', '/api/settings', { credit_line: v }); toast(v ? 'On.' : 'Off. Descriptions end as you wrote them.'); await refreshStatus(); } catch (e) { toast(e.message, true); } })),
     s.public || !s.plan || (!s.plan.selling && !s.plan.has_key) ? null : (() => {      // hidden until there is something to buy
@@ -3524,7 +3524,8 @@ function dashboardView() {
     const pr = lastStatus && !lastStatus.public && lastStatus.promo;
     fill(channelBox, pr ? h('div', { class: 'card', style: { padding: '12px 16px', margin: '0 0 14px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' } },
       h('div', { style: { flex: '1 1 260px' } }, h('b', {}, 'Follow ' + pr.name), h('div', { class: 'hint', style: { margin: 0 } }, 'The channel behind this app: ' + pr.blurb)),
-      h('a', { class: 'btn small primary', href: pr.subscribe, target: '_blank', rel: 'noopener' }, 'Open the channel')) : null);
+      h('a', { class: 'btn small primary', href: pr.subscribe, target: '_blank', rel: 'noopener' }, 'Open the channel'),
+      pr.discord ? h('a', { class: 'btn small', href: pr.discord, target: '_blank', rel: 'noopener' }, 'Join the Discord') : null) : null);
     const active = (streams.watches || []).filter((w) => ['waiting', 'recording', 'retrying', 'stopping'].includes(w.status));
     const recording = active.filter((w) => w.status === 'recording').length;
     const toPost = (day.clips || []).filter((r) => !r.youtube && !r.skipped);

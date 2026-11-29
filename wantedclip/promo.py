@@ -5,6 +5,7 @@ from __future__ import annotations
 
 CHANNEL_NAME = "WantedClip"
 CHANNEL_URL = "https://www.youtube.com/@wantedclipapp"
+DISCORD_URL = "https://discord.gg/uf22uwXzez"                      # the community server: help, ideas and clips
 CHANNEL_BLURB = "updates, tips and the best clips made with the app."
 SUBSCRIBE_URL = CHANNEL_URL + "?sub_confirmation=1"              # opens the channel with YouTube's "Subscribe?" question
 CREDIT_LINE = f"Subscribe to {CHANNEL_NAME} for more: {CHANNEL_URL}"
@@ -20,4 +21,4 @@ def credit_for(settings: dict | None, campaign: dict | None = None) -> str:
 
 def public(settings: dict | None) -> dict:
     """What the page needs to know."""
-    return {"name": CHANNEL_NAME, "blurb": CHANNEL_BLURB, "url": CHANNEL_URL, "subscribe": SUBSCRIBE_URL, "credit": credit_for(settings), "credit_on": (settings or {}).get("credit_line", True) is not False}
+    return {"name": CHANNEL_NAME, "blurb": CHANNEL_BLURB, "url": CHANNEL_URL, "discord": DISCORD_URL, "subscribe": SUBSCRIBE_URL, "credit": credit_for(settings), "credit_on": (settings or {}).get("credit_line", True) is not False}
