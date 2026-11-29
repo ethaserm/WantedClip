@@ -30,6 +30,7 @@
     <div class="nav-links">
       <a href="#how">How it works</a>
       <a href="#features">Features</a>
+      <a href="#editor">Editor</a>
       <a href="#streams">Streams</a>
       <a href="#faq">FAQ</a>
     </div>
@@ -40,9 +41,10 @@
 <div class="menu" id="menu" aria-hidden="true">
   <a href="#how" style="--i:0">How it works</a>
   <a href="#features" style="--i:1">Features</a>
-  <a href="#streams" style="--i:2">Streams</a>
-  <a href="#faq" style="--i:3">FAQ</a>
-  <a href="#install" style="--i:4" class="menu-cta">Download free</a>
+  <a href="#editor" style="--i:2">Editor</a>
+  <a href="#streams" style="--i:3">Streams</a>
+  <a href="#faq" style="--i:4">FAQ</a>
+  <a href="#install" style="--i:5" class="menu-cta">Download free</a>
 </div>
 
 <main id="top">
@@ -95,13 +97,26 @@
           </div>
         </div>
       </div>
+      <div class="float f-a"><span class="mono">HOOK</span><b>94</b><i class="bar"><u style="--w:94%"></u></i></div>
+      <div class="float f-b"><span class="mono">CHAT</span><b>LOL ×39</b><i class="bar"><u style="--w:78%"></u></i></div>
+      <div class="float f-c"><span class="mono">SAVED</span><b>clip_03.mp4</b><i class="tick"></i></div>
+    </div>
+  </div>
+
+  <div class="marquee reveal" aria-label="Works with">
+    <div class="track">
+      <span>YouTube links</span><span>Twitch streams</span><span>Video files</span><span>Google Drive folders</span><span>Live chat spikes</span><span>Animated captions</span><span>Face tracking</span><span>9:16 · 1:1 · 4:5 · 16:9</span>
+      <span>YouTube links</span><span>Twitch streams</span><span>Video files</span><span>Google Drive folders</span><span>Live chat spikes</span><span>Animated captions</span><span>Face tracking</span><span>9:16 · 1:1 · 4:5 · 16:9</span>
     </div>
   </div>
 
   <div class="wrap">
-    <ul class="chips reveal" aria-label="Works with">
-      <li>YouTube links</li><li>Twitch streams</li><li>Video files</li><li>Google Drive folders</li><li>Live chat spikes</li><li>9:16 · 1:1 · 4:5 · 16:9</li>
-    </ul>
+    <dl class="stats reveal">
+      <div><dt><span data-count="4">4</span></dt><dd>output formats</dd></div>
+      <div><dt><span data-count="8">8</span></dt><dd>colour looks</dd></div>
+      <div><dt><span data-count="32">32</span></dt><dd>stickers</dd></div>
+      <div><dt><span data-count="5">5</span><small>s</small></dt><dd>chat-spike window</dd></div>
+    </dl>
   </div>
 </section>
 
@@ -120,6 +135,7 @@
           <svg viewBox="0 0 48 48" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="10" width="36" height="24" rx="4"/><path d="M20 17l9 5-9 5v-10zM16 40h16"/></svg>
           <h3>Drop in a video</h3>
           <p>Paste a YouTube link, drag in a file, or point it at a folder. Several links at once are queued one after another.</p>
+          <div class="vis v1" aria-hidden="true"><span class="url"><em>youtube.com/watch?v=</em><b>kX9…</b></span><span class="go">Get clips</span></div>
         </div></div>
       </article>
       <article class="reveal" style="--d:100ms">
@@ -128,6 +144,7 @@
           <svg viewBox="0 0 48 48" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M6 24h4l3-9 5 18 5-24 5 20 3-8 3 3h8"/></svg>
           <h3>It hunts the moments</h3>
           <p>Whisper reads every word. Each moment is scored on hook, flow, value and trend, and you see why it was picked. Ads and sponsor reads are thrown out.</p>
+          <div class="vis v2" aria-hidden="true"><div><span>Hook</span><i><u style="--w:94%"></u></i></div><div><span>Flow</span><i><u style="--w:81%"></u></i></div><div><span>Value</span><i><u style="--w:88%"></u></i></div><div><span>Trend</span><i><u style="--w:72%"></u></i></div></div>
         </div></div>
       </article>
       <article class="reveal" style="--d:200ms">
@@ -136,6 +153,7 @@
           <svg viewBox="0 0 48 48" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="15" y="5" width="18" height="38" rx="4"/><path d="M20 30h8M22 35h4"/></svg>
           <h3>Post your Shorts</h3>
           <p>Vertical clips with animated captions and a hook title, plus a title, description and hashtags for YouTube Shorts, TikTok or Reels.</p>
+          <div class="vis v3" aria-hidden="true"><span>#shorts</span><span>#gaming</span><span>#fyp</span><span class="copy">Copy</span></div>
         </div></div>
       </article>
     </div>
@@ -182,6 +200,7 @@
           <svg class="ic" viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M16 5v16m0 0l-6-6m6 6l6-6M6 27h20"/></svg>
           <h3>YouTube downloader</h3>
           <p>Save videos or just the sound, at the quality you choose. Record live streams as they happen.</p>
+          <div class="vis dls" aria-hidden="true"><div><span>1080p</span><i><u style="--w:100%"></u></i></div><div><span>720p</span><i><u style="--w:64%"></u></i></div><div><span>Audio</span><i><u style="--w:38%"></u></i></div></div>
         </div></div>
       </article>
 
@@ -226,6 +245,7 @@
           <svg class="ic" viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9a2 2 0 012-2h6l3 3h11a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V9z"/><path d="M13 17l5 3-5 3v-6z"/></svg>
           <h3>Auto Clip from a folder</h3>
           <p>Drop videos in a folder, even a Google Drive one, and it clips them on a schedule with no clicking.</p>
+          <div class="vis flow" aria-hidden="true"><span>inbox/</span><em></em><span class="o">clip_01</span><span class="o">clip_02</span><span class="o">clip_03</span></div>
         </div></div>
       </article>
 
@@ -244,6 +264,73 @@
           </ul>
         </div></div>
       </article>
+    </div>
+  </div>
+</section>
+
+<!-- VIDEO EDITOR -->
+<section class="sec" id="editor">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="eyebrow reveal">Video editor</span>
+      <h2 class="reveal">Every clip, exactly how you want it.</h2>
+      <p class="sub reveal">A CapCut-style editor is built in. Trim to the frame, add text and music, or just tell it what to change.</p>
+    </div>
+
+    <div class="ed reveal" id="ed" data-step="0">
+      <div class="bezel"><div class="core ed-core" aria-hidden="true">
+        <div class="ed-ai">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z"/></svg>
+          <span class="ai-text" id="aiText"></span><i class="caret"></i>
+          <span class="ai-go">Do it</span>
+        </div>
+
+        <div class="ed-main">
+          <ul class="ed-tabs">
+            <li class="on">Clips</li><li>Text</li><li>Stickers</li><li>Music</li><li>Sounds</li><li>Captions</li>
+          </ul>
+
+          <div class="ed-view">
+            <div class="ed-phone">
+              <div class="ed-screen">
+                <div class="ed-bg"></div>
+                <div class="ed-t ed-t1">GTA 6</div>
+                <div class="ed-t ed-t2">*BOOM*</div>
+                <div class="ed-cap"><span>NO</span> <span class="hl">WAY</span> <span>THAT</span> <span>JUST</span> <span>HAPPENED</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="ed-panel">
+            <div class="row"><label>Speed</label><div class="slider"><i class="knob"></i></div><b class="spd"><span class="s1">1×</span><span class="s2">2×</span></b></div>
+            <div class="row"><label>Look</label><div class="looks"><span class="lk-none">None</span><span class="lk-vivid">Vivid</span><span class="lk-bw">B&amp;W</span><span>Cinematic</span></div></div>
+            <div class="row"><label>Starts</label><div class="num-box"><span class="t-in">0:00.0</span><em>→</em><span class="t-out">0:31.8</span></div></div>
+            <div class="row"><label>Arrives</label><div class="looks"><span>Appears</span><span>Fades</span><span class="on">Pops in</span><span>Slides</span></div></div>
+          </div>
+        </div>
+
+        <div class="ed-tl">
+          <div class="ruler"><span>0:00</span><span>0:10</span><span>0:20</span><span>0:30</span><span>0:40</span></div>
+          <div class="tracks">
+            <div class="tr"><b>Video</b><div class="lane"><span class="blk v1" style="--l:0;--w:34%">Clip 1</span><span class="blk v2" style="--l:35%;--w:44%">Clip 2<s class="cut"></s></span><span class="blk v3" style="--l:80%;--w:20%">Clip 3</span></div></div>
+            <div class="tr"><b>Text</b><div class="lane"><span class="blk tx" style="--l:6%;--w:16%">GTA 6</span><span class="blk tx" style="--l:46%;--w:12%">*BOOM*</span></div></div>
+            <div class="tr"><b>Captions</b><div class="lane"><span class="blk cp" style="--l:2%;--w:14%"></span><span class="blk cp" style="--l:18%;--w:12%"></span><span class="blk cp" style="--l:36%;--w:16%"></span><span class="blk cp" style="--l:56%;--w:14%"></span><span class="blk cp" style="--l:74%;--w:18%"></span></div></div>
+            <div class="tr tr-music"><b>Music</b><div class="lane"><span class="blk mu" style="--l:0;--w:100%"></span></div></div>
+            <div class="ph"></div>
+          </div>
+        </div>
+      </div></div>
+
+      <ul class="ed-feats">
+        <li><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16M17 4v16M4 8h6M14 16h6"/></svg><b>Trim to the frame</b><span>Drag the edges, or type exact start and end times.</span></li>
+        <li><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 0116 0M12 12l4-4"/><path d="M4 18h16"/></svg><b>Speed ¼× to 4×</b><span>Pitch stays natural.</span></li>
+        <li><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h14M12 6v12M9 18h6"/></svg><b>Text styles</b><span>Pop, Action, Neon, News and more.</span></li>
+        <li><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l10-2v12"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="16" r="2"/></svg><b>Music and sounds</b><span>Whoosh, boom, air horn, or your own songs.</span></li>
+        <li><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 14h4M13 14h4M7 10h6"/></svg><b>Auto captions</b><span>Written from the speech, editable line by line.</span></li>
+        <li><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 000 16V4z"/></svg><b>Colour looks</b><span>Vivid, Cinematic, Vintage, B&amp;W and more.</span></li>
+        <li><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0012 0M12 17v4"/></svg><b>Voice-over</b><span>Record straight onto the timeline.</span></li>
+        <li><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l4 4 10-10"/></svg><b>Straight to your clips</b><span>Export, add to your library, or post privately to YouTube.</span></li>
+      </ul>
     </div>
   </div>
 </section>
@@ -331,6 +418,7 @@
 
 <!-- FINAL CTA -->
 <section class="final">
+  <div class="rings" aria-hidden="true"><i></i><i></i><i></i></div>
   <div class="wrap">
     <h2 class="reveal">Stop scrubbing timelines.</h2>
     <p class="sub reveal">Let it find the moments while you do something else.</p>

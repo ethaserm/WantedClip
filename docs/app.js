@@ -60,3 +60,69 @@
     })
     .catch(() => {});
 })();
+
+// ===== v2: editor demo, count-up, spotlight =====
+(() => {
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+  // editor: type a request, then show the result
+  const ed = $('#ed'), ai = $('#aiText');
+  if (ed && ai) {
+    const jobs = [
+      ['cut the first 3 seconds and make it black and white', 0, 0],
+      ['add the text GTA 6 at the start', 1, 1],
+      ['put the Chill music on it, quiet', 2, 3],
+      ['make the second clip twice as fast', 3, 0],
+    ];
+    const tabs = $$('.ed-tabs li', ed);
+    const show = (step, tab) => { ed.dataset.step = step; tabs.forEach((t, i) => t.classList.toggle('on', i === tab)); };
+    if (reduce) { ai.textContent = jobs[0][0]; show(0, 0); }
+    else {
+      let run = false, j = 0, timer;
+      const sleep = (ms) => new Promise((r) => (timer = setTimeout(r, ms)));
+      const loop = async () => {
+        while (run) {
+          const [text, step, tab] = jobs[j % jobs.length];
+          ai.textContent = '';
+          for (const ch of text) { if (!run) return; ai.textContent += ch; await sleep(34); }
+          await sleep(450); if (!run) return;
+          show(step, tab);
+          await sleep(2800); if (!run) return;
+          while (ai.textContent.length) { if (!run) return; ai.textContent = ai.textContent.slice(0, -2); await sleep(12); }
+          j++;
+        }
+      };
+      new IntersectionObserver((es) => es.forEach((e) => {
+        if (e.isIntersecting && !run) { run = true; loop(); }
+        else if (!e.isIntersecting) { run = false; clearTimeout(timer); }
+      }), { threshold: 0.25 }).observe(ed);
+    }
+  }
+
+  // stat count-up
+  const cio = new IntersectionObserver((es) => es.forEach((e) => {
+    if (!e.isIntersecting) return;
+    cio.unobserve(e.target);
+    const n = +e.target.dataset.count, t0 = performance.now(), d = 1100;
+    const tick = (t) => {
+      const p = Math.min(1, (t - t0) / d);
+      e.target.textContent = Math.round(n * (1 - Math.pow(1 - p, 3)));
+      if (p < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }), { threshold: 0.6 });
+  if (!reduce) $$('[data-count]').forEach((el) => { el.textContent = '0'; cio.observe(el); });
+
+  // card spotlight, desktop only
+  if (matchMedia('(hover:hover) and (pointer:fine)').matches && !reduce) {
+    document.addEventListener('pointermove', (e) => {
+      const b = e.target.closest && e.target.closest('.bezel');
+      if (!b) return;
+      const r = b.getBoundingClientRect();
+      b.style.setProperty('--mx', e.clientX - r.left + 'px');
+      b.style.setProperty('--my', e.clientY - r.top + 'px');
+    }, { passive: true });
+  }
+})();
