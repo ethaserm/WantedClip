@@ -13,6 +13,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("WANTEDCLIP_HOME", str(tmp_path / "wc"))
     monkeypatch.setattr(watermark, "active", REAL_WATERMARK_ACTIVE)                                  # the real check (the other tests run without the mark)
     monkeypatch.setattr(licence, "ENFORCE", False)
+    monkeypatch.setattr(licence, "SELLING", True)
     watermark._is_the_code.cache_clear()
     yield
 
@@ -129,3 +130,13 @@ def test_at_the_limit_a_clip_is_not_exported_and_says_why(api, video, monkeypatc
     api.call("POST", f"/api/projects/{pid}/export", {"indexes": [0]})
     p = api.wait(pid, lambda p: p["clips"][0]["render"] == "error")
     assert "10 clip exports" in p["clips"][0]["error"] and "Settings" in p["clips"][0]["error"]
+
+
+def test_while_nothing_can_be_bought_the_free_plan_has_no_limit_and_the_page_hides_the_row(monkeypatch):
+    monkeypatch.setattr(licence, "SELLING", False)
+    monkeypatch.setattr(licence, "ENFORCE", True)
+    licence.add_export(500)
+    p = licence.plan()
+    assert p["plan"] == "free" and p["limit"] is None and p["selling"] is False and licence.allowed() is True
+    monkeypatch.setattr(licence, "SELLING", True)
+    assert licence.plan()["limit"] == 10 and licence.allowed() is False

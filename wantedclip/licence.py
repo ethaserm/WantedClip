@@ -31,6 +31,7 @@ RECHECK = 3 * 86400          # ask Gumroad again after this long
 GRACE = 7 * 86400            # and keep trusting the last good answer this much longer when the internet is away
 CANCEL_GRACE = 31 * 86400     # a cancelled subscription is paid up to a month after the cancelling at most
 
+SELLING = False              # False while nothing can be bought yet: then the Free plan has no limit and the page does not push a subscription (turn on when the Gumroad product is live)
 ENFORCE = False              # the real app switches the limit on when it starts (tests and the website version leave it off)
 _lock = threading.RLock()
 
@@ -196,13 +197,20 @@ def allowed(now: float | None = None) -> bool:
     """May one more clip be exported this month?"""
     if not ENFORCE:
         return True
-    limit = LIMITS[current(now)]
+    limit = limit_for(current(now))
     return limit is None or used(now) < limit
+
+
+def limit_for(name: str) -> int | None:
+    """Clip exports a month for a plan (None: no limit). Free is only limited once there is something to subscribe to."""
+    if name == "free" and not SELLING:
+        return None
+    return LIMITS[name]
 
 
 def limit_message(now: float | None = None) -> str:
     plan_ = current(now)
-    return (f"You have used all {LIMITS[plan_]} clip exports of this month on the {NAMES[plan_]} plan. "
+    return (f"You have used all {limit_for(plan_)} clip exports of this month on the {NAMES[plan_]} plan. "
             "Open Settings, then Plan, to subscribe or move up. The clips you already made stay yours, and the count starts again next month.")
 
 
@@ -210,11 +218,11 @@ def plan(now: float | None = None) -> dict:
     """What the page shows. Never holds the key itself (only its last four characters)."""
     now = time.time() if now is None else now
     name = current(now)
-    limit = LIMITS[name]
+    limit = limit_for(name)
     d = _read("licence.json")
     key = d.get("key") or ""
     return {"plan": name, "name": NAMES[name], "limit": limit, "used": used(now), "left": None if limit is None else max(0, limit - used(now)),
-            "has_key": bool(key), "key_hint": key[-4:] if key else "", "key_ok": bool(paid(now)), "enforced": ENFORCE, "buy_url": BUY_URL, "manage_url": MANAGE_URL,
+            "has_key": bool(key), "key_hint": key[-4:] if key else "", "key_ok": bool(paid(now)), "enforced": ENFORCE, "selling": SELLING, "buy_url": BUY_URL, "manage_url": MANAGE_URL,
             "stale": bool(key) and d.get("valid") is True and not paid(now)}
 
 

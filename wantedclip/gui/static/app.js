@@ -421,7 +421,7 @@ async function openSettings() {
     s.public || !s.promo ? null : row('Follow ' + s.promo.name, 'The channel behind this app: ' + s.promo.blurb, h('a', { class: 'btn small primary', href: s.promo.subscribe, target: '_blank', rel: 'noopener' }, 'Open the channel')),
     s.public || !s.promo ? null : row('A line about ' + s.promo.name + ' in my YouTube descriptions', `When the app posts a clip to YouTube, its description ends with: "${s.promo.credit}". It is never added to a clip that is in a campaign (a campaign's own rules come first). Switch it off here any time.`,
       toggle('', !!s.promo.credit_on, async (v) => { try { await api('POST', '/api/settings', { credit_line: v }); toast(v ? 'On.' : 'Off. Descriptions end as you wrote them.'); await refreshStatus(); } catch (e) { toast(e.message, true); } })),
-    s.public || !s.plan ? null : (() => {
+    s.public || !s.plan || (!s.plan.selling && !s.plan.has_key) ? null : (() => {      // hidden until there is something to buy
       const p = s.plan;
       const usage = p.limit == null ? 'No limit on clip exports.' : `${p.used} of ${p.limit} clip exports used this month.`;
       const key = h('input', { type: 'text', placeholder: p.has_key ? `Key saved (ends ${p.key_hint})` : 'Paste your licence key', 'aria-label': 'Licence key from your receipt email', autocomplete: 'off', style: { maxWidth: '260px' } });
