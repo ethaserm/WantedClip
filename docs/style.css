@@ -417,3 +417,31 @@ h3{font-size:21px;letter-spacing:-.02em;line-height:1.2}
   .v1 b{animation:none;clip-path:none}
   .rings i{opacity:.2}
 }
+
+/* ===== YouTube section ===== */
+.yt-core{padding:22px;display:grid;gap:16px}
+.yt-chan{display:flex;align-items:center;gap:14px;padding:14px 16px;border:1px solid var(--hair2);border-radius:16px;background:rgba(255,255,255,.03)}
+.yt-av{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff;font:700 18px var(--display);flex:none}
+.yt-chan b,.yt-row b{display:block;font:600 15px var(--body)}
+.yt-chan small,.yt-row small{display:block;color:var(--faint);font:12px var(--mono);margin-top:3px}
+.yt-ok{margin-left:auto;display:flex;align-items:center;gap:7px;font:12px var(--mono);color:var(--good);padding:6px 12px;border-radius:99px;background:rgba(61,220,151,.1);border:1px solid rgba(61,220,151,.3)}
+.yt-ok i{width:7px;height:7px;border-radius:50%;background:var(--good);animation:blink 1.6s ease-in-out infinite}
+.yt-list{display:grid;gap:10px}
+.yt-row{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:14px;padding:12px 14px;border:1px solid var(--hair);border-radius:16px;background:var(--shell)}
+.yt-row>div{min-width:0}
+.yt-row b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.yt-th{width:34px;aspect-ratio:9/16;border-radius:7px;border:1px solid var(--hair2)}
+.yt-th.t1{background:linear-gradient(160deg,#ff8a3d,#2a0f06)}
+.yt-th.t2{background:linear-gradient(160deg,#6b8cff,#0e1230)}
+.yt-th.t3{background:linear-gradient(160deg,#c06bff,#220e30)}
+.yt-btn{position:relative;display:inline-grid;min-width:86px;height:34px;font:600 13px var(--body)}
+.yt-btn u{grid-area:1/1;display:grid;place-items:center;border-radius:99px;text-decoration:none}
+.yt-btn .a{background:var(--ink);color:#0a0a0c;animation:ytA 7s var(--out) infinite}
+.yt-btn .b{background:rgba(61,220,151,.14);border:1px solid rgba(61,220,151,.4);color:var(--good);opacity:0;animation:ytB 7s var(--out) infinite}
+.yt-btn.d2 u{animation-delay:.9s}.yt-btn.d3 u{animation-delay:1.8s}
+@keyframes ytA{0%,20%{opacity:1;transform:none}26%{transform:scale(.92)}30%,86%{opacity:0}94%,100%{opacity:1}}
+@keyframes ytB{0%,26%{opacity:0;transform:scale(.9)}34%,86%{opacity:1;transform:none}94%,100%{opacity:0}}
+.yt-foot{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font:12px var(--mono);color:var(--faint);padding:2px 4px 0}
+@media (max-width:720px){.yt-core{padding:14px}.yt-chan{padding:12px}.yt-row{gap:10px;padding:10px}}
+@media (prefers-reduced-motion:reduce){.yt-btn .a,.yt-btn .b,.yt-ok i{animation:none}.yt-btn .a{opacity:0}.yt-btn .b{opacity:1}}
+@media (max-width:960px){#youtube .split-copy{order:-1}}
