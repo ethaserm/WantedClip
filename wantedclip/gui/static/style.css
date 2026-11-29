@@ -698,3 +698,99 @@ html[data-disguise] .style-chip.on,html[data-disguise] .seg-b.on,html[data-disgu
 .ve-askhint{font-size:12px;color:var(--muted);margin-left:6px}
 .ve-askreply{margin-top:8px;font-size:14px;min-height:1.2em}
 .ve-askreply.bad{color:#c0392b}
+
+/* ============================================================================================================================================
+   The WantedClip look: the same dark, warm look as the website (docs/style.css). Fonts are kept inside the app (static/fonts), so nothing is
+   fetched from the internet to draw a page. Everything above is the structure; this block only changes colours, type, shape and depth.
+   ============================================================================================================================================ */
+/* Disguise mode keeps the plain light look from above: every rule below applies only when it is off. */
+@font-face{font-family:"Geist";font-weight:100 900;font-style:normal;font-display:swap;src:url("/static/fonts/geist.woff2") format("woff2")}
+@font-face{font-family:"Geist Mono";font-weight:100 900;font-style:normal;font-display:swap;src:url("/static/fonts/geist-mono.woff2") format("woff2")}
+@font-face{font-family:"Bricolage Grotesque";font-weight:200 800;font-style:normal;font-display:swap;src:url("/static/fonts/bricolage.woff2") format("woff2")}
+html:not([data-disguise]){--bg:#07070a; --bg2:rgba(255,255,255,.05); --surface:#0d0d11; --surface2:#131318; --border:rgba(255,255,255,.08); --border2:rgba(255,255,255,.16);
+  --text:#f4f2ee; --muted:#9a968e; --faint:#6d6a64;
+  --accent:#ff6a1f; --accent2:#ffb27a; --accent-soft:rgba(255,106,31,.13); --ink:#f4f2ee;
+  --good:#3ddc97; --good-bg:rgba(61,220,151,.1); --warn:#f2b84b; --warn-bg:rgba(242,184,75,.1); --bad:#ff6b57; --bad-bg:rgba(255,107,87,.1);
+  --radius:20px; --r-sm:12px;
+  --shadow:inset 0 1px 1px rgba(255,255,255,.07); --shadow-hover:inset 0 1px 1px rgba(255,255,255,.1),0 10px 40px -12px rgba(0,0,0,.7);
+  --shadow-modal:0 30px 90px -20px rgba(0,0,0,.85),0 0 0 1px rgba(255,255,255,.08);
+  --ring:0 0 0 2px #07070a,0 0 0 4px var(--accent2);
+  --display:"Bricolage Grotesque","Geist",system-ui,sans-serif; --mono:"Geist Mono",ui-monospace,Consolas,monospace;
+  --ease:cubic-bezier(.32,.72,0,1);
+  color-scheme:dark;
+  font-family:"Geist",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;}
+html:not([data-disguise]) body{background:var(--bg);color:var(--text);font-weight:400;position:relative}
+html:not([data-disguise]) body::before,html:not([data-disguise]) body::after{content:"";position:fixed;border-radius:50%;pointer-events:none;filter:blur(110px);z-index:0}
+html:not([data-disguise]) /* the two warm glows of the website */
+body::before{width:620px;height:620px;left:-200px;top:-180px;background:radial-gradient(circle,#ff6a1f 0%,transparent 68%);opacity:.2}
+html:not([data-disguise]) body::after{width:560px;height:560px;right:-220px;bottom:-200px;background:radial-gradient(circle,#b8360a 0%,transparent 70%);opacity:.2}
+html:not([data-disguise]) .shell,html:not([data-disguise]) .mobilebar,html:not([data-disguise]) .modal-bg{position:relative;z-index:1}
+html:not([data-disguise]) .modal-bg{position:fixed}
+html:not([data-disguise]) ::selection{background:var(--accent);color:#000}
+html:not([data-disguise]) input,html:not([data-disguise]) textarea{caret-color:var(--accent2)}
+html:not([data-disguise]) *{scrollbar-color:rgba(255,255,255,.18) transparent}
+html:not([data-disguise]) ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border-color:transparent}
+html:not([data-disguise]) :focus-visible{box-shadow:var(--ring)}
+html:not([data-disguise]) h1,html:not([data-disguise]) h2,html:not([data-disguise]) h3,html:not([data-disguise]) .hero h1,html:not([data-disguise]) .section-title h2,html:not([data-disguise]) .brand-name{font-family:var(--display);letter-spacing:-.03em}
+html:not([data-disguise]) .hero h1{font-weight:800;letter-spacing:-.04em;font-size:clamp(30px,4.6vw,46px)}
+html:not([data-disguise]) .section-title h2{font-size:20px;font-weight:700}
+html:not([data-disguise]) .mono,html:not([data-disguise]) .navlabel,html:not([data-disguise]) .chip,html:not([data-disguise]) .tag{font-family:var(--mono)}
+html:not([data-disguise]) .navlabel{letter-spacing:.16em;font-size:10.5px;color:var(--faint);font-weight:500}
+html:not([data-disguise]) /* the sidebar: glass,html:not([data-disguise]) like the website's menu */
+.side{background:rgba(13,13,17,.72);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);border-right:1px solid var(--border)}
+html:not([data-disguise]) .brand-name b{color:var(--accent2)}
+html:not([data-disguise]) .sidenav a{border-radius:99px;font-weight:500}
+html:not([data-disguise]) .sidenav a:hover{background:rgba(255,255,255,.06);color:var(--text)}
+html:not([data-disguise]) .sidenav a.on{background:var(--accent-soft);color:var(--accent2);box-shadow:inset 0 0 0 1px rgba(255,106,31,.25)}
+html:not([data-disguise]) .side-foot{border-top-color:var(--border)}
+html:not([data-disguise]) .mobilebar{background:rgba(13,13,17,.85);backdrop-filter:blur(14px);border-bottom-color:var(--border)}
+html:not([data-disguise]) .shell.open .scrim,html:not([data-disguise]) .modal-bg{background:rgba(4,4,6,.66)}
+html:not([data-disguise]) .modal-bg{backdrop-filter:blur(6px)}
+html:not([data-disguise]) /* buttons: pills; the main one is the light pill with a warm glow */
+.btn{border-radius:99px;background:rgba(255,255,255,.04);border-color:var(--border2);color:var(--text);font-weight:550;
+  transition:transform .5s var(--ease),box-shadow .5s var(--ease),background .3s,border-color .3s,color .3s}
+html:not([data-disguise]) .btn:hover{background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.28)}
+html:not([data-disguise]) .btn:active{transform:scale(.97);background:rgba(255,255,255,.06)}
+html:not([data-disguise]) .btn.primary{background:var(--ink);border-color:var(--ink);color:#0a0a0c;font-weight:600;box-shadow:0 8px 34px -10px rgba(255,106,31,.55)}
+html:not([data-disguise]) .btn.primary:hover{background:#fff;border-color:#fff;box-shadow:0 10px 50px -8px rgba(255,106,31,.75)}
+html:not([data-disguise]) .btn.primary:active{background:#d9d6d0}
+html:not([data-disguise]) .btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+html:not([data-disguise]) .btn.ghost:hover{background:rgba(255,255,255,.07);color:var(--text)}
+html:not([data-disguise]) .btn.danger{color:var(--bad)}
+html:not([data-disguise]) .btn.danger:hover{background:var(--bad-bg);border-color:rgba(255,107,87,.35)}
+html:not([data-disguise]) .btn:disabled,html:not([data-disguise]) .btn.disabled,html:not([data-disguise]) .btn.primary:disabled,html:not([data-disguise]) .btn.primary.disabled{background:rgba(255,255,255,.04);border-color:var(--border);color:var(--faint);box-shadow:none}
+html:not([data-disguise]) .btn.small{padding:5px 13px}
+html:not([data-disguise]) /* cards: the website's "bezel": a soft outer shell,html:not([data-disguise]) a darker core,html:not([data-disguise]) a thin light edge on top */
+.card,html:not([data-disguise]) .pcard,html:not([data-disguise]) .wcard,html:not([data-disguise]) .update-card{background:var(--surface);border:1px solid var(--border);box-shadow:var(--shadow)}
+html:not([data-disguise]) .card{border-radius:var(--radius)}
+html:not([data-disguise]) .pcard:hover,html:not([data-disguise]) .card.hoverable:hover{box-shadow:var(--shadow-hover);border-color:var(--border2)}
+html:not([data-disguise]) .drop{background:rgba(255,255,255,.025);border-color:var(--border2)}
+html:not([data-disguise]) .drop:hover,html:not([data-disguise]) .drop.over{background:var(--accent-soft);border-color:var(--accent)}
+html:not([data-disguise]) .drop .big-ic{background:rgba(255,255,255,.05);border-color:var(--border)}
+html:not([data-disguise]) .update-card{background:var(--accent-soft);border-color:rgba(255,106,31,.3)}
+html:not([data-disguise]) .picked,html:not([data-disguise]) .step.done,html:not([data-disguise]) .tag.good,html:not([data-disguise]) .wcard.live{border-color:rgba(61,220,151,.3)}
+html:not([data-disguise]) .tag.warn,html:not([data-disguise]) .ytnote{border-color:rgba(242,184,75,.3)}
+html:not([data-disguise]) .tag.bad,html:not([data-disguise]) .err,html:not([data-disguise]) .wcard.bad,html:not([data-disguise]) .btn.danger:hover{border-color:rgba(255,107,87,.35)}
+html:not([data-disguise]) .tag{background:rgba(255,255,255,.05);border-color:var(--border);letter-spacing:.02em}
+html:not([data-disguise]) /* fields */
+input[type=text],html:not([data-disguise]) input[type=number],html:not([data-disguise]) input[type=password],html:not([data-disguise]) select,html:not([data-disguise]) textarea.multi{background:rgba(255,255,255,.04);border-color:var(--border2);border-radius:12px;color:var(--text)}
+html:not([data-disguise]) input:hover,html:not([data-disguise]) select:hover,html:not([data-disguise]) textarea.multi:hover,html:not([data-disguise]) .style-chip:hover{border-color:rgba(255,255,255,.3)}
+html:not([data-disguise]) input:focus,html:not([data-disguise]) select:focus,html:not([data-disguise]) textarea.multi:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(255,106,31,.2)}
+html:not([data-disguise]) input::placeholder,html:not([data-disguise]) textarea::placeholder,html:not([data-disguise]) .edit::placeholder{color:var(--faint)}
+html:not([data-disguise]) select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%239a968e' stroke-width='1.8'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;background-size:12px 8px}
+html:not([data-disguise]) select option{background:#131318;color:var(--text)}
+html:not([data-disguise]) .style-chip{background:rgba(255,255,255,.04);border-color:var(--border2);border-radius:12px}
+html:not([data-disguise]) .style-chip.on{background:var(--accent-soft);border-color:var(--accent)}
+html:not([data-disguise]) .toggle .sw{background:rgba(255,255,255,.18)}
+html:not([data-disguise]) .toggle input:checked + .sw{background:var(--accent)}
+html:not([data-disguise]) .progress-up{background:rgba(255,255,255,.08)}
+html:not([data-disguise]) /* small things that were made for a light page */
+.pdel,html:not([data-disguise]) .pick{background:rgba(13,13,17,.82)!important;border-color:var(--border2)}
+html:not([data-disguise]) .badge-best,html:not([data-disguise]) .rank{background:rgba(13,13,17,.82);color:var(--text);border-color:var(--border2)}
+html:not([data-disguise]) .logo-thumb,html:not([data-disguise]) .camp-thumb{background:repeating-conic-gradient(#26262c 0% 25%,#1a1a1f 0% 50%) 50%/12px 12px}
+html:not([data-disguise]) .toast{background:#f4f2ee;color:#0a0a0c;border-radius:99px;box-shadow:0 20px 60px -10px rgba(0,0,0,.8)}
+html:not([data-disguise]) .modal,html:not([data-disguise]) .dialog{border:1px solid var(--border2)}
+html:not([data-disguise]) .hint{color:var(--muted)}
+html:not([data-disguise]) .dot.good{background:var(--good);box-shadow:0 0 8px var(--good)}
+html:not([data-disguise]) .ve-tab.on{background:var(--ink);border-color:var(--ink);color:#0a0a0c}
+html:not([data-disguise]) .ve-tab{border-radius:99px}

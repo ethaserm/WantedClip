@@ -282,3 +282,13 @@ def test_a_busy_port_is_refused_instead_of_shared(tmp_path):
             srv.make_server(srv.App(Store(tmp_path / "home")), port=busy)
     finally:
         other.close()
+
+
+def test_the_look_keeps_its_fonts_inside_the_app_and_fetches_nothing(api):
+    from pathlib import Path
+    css = (Path(__file__).resolve().parent.parent / "wantedclip" / "gui" / "static" / "style.css").read_text(encoding="utf-8")
+    assert "fonts.googleapis" not in css and "fonts.gstatic" not in css and "@import" not in css            # nothing is fetched from the internet to draw a page
+    for name in ("geist.woff2", "geist-mono.woff2", "bricolage.woff2"):
+        code, data, hdr = api.call("GET", f"/static/fonts/{name}", raw=True)
+        assert code == 200 and hdr["Content-Type"] == "font/woff2" and data[:4] == b"wOF2", name
+    assert "html:not([data-disguise])" in css and "html[data-disguise]" in css                              # disguise mode keeps its plain light look

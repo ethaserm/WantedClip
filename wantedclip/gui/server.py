@@ -642,7 +642,7 @@ class Handler(BaseHTTPRequestHandler):
         f = (STATIC / name).resolve()
         if STATIC.resolve() not in f.parents or not f.is_file():
             raise ApiError(404, "Not found.")
-        ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+        ctype = ("font/woff2" if f.suffix == ".woff2" else mimetypes.guess_type(f.name)[0]) or "application/octet-stream"
         if ctype.startswith("text/") or ctype.endswith("javascript"):
             ctype += "; charset=utf-8"
         self._send(200, f.read_bytes(), ctype)

@@ -28,7 +28,7 @@ wantedclip-app = "wantedclip.gui.server:main"
 include = ["wantedclip*"]
 
 [tool.setuptools.package-data]
-"wantedclip.gui" = ["static/*"]
+"wantedclip.gui" = ["static/*", "static/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
