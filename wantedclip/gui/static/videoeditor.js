@@ -858,7 +858,7 @@ window.WantedVideoEditor = (D) => {
         fade_out: o.fade_out != null ? o.fade_out : (kind === 'music' ? r3(Math.min(1, len / 2)) : 0), duck: kind === 'music' && !!o.duck };
     }
     function addSoundItem(m, kind, at) {
-      const item = soundItem(m, kind, at != null ? at : st.head);
+      const item = soundItem(m, kind, at != null ? at : (kind === 'music' ? 0 : st.head));         // music goes under the whole video from the start, not at the white line
       change(() => { st.doc.audio.push(item); });
       selectAudio(item.id);
       renderTimeline();
@@ -956,6 +956,7 @@ window.WantedVideoEditor = (D) => {
     }
     const tile = (thumb, title, sub, key, payload) => h('div', { class: 've-tile', title: 'Double-click to add it at the end' + (title ? ': ' + title : ''), ondblclick: () => addVideo(payload, title, key) },
       thumb, h('div', { class: 've-tmeta' }, h('b', {}, title), h('small', {}, sub)),
+      h('button', { class: 'btn icon small', title: 'Use only its sound as music (under the whole video, no picture)', 'aria-label': 'Use the sound of ' + title + ' as music', disabled: st.busy.has(key + 'm'), onclick: () => addSound({ ...payload, as_sound: true }, 'music', key + 'm', 0) }, st.busy.has(key + 'm') ? h('span', { class: 'spinner' }) : icon('music', 15)),
       h('button', { class: 'btn icon small', title: 'Add to the timeline', 'aria-label': 'Add ' + title, disabled: st.busy.has(key), onclick: () => addVideo(payload, title, key) }, st.busy.has(key) ? h('span', { class: 'spinner' }) : icon('plus', 15)));
     function renderMedia() {
       if (!st.doc) return;
@@ -986,11 +987,11 @@ window.WantedVideoEditor = (D) => {
         const row = (sg) => h('div', { class: 've-tile' }, h('button', { class: 'btn icon small ve-listen', title: 'Listen', 'aria-label': 'Listen to ' + sg.name, onclick: (ev) => listenTo(mediaUrl('/media/music/' + sg.id), 'm' + sg.id, ev.currentTarget) }, icon('play', 13)),
           h('div', { class: 've-tmeta' }, h('b', {}, sg.name), h('small', {}, (sg.about || (sg.builtin ? 'Made by the app' : 'Your song')) + (sg.seconds ? ' · ' + fmtLen(sg.seconds) : ''))),
           h('button', { class: 'btn icon small', title: 'Put it on the timeline', 'aria-label': 'Add ' + sg.name, disabled: st.busy.has('s' + sg.id), onclick: () => addSound({ song: sg.id }, 'music', 's' + sg.id) }, st.busy.has('s' + sg.id) ? h('span', { class: 'spinner' }) : icon('plus', 15)));
-        const own = h('input', { type: 'file', accept: 'audio/*,.mp3,.wav,.m4a,.ogg,.flac', multiple: true, hidden: true });
+        const own = h('input', { type: 'file', accept: 'audio/*,video/*,.mp3,.wav,.m4a,.ogg,.flac,.mp4,.mov,.mkv,.webm', multiple: true, hidden: true });
         own.addEventListener('change', () => { const f = [...own.files]; own.value = ''; addOwnSounds(f); });
-        body.push(h('div', { class: 'hint' }, 'Press + to put a song on the timeline at the white line. It stops at the end of the video and fades out. Your own songs are added on the Music page.'),
+        body.push(h('div', { class: 'hint' }, 'Press + to put a song under the video from its start. It stops at the end of the video and fades out. A music video works too: only its sound is used. Your own songs are added on the Music page.'),
           !st.lib ? h('div', { class: 'hint' }, 'Looking...') : (st.lib.songs || []).map(row),
-          h('div', { class: 'dhead' }, 'A song from your computer'), h('button', { class: 'btn small', onclick: () => own.click() }, icon('upload', 14), 'Add a sound file...'), own);
+          h('div', { class: 'dhead' }, 'A song or music video from your computer'), h('button', { class: 'btn small', onclick: () => own.click() }, icon('upload', 14), 'Add a sound file...'), own);
       } else if (st.tab === 'sounds') {
         const fx = (label, payload, key, url) => h('div', { class: 've-tile' }, h('button', { class: 'btn icon small ve-listen', title: 'Listen', 'aria-label': 'Listen to ' + label, onclick: (ev) => listenTo(url, 'x' + key, ev.currentTarget) }, icon('play', 13)),
           h('div', { class: 've-tmeta' }, h('b', {}, label)),

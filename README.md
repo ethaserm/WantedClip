@@ -323,3 +323,4 @@ What has been verified (about 280 automated tests, plus manual checks):
 
 Only clip videos you have the rights to use.
 - Type your own on-screen title for each clip: a new box on every clip card shows your words on the picture for the whole clip (the Hook box only shows for the first few seconds). Leave it empty to keep how it worked before.
+- Music in the video editor goes under the whole video from its start (not at the white line), and a music video can be used as music: press the little music note on a clip or download, or pick the video in the Music tab, and only its sound is used - no gameplay or picture comes along.

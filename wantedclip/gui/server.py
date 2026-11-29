@@ -1984,6 +1984,8 @@ class Handler(BaseHTTPRequestHandler):
             copy = folder / f"clip_{int(time.time() * 1000)}_{secrets.token_hex(2)}{f.suffix}"
             shutil.copy2(f, copy)                                        # the edit keeps its own copy: re-exporting the clip later must not change it
             try:
+                if body.get("as_sound"):
+                    return self._ve(ed.add_audio, eid, copy, c.get("title") or f.stem, move=True)
                 return self._ve(ed.add_media, eid, copy, c.get("title") or f.stem, owned=True)
             except ApiError:
                 copy.unlink(missing_ok=True)
@@ -1993,6 +1995,8 @@ class Handler(BaseHTTPRequestHandler):
             if f is None:
                 raise ApiError(404, "That download isn't finished or the file is gone.")
             it = self.app.fetcher.get(str(body["download"])) or {}
+            if body.get("as_sound"):                                       # only the sound of it, as music (no picture, no gameplay)
+                return self._ve(ed.add_audio, eid, f, it.get("title") or f.stem)
             return self._ve(ed.add_media, eid, f, it.get("title") or f.stem, owned=False)
         if body.get("song"):
             found = next((x for x in songs(store.brand()) if x["id"] == str(body["song"])), None)
@@ -2020,6 +2024,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(404, "That file was not found.")
             if f.suffix.lower() not in EDIT_VIDEO_EXT:
                 raise ApiError(400, "Use a video file (mp4, mov, mkv, webm...).")
+            if body.get("as_sound"):
+                return self._ve(ed.add_audio, eid, f, f.stem)
             return self._ve(ed.add_media, eid, f, f.stem, owned=False)
         raise ApiError(400, "Choose a clip, a download or a file to add.")
 
@@ -2065,7 +2071,7 @@ class Handler(BaseHTTPRequestHandler):
         ext = Path(name).suffix.lower()
         picture = ext in EDIT_IMAGE_EXT
         sound = not picture and ((qs.get("as") or [""])[0] == "sound" or (ext in EDIT_AUDIO_EXT and ext not in EDIT_VIDEO_EXT))      # a recording made by the browser is a .webm that is only sound
-        if sound and ext not in EDIT_AUDIO_EXT:
+        if sound and ext not in EDIT_AUDIO_EXT and ext not in EDIT_VIDEO_EXT:          # a music video is fine: only its sound is kept
             raise ApiError(400, "Use a sound file (mp3, wav, m4a, ogg, flac...).")
         if not picture and not sound and ext not in EDIT_VIDEO_EXT:
             raise ApiError(400, "Use a video (mp4, mov, mkv, webm...), a picture (png, jpg, webp) or a sound (mp3, wav, m4a...).")
@@ -2075,7 +2081,7 @@ class Handler(BaseHTTPRequestHandler):
         if picture and length > 30 * 1024 * 1024:
             self.close_connection = True
             raise ApiError(413, "That picture is too big (the limit is 30 MB).")
-        if sound and length > MAX_AUDIO_BYTES:
+        if sound and ext in EDIT_AUDIO_EXT and length > MAX_AUDIO_BYTES:
             self.close_connection = True
             raise ApiError(413, f"That sound is too big (the limit is {MAX_AUDIO_BYTES // (1024 * 1024)} MB).")
         if self.app.max_upload and length > self.app.max_upload:

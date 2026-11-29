@@ -175,3 +175,28 @@ def test_what_the_screen_offers_for_sounds_is_what_the_server_accepts():
     assert tuple(re.findall(r"(\w+): '", re.search(r"const AUDIO_NAMES = \{(.*?)\};", js).group(1))) == editdoc.AUDIO_KINDS
     assert "as=sound" in js and "/media/music/" in js and "/media/sfx/" in js and "/media/sfxc/" in js                       # the routes the lists listen to and add from
     assert re.search(r"function soundItem\(m, kind, start, o = \{\}\)", js) and "fade_out: o.fade_out != null" in js and "Math.min(10," in js and editdoc.FADE_MAX == 10.0
+
+
+@needs_ffmpeg
+def test_a_music_video_can_be_used_as_music_with_only_its_sound(api, tmp_path):
+    """A video (with gameplay) used as music becomes a plain sound: no picture, nothing added to the video track."""
+    eid = api.call("POST", "/api/videoeditor", {})[1]["doc"]["id"]
+    mv = tmp_path / "musicvideo.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=3", "-f", "lavfi", "-i", "sine=frequency=350:duration=3", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", str(mv)], check=True)
+    # dropped/picked as a sound file
+    m = api.call("POST", f"/api/videoeditor/{eid}/upload?name=musicvideo.mp4&as=sound", mv.read_bytes())[1]["media"]
+    assert m["kind"] == "audio" and abs(m["duration"] - 3.0) < 0.3
+    doc = api.call("GET", f"/api/videoeditor/{eid}")[1]["doc"]
+    assert doc["main"] == [] and doc["media"][m["id"]]["kind"] == "audio"
+    # a file on this computer, with as_sound
+    got = api.call("POST", f"/api/videoeditor/{eid}/media", {"path": str(mv), "as_sound": True})
+    assert got[0] == 201 and got[1]["media"]["kind"] == "audio"
+    # the same file without as_sound is still a video
+    assert api.call("POST", f"/api/videoeditor/{eid}/media", {"path": str(mv)})[1]["media"]["kind"] == "video"
+
+
+def test_music_is_put_under_the_whole_video_from_the_start():
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "wantedclip" / "gui" / "static" / "videoeditor.js").read_text(encoding="utf-8")
+    assert "kind === 'music' ? 0 : st.head" in js and "as_sound: true" in js and "video/*" in js

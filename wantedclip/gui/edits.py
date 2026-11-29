@@ -263,7 +263,7 @@ class Edits:
         if not src.is_file():
             raise EditError("That sound was not found.")
         ext = src.suffix.lower()
-        if ext not in AUDIO_EXT:
+        if ext not in AUDIO_EXT and ext not in VIDEO_EXT:
             raise EditError("Use a sound file (mp3, wav, m4a, ogg, flac...).")
         folder = self.dir(eid) / "media"
         folder.mkdir(parents=True, exist_ok=True)
