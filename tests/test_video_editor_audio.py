@@ -218,3 +218,35 @@ def test_a_sound_whose_settings_change_part_way_does_not_stop_the_export(tmp_pat
     out = tmp_path / "out.mp4"
     editrender.export(doc, out, lambda f: None)
     assert out.is_file() and probe(str(out)).has_audio
+
+
+@needs_ffmpeg
+def test_plan_b_mixes_the_sounds_first_and_the_export_has_the_same_sound(tmp_path):
+    doc = silent_doc(tmp_path, seconds=6)
+    doc["media"]["m000003"] = editdoc.media_entry("m000003", "t3", tone(tmp_path / "t3.wav", 880, 5), owned=True, duration=5, width=0, height=0, fps=0, audio=True, kind="audio")
+    doc["audio"] = [{"id": "a000001", "kind": "music", "media": "m000002", "start": 0, "in": 0, "out": 4, "volume": 1.0, "fade_in": 0, "fade_out": 0, "duck": False},
+                    {"id": "a000002", "kind": "sfx", "media": "m000003", "start": 4, "in": 0, "out": 2, "volume": 1.0, "fade_in": 0, "fade_out": 0, "duck": False}]
+    folder = tmp_path / "w"
+    folder.mkdir()
+    b = editrender._premixed(doc, folder)
+    assert b is not None and len(b["audio"]) == 1 and b["audio"][0]["media"] == "m_bed"
+    out = tmp_path / "b.mp4"
+    editrender._export_steady(b, out, tmp_path / "b.part.mp4", [], lambda f: None, None)
+    assert level(out, 440, 0.5, 3.5) > level(out, 880, 0.5, 3.5) * 5 and level(out, 880, 4.2, 5.8) > level(out, 440, 4.2, 5.8) * 5
+
+
+@needs_ffmpeg
+def test_when_ffmpeg_stops_with_reinitializing_filters_the_export_is_tried_again_with_plan_b(tmp_path, monkeypatch):
+    doc = silent_doc(tmp_path, seconds=4)
+    doc["audio"] = [{"id": "a000001", "kind": "music", "media": "m000002", "start": 0, "in": 0, "out": 4, "volume": 1.0, "fade_in": 0, "fade_out": 0, "duck": False}]
+    real, seen = editrender._export_steady, []
+
+    def flaky(d, *a, **k):
+        seen.append(len(d["audio"]) and d["audio"][0]["media"])
+        if len(seen) == 1:
+            raise editrender.ExportError("ffmpeg could not make the video. (Error reinitializing filters!)")
+        return real(d, *a, **k)
+    monkeypatch.setattr(editrender, "_export_steady", flaky)
+    out = tmp_path / "o.mp4"
+    editrender.export(doc, out, lambda f: None)
+    assert out.is_file() and seen == ["m000002", "m_bed"]

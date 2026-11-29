@@ -285,10 +285,42 @@ def _steady_sounds(doc: dict, folder: Path) -> dict:
     return {**doc, "media": media}
 
 
+def _premixed(doc: dict, folder: Path) -> dict | None:
+    """Plan B for an ffmpeg that stops with "Error reinitializing filters" when the video and several sounds are put together in one go: all the sounds are first mixed
+    into ONE wav (in a run that has no video in it), and the export then has just that one sound. Ducking (music lower while someone talks) is kept when any song had it."""
+    sounds = [a for a in doc.get("audio") or [] if kind_of(doc["media"].get(a.get("media"))) == "audio" and Path(doc["media"][a["media"]]["path"]).is_file()]
+    total = sum(piece_seconds(p) for p in doc.get("main") or [])
+    if not sounds or total <= 0:
+        return None
+    cmd, parts = ["ffmpeg", "-y", "-v", "error", "-nostdin"], []
+    for k, a in enumerate(sounds):
+        cmd += ["-i", str(Path(doc["media"][a["media"]]["path"]).resolve())]
+        parts.append(_sound_filters(k, k, a, total))
+    n = len(sounds)
+    parts.append("".join(f"[t{k}]" for k in range(n)) + f"amix=inputs={n}:duration=longest:dropout_transition=0,volume={n},atrim=0:{total:.3f}[bed]")
+    bed = folder / "bed.wav"
+    r = subprocess.run(cmd + ["-filter_complex", ";".join(parts), "-map", "[bed]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(bed)], capture_output=True)
+    if r.returncode != 0 or not bed.is_file() or bed.stat().st_size == 0:
+        return None
+    media = {**doc["media"], "m_bed": {"id": "m_bed", "name": "Sounds", "kind": "audio", "path": str(bed), "owned": True, "duration": total, "audio": True}}
+    item = {"id": "a_bed", "kind": "music", "media": "m_bed", "start": 0.0, "in": 0.0, "out": round(total, 3), "volume": 1.0, "fade_in": 0.0, "fade_out": 0.0,
+            "duck": any(a.get("duck") for a in sounds)}
+    return {**doc, "media": media, "audio": [item]}
+
+
 def _export(doc, out_path, tmp, ass_name, on_progress, cancel) -> Path:
     steady = Path(tempfile.mkdtemp(prefix="wc_sounds_"))
     try:
-        return _export_steady(_steady_sounds(doc, steady), out_path, tmp, ass_name, on_progress, cancel)
+        steadied = _steady_sounds(doc, steady)
+        try:
+            return _export_steady(steadied, out_path, tmp, ass_name, on_progress, cancel)
+        except ExportError as e:
+            if "reinitializing filters" not in str(e) or not steadied.get("audio"):
+                raise
+            plan_b = _premixed(steadied, steady)                                      # some ffmpeg versions only manage the sounds one at a time
+            if plan_b is None:
+                raise
+            return _export_steady(plan_b, out_path, tmp, ass_name, on_progress, cancel)
     finally:
         shutil.rmtree(steady, ignore_errors=True)
 
@@ -333,7 +365,11 @@ def _export_steady(doc, out_path, tmp, ass_name, on_progress, cancel) -> Path:
         files = [cmd[i + 1] for i, x in enumerate(cmd) if x == "-i" and i + 1 < len(cmd)]
         if which and int(which.group(1)) < len(files):
             tail += f" [that is the file {Path(files[int(which.group(1))]).name}]"
-        raise ExportError("ffmpeg could not make the video." + (f" ({tail})" if tail else ""))
+        try:
+            ver = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, errors="replace", timeout=10).stdout.splitlines()[0][:60]
+        except (OSError, subprocess.SubprocessError, IndexError):
+            ver = ""
+        raise ExportError("ffmpeg could not make the video." + (f" ({tail})" if tail else "") + (f" [{ver}]" if ver else ""))
     tmp.replace(out_path)
     on_progress(1.0)
     return out_path
