@@ -794,3 +794,5 @@ html:not([data-disguise]) .hint{color:var(--muted)}
 html:not([data-disguise]) .dot.good{background:var(--good);box-shadow:0 0 8px var(--good)}
 html:not([data-disguise]) .ve-tab.on{background:var(--ink);border-color:var(--ink);color:#0a0a0c}
 html:not([data-disguise]) .ve-tab{border-radius:99px}
+.sfxplay.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.upstatus[hidden]{display:none}

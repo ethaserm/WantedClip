@@ -52,7 +52,7 @@ def search(store, query: str, limit: int = 8, ydl_class=None) -> list[dict]:
     return [_item(e) for e in entries if e.get("id")][:limit]
 
 
-def fetch_audio(store, url: str, folder: Path, ydl_class=None, say=lambda msg: None) -> tuple[Path, str]:
+def fetch_audio(store, url: str, folder: Path, ydl_class=None, say=lambda msg: None, max_seconds: int = MAX_SECONDS) -> tuple[Path, str]:
     """Download the sound of one YouTube video into `folder` as an mp3: (the file, the video's title)."""
     if not is_link(url):
         raise MusicFetchError("That is not a YouTube link.")
@@ -67,8 +67,9 @@ def fetch_audio(store, url: str, folder: Path, ydl_class=None, say=lambda msg: N
         with ydl_class({**opts, "skip_download": True}) as y:
             info = y.extract_info(url, download=False) or {}
         seconds = info.get("duration")
-        if info.get("is_live") or (isinstance(seconds, (int, float)) and seconds > MAX_SECONDS):
-            raise MusicFetchError(f"That video is too long for a song ({int(seconds or 0) // 60} minutes). Pick a shorter one.")
+        if info.get("is_live") or (isinstance(seconds, (int, float)) and seconds > max_seconds):
+            what = "a song" if max_seconds >= 300 else "a sound effect"
+            raise MusicFetchError(f"That video is too long for {what} ({int(seconds or 0) // 60} min {int(seconds or 0) % 60} s). Pick a shorter one.")
 
         def go(more=None):
             with ydl_class({**opts, **(more or {})}) as y:

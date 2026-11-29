@@ -15,6 +15,7 @@ const ICONS = {
   play: '<polygon points="6 3 20 12 6 21 6 3"/>',
   pause: '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>',
   music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+  volume: '<path d="M11 5L6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 010 7"/><path d="M18.5 5.5a9 9 0 010 13"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
   folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
@@ -275,7 +276,7 @@ document.getElementById('scrim').addEventListener('click', () => setMenu(false))
 window.addEventListener('hashchange', () => setMenu(false));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setMenu(false); });
 document.getElementById('verline').textContent = 'WantedClip ' + (document.body.dataset.version || '');
-const NAV = { home: ['Dashboard', 'home'], projects: ['Projects', 'film'], download: ['Downloader', 'download'], video: ['Video editor', 'scissors'], streams: ['Streams', 'radio'], clips: ['Clips', 'layers'], editor: ['Editor', 'edit'], campaigns: ['Campaigns', 'tag'], music: ['Music', 'music'] };
+const NAV = { home: ['Dashboard', 'home'], projects: ['Projects', 'film'], download: ['Downloader', 'download'], video: ['Video editor', 'scissors'], streams: ['Streams', 'radio'], clips: ['Clips', 'layers'], editor: ['Editor', 'edit'], campaigns: ['Campaigns', 'tag'], music: ['Music', 'music'], sounds: ['Sound effects', 'volume'] };
 for (const [key, [, ic]] of Object.entries(NAV)) document.getElementById('nav-' + key).prepend(icon(ic, 18));
 
 const USAGE_TEXT = 'Once a day the app sends a small note to the person who made it: a random number (not linked to you), the app version, your Windows version, a name only if you type one, and how many times you started a project, exported a clip, watched a stream, edited a video or looked a streamer up. Never your videos, links, channels, file names or anything you typed. Off sends nothing.';
@@ -3545,6 +3546,111 @@ function musicView() {
   return { root, start() { load(); }, destroy() { dead = true; root.querySelectorAll('audio').forEach((a) => a.pause()); } };
 }
 
+/* ------------------------------------------------------------------ sound effects */
+function soundsView() {
+  const root = h('div', { class: 'page' });
+  const mine = h('div', { class: 'songgrid' }), memes = h('div', { class: 'songgrid' }), basics = h('div', { class: 'songgrid' });
+  let dead = false, info = { library: [], custom: [] }, filter = '', audio = null, playingKey = '';
+  const file = h('input', { type: 'file', multiple: true, accept: '.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus,.mp4,.mkv,.mov,.webm', style: { display: 'none' } });
+  const bar = h('i'), statusText = h('span'), status = h('div', { class: 'upstatus', hidden: true, role: 'status' }, statusText, h('div', { class: 'upbar2' }, bar));
+  const say = (text, state, frac) => {
+    if (dead) return;
+    if (state === 'idle') { status.hidden = true; return; }
+    status.hidden = false; status.className = 'upstatus ' + (state || '');
+    statusText.textContent = text; bar.style.width = state === 'busy' ? Math.round((frac || 0) * 100) + '%' : '0';
+    status.querySelector('.upbar2').style.display = state === 'busy' ? '' : 'none';
+  };
+  const stop = () => { if (audio) { audio.pause(); audio = null; } playingKey = ''; root.querySelectorAll('.sfxplay.on').forEach((b) => b.classList.remove('on')); };
+  const play = (key, url, btn) => {
+    const same = playingKey === key; stop();
+    if (same) return;
+    audio = new Audio(url); playingKey = key; btn.classList.add('on');
+    audio.onended = stop; audio.play().catch(() => { stop(); toast('Could not play that sound.', true); });
+  };
+  const take = async (files) => {
+    if (!files.length) return;
+    const problems = []; let added = 0;
+    for (let i = 0; i < files.length; i++) {
+      say(`Adding ${i + 1} of ${files.length}: ${files[i].name}`, 'busy', i / files.length);
+      try {
+        const r = await fetch('/api/sfx?name=' + encodeURIComponent(files[i].name), { method: 'POST', headers: { 'X-Token': TOKEN }, body: files[i] });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || 'Upload failed (' + r.status + ')');
+        info = { library: d.library, custom: d.custom }; added++;
+      } catch (e) { problems.push(files[i].name + ': ' + e.message); }
+    }
+    if (dead) return;
+    paint();
+    say(added ? `Added ${added} sound${added === 1 ? '' : 's'}.` + (problems.length ? ' Not added: ' + problems.join(' ') : '') : problems.join(' '), problems.length && !added ? 'bad' : 'done');
+  };
+  file.addEventListener('change', () => { const files = [...file.files]; file.value = ''; take(files); });
+  const MEME_SEARCHES = ['vine boom', 'bruh', 'sad violin meme', 'oh no no no', 'sheesh', 'emotional damage', 'anime wow', 'taco bell bong', 'sus', 'fahhh'];
+  const yt = (() => {
+    const input = h('input', { type: 'text', placeholder: 'A meme sound to look for, or paste a YouTube link', 'aria-label': 'Look for a sound effect on YouTube' });
+    const results = h('div', { class: 'sfresults' });
+    const addLink = async (url, label) => {
+      say(`Getting ${label}... (a few seconds)`, 'busy', 1);
+      try { const d = await api('POST', '/api/sfx/from-link', { url }); info = { library: d.library, custom: d.custom }; paint(); say(`Added "${label}". It is in My sounds.`, 'done'); }
+      catch (e) { say(e.message, 'bad'); }
+    };
+    const find = async (q) => {
+      const text = String(q === undefined ? input.value : q).trim();
+      if (!text) return;
+      input.value = text; fill(results, h('div', { class: 'hint' }, 'Looking...'));
+      try {
+        const query = /^https?:/i.test(text) ? text : text + ' sound effect';
+        const r = await api('POST', '/api/sfx/search', { q: query });
+        fill(results, r.results.length ? r.results.map((x) => h('div', { class: 'sfrow' },
+          h('div', { class: 'sfinfo' }, h('b', {}, x.title), h('small', {}, [x.channel, x.seconds ? fmtDur(x.seconds) : ''].filter(Boolean).join(' · '))),
+          h('a', { class: 'btn small ghost', href: x.url, target: '_blank', rel: 'noopener', title: 'Listen to it on YouTube first' }, 'Listen'),
+          h('button', { class: 'btn small primary', onclick: () => addLink(x.url, x.title) }, 'Add')))
+          : h('div', { class: 'hint' }, 'Nothing found. Try other words.'));
+      } catch (e) { fill(results, h('div', { class: 'hint warn' }, e.message)); }
+    };
+    input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') find(); });
+    const chip = (label, fn) => h('button', { type: 'button', class: 'chip-b', onclick: fn }, label);
+    return h('div', { class: 'card sfcard' },
+      h('h3', { class: 'cardh' }, 'Find a sound online'),
+      h('div', { class: 'hint' }, 'Type a meme sound and the app looks for it on YouTube. Press Add and it keeps the first 12 seconds of its sound, on your computer. Only add sounds you are allowed to use.'),
+      h('div', { class: 'sfbar' }, input, h('button', { class: 'btn primary', onclick: () => find() }, icon('search', 16), 'Find')),
+      h('div', { class: 'chips sfchips' }, ...MEME_SEARCHES.map((q) => chip(q, () => find(q)))),
+      results);
+  })();
+  root.addEventListener('dragover', (e) => { e.preventDefault(); root.classList.add('dropping'); });
+  root.addEventListener('dragleave', (e) => { if (e.target === root) root.classList.remove('dropping'); });
+  root.addEventListener('drop', (e) => { e.preventDefault(); root.classList.remove('dropping'); take([...(e.dataTransfer ? e.dataTransfer.files : [])]); });
+  const row = (key, name, sub, url, onDelete) => {
+    const btn = h('button', { class: 'btn icon small sfxplay', title: 'Listen', 'aria-label': 'Listen to ' + name, onclick: () => play(key, url, btn) }, icon('play', 14));
+    return h('div', { class: 'card songrow' }, h('div', { class: 'song-top' }, btn,
+      h('div', { class: 'song-name' }, h('b', {}, name), h('small', {}, sub)),
+      onDelete ? h('button', { class: 'btn icon ghost small', title: 'Remove this sound', 'aria-label': 'Remove ' + name, onclick: onDelete }, icon('trash', 14)) : null));
+  };
+  const nice = (f) => f.replace(/\.[A-Za-z0-9]+$/, '').replace(/[_-]+/g, ' ');
+  const match = (text) => !filter || text.toLowerCase().includes(filter);
+  function paint() {
+    stop();
+    const mineList = (info.custom || []).filter((f) => match(nice(f)));
+    fill(mine, mineList.length ? mineList.map((f) => row('c:' + f, nice(f), 'Mine', mediaUrl('/media/sfxc/' + encodeURIComponent(f)), async () => {
+      if (!confirm(`Remove "${nice(f)}" from your sounds? Clips you already exported keep it until you export them again.`)) return;
+      try { const d = await api('DELETE', '/api/sfx?name=' + encodeURIComponent(f)); info = { library: d.library, custom: d.custom }; paint(); } catch (e) { toast(e.message, true); }
+    })) : [h('div', { class: 'empty small' }, (info.custom || []).length ? 'No sound of yours matches that.' : 'Nothing here yet. Press Add sounds, drop files on this page, or find some online above.')]);
+    const lib = (g) => (info.library || []).filter((x) => x.group === g && match(x.label));
+    fill(memes, lib('meme').map((x) => row('b:' + x.name, x.label, 'Made by the app', mediaUrl('/media/sfx/' + x.name))));
+    fill(basics, lib('basic').map((x) => row('b:' + x.name, x.label, 'Made by the app', mediaUrl('/media/sfx/' + x.name))));
+  }
+  const search = h('input', { type: 'text', placeholder: 'Search my sounds and the built-in ones', 'aria-label': 'Search sounds', style: { maxWidth: '360px' } });
+  search.addEventListener('input', () => { filter = search.value.trim().toLowerCase(); paint(); });
+  root.append(
+    h('div', { class: 'dash-head' }, h('div', {}, h('h1', {}, 'Sound effects'), h('p', { class: 'hint' }, 'Add as many as you like: drop sound files (or short videos, their sound is taken out) on this page, or find meme sounds online. Use them on a clip (open the clip, Sound effects) or in the video editor (Sounds).')),
+      h('button', { class: 'btn primary', onclick: () => file.click() }, icon('upload', 16), 'Add sounds'), file),
+    status, yt, h('div', { style: { margin: '18px 0 4px' } }, search),
+    h('h2', { class: 'sechead' }, 'My sounds'), mine,
+    h('h2', { class: 'sechead' }, 'Meme sounds'), h('p', { class: 'hint songnote' }, 'Made by the app in the style of the famous sounds, so nobody can claim them. They are not copies of the original recordings: for those, use Find a sound online or add your own files.'), memes,
+    h('h2', { class: 'sechead' }, 'Other effects'), basics);
+  async function load() { try { info = await api('GET', '/api/sfx'); } catch (e) { toast(e.message, true); } if (!dead) paint(); }
+  return { root, start() { load(); }, destroy() { dead = true; stop(); } };
+}
+
 /* ------------------------------------------------------------------ the dashboard */
 function dashboardView() {
   const root = h('div', { class: 'page dash' });
@@ -3607,7 +3713,7 @@ const openInVideoEditor = async (pid, idx, btn) => {                            
   try { await VE.newEdit({ clip: { pid, idx }, untitled: true }); } catch (e) { toast(e.message, true); if (btn) btn.disabled = false; }
 };
 const videoPage = () => { const m = location.hash.match(/^#\/video\/([0-9a-f]{8})/); return m ? VE.editView(m[1]) : VE.listView(); };
-const TOOL_PAGES = [['#/video', videoPage], ['#/download', downloadView], ['#/streams', streamsView], ['#/clips', clipsView], ['#/editor', editorView], ['#/campaigns', campaignsView], ['#/music', musicView]];
+const TOOL_PAGES = [['#/video', videoPage], ['#/download', downloadView], ['#/streams', streamsView], ['#/clips', clipsView], ['#/editor', editorView], ['#/campaigns', campaignsView], ['#/music', musicView], ['#/sounds', soundsView]];
 function pickView() {
   const hash = location.hash;
   if (!hideTools()) for (const [prefix, make] of TOOL_PAGES) if (hash.startsWith(prefix)) return make();
@@ -3618,7 +3724,7 @@ function currentSection() {
   const hash = location.hash;
   if (/^#\/p\//.test(hash) || hash.startsWith('#/projects')) return 'projects';
   if (/^#\/x\//.test(hash)) return 'x';
-  for (const key of ['download', 'video', 'streams', 'clips', 'editor', 'campaigns', 'music']) if (hash.startsWith('#/' + key)) return hideTools() ? 'projects' : key;
+  for (const key of ['download', 'video', 'streams', 'clips', 'editor', 'campaigns', 'music', 'sounds']) if (hash.startsWith('#/' + key)) return hideTools() ? 'projects' : key;
   return hideTools() ? 'projects' : 'home';
 }
 function syncNav() {

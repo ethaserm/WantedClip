@@ -23,9 +23,35 @@ LIBRARY = {
     "pop": "Pop (a tiny click)",
     "airhorn": "Air horn",
     "scratch": "Record scratch",
+    # the meme-style ones: made by the app in the style of the famous sounds (not copies of anyone's recording)
+    "vineboom": "Vine boom (the deep thud)",
+    "bruh": "Bruh",
+    "bonk": "Bonk",
+    "sadtrombone": "Sad trombone (womp womp)",
+    "dundundun": "Dun dun duuun (dramatic)",
+    "rimshot": "Rimshot (ba dum tss)",
+    "crickets": "Crickets (awkward silence)",
+    "drumroll": "Drum roll",
+    "kaching": "Ka-ching (cash)",
+    "boing": "Boing",
+    "squeak": "Squeaky toy",
+    "stab": "Horror stab",
+    "tada": "Ta-da (fanfare)",
+    "laser": "Laser",
+    "siren": "Siren",
+    "heartbeat": "Heartbeat",
 }
+MEME = ("airhorn", "scratch", "vineboom", "bruh", "bonk", "sadtrombone", "dundundun", "rimshot", "crickets", "drumroll", "kaching", "boing", "squeak", "stab", "tada", "laser", "siren", "heartbeat")
+
+
+def group_of(name: str) -> str:
+    return "meme" if name in MEME else "basic"
 MAX_PER_CLIP = 20
 MAX_CUSTOM_BYTES = 6 * 1024 * 1024
+MAX_CUSTOM_VIDEO_BYTES = 60 * 1024 * 1024
+MAX_SECONDS = 15.0                 # a sound effect is shorter than this
+FIND_MAX_VIDEO_SECONDS = 120       # a video found on YouTube may be this long ...
+FIND_KEEP_SECONDS = 12.0           # ... and its first seconds are kept
 CUSTOM_TYPES = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".opus")
 
 
@@ -54,8 +80,174 @@ def _noise(seconds: float, seed: int) -> np.ndarray:
     return np.random.default_rng(seed).standard_normal(int(SR * seconds)).astype(np.float64)
 
 
+def _phase(freq: np.ndarray) -> np.ndarray:
+    return 2.0 * np.pi * np.cumsum(freq) / SR
+
+
+def _env(t: np.ndarray, attack: float, decay: float) -> np.ndarray:
+    return np.minimum(1.0, t / max(attack, 1e-4)) * np.exp(-t / max(decay, 1e-4))
+
+
+def _saw(freq: np.ndarray, harmonics: int = 8) -> np.ndarray:
+    ph = _phase(freq)
+    return sum(np.sin(k * ph) / k for k in range(1, harmonics + 1))
+
+
+def _place(total: float, parts: list[tuple[float, np.ndarray]]) -> np.ndarray:
+    out = np.zeros(int(SR * total))
+    for at, x in parts:
+        i = int(at * SR)
+        out[i:i + len(x)] += x[:max(0, len(out) - i)]
+    return out
+
+
+def _vineboom() -> np.ndarray:
+    t = _t(1.4)
+    tone = np.sin(_phase(48 + 95 * np.exp(-5.5 * t))) * _env(t, 0.002, 0.55)
+    click = _noise(1.4, 11) * np.exp(-t / 0.012)
+    click = _sweep_lowpass(click, 4000, 200)
+    return _norm(np.tanh(2.6 * (tone + 0.5 * click)))
+
+
+def _bonk() -> np.ndarray:
+    t = _t(0.4)
+    tone = np.sin(_phase(160 + 380 * np.exp(-22 * t))) * np.exp(-t / 0.07)
+    knock = _sweep_lowpass(_noise(0.4, 5) * np.exp(-t / 0.01), 3500, 400)
+    return _norm(np.tanh(1.8 * (tone + 0.45 * knock)))
+
+
+def _sadtrombone() -> np.ndarray:
+    parts, at = [], 0.0
+    for f0, f1, dur, vib in ((311.1, 311.1, 0.45, 0.0), (293.7, 293.7, 0.45, 0.0), (277.2, 277.2, 0.45, 0.0), (261.6, 232.0, 0.95, 0.025)):
+        t = _t(dur)
+        f = np.linspace(f0, f1, len(t)) * (1 + vib * np.sin(2 * np.pi * 5.5 * t) * np.minimum(1, t / 0.4))
+        note = _saw(f, 9) * np.minimum(1.0, t / 0.03) * np.minimum(1.0, (dur - t) / 0.08) * (0.75 + 0.25 * np.exp(-t / 0.3))
+        parts.append((at, note))
+        at += dur
+    return _norm(np.tanh(1.3 * _place(at + 0.05, parts)))
+
+
+def _dundundun() -> np.ndarray:
+    parts = []
+    for at, root, dur in ((0.0, 110.0, 0.5), (0.55, 110.0, 0.5), (1.1, 82.4, 1.3)):
+        t = _t(dur)
+        chord = _saw(np.full(len(t), root), 6) + 0.8 * _saw(np.full(len(t), root * 1.5), 5) + 0.5 * np.sin(2 * np.pi * root * 0.5 * t)
+        parts.append((at, np.tanh(1.5 * chord) * _env(t, 0.004, dur / 3.2)))
+    return _norm(_place(2.4, parts))
+
+
+def _rimshot() -> np.ndarray:
+    def snare(dur=0.22, seed=1):
+        t = _t(dur)
+        return (np.sin(2 * np.pi * 190 * t) * np.exp(-t / 0.05) + _sweep_lowpass(_noise(dur, seed), 9000, 3000) * np.exp(-t / 0.07) * 0.8)
+
+    def kick(dur=0.22):
+        t = _t(dur)
+        return np.sin(_phase(40 + 90 * np.exp(-30 * t))) * np.exp(-t / 0.09)
+    t = _t(0.9)
+    hat = (_noise(0.9, 9) - _sweep_lowpass(_noise(0.9, 9), 3000, 3000)) * np.exp(-t / 0.25) * 0.55         # the "tss": noise without its low part
+    return _norm(np.tanh(1.5 * _place(1.3, [(0.0, snare()), (0.2, kick() + 0.7 * snare(seed=2)), (0.42, hat)])))
+
+
+def _crickets() -> np.ndarray:
+    t = _t(2.2)
+    gate = (np.sin(2 * np.pi * 24 * t) > 0.2) * (np.sin(2 * np.pi * 2.2 * t) > -0.25)
+    wobble = 4200 + 150 * np.sin(2 * np.pi * 24 * t)
+    return _norm(np.sin(_phase(wobble)) * gate * np.minimum(1, t / 0.1) * np.minimum(1, (2.2 - t) / 0.2))
+
+
+def _drumroll() -> np.ndarray:
+    t = _t(1.8)
+    rate = 11 + 30 * (t / 1.8)
+    hits = 0.45 + 0.55 * np.abs(np.sin(np.pi * np.cumsum(rate) / SR)) ** 3
+    noise = _sweep_lowpass(_noise(1.8, 21), 7000, 2500)
+    swell = 0.35 + 0.65 * (t / 1.8)
+    tail = np.minimum(1.0, (1.8 - t) / 0.12)
+    return _norm(np.tanh(2.0 * noise * hits * swell * tail))
+
+
+def _kaching() -> np.ndarray:
+    def bell(f, dur, at):
+        t = _t(dur)
+        return at, (np.sin(2 * np.pi * f * t) + 0.5 * np.sin(2 * np.pi * f * 2.76 * t)) * np.exp(-t / 0.18)
+    t = _t(0.06)
+    clack = _sweep_lowpass(_noise(0.06, 3), 6000, 900) * np.exp(-t / 0.012)
+    return _norm(np.tanh(1.4 * _place(1.2, [(0.0, clack), (0.11, bell(2093, 1.0, 0)[1]), (0.2, 0.7 * bell(3136, 0.9, 0)[1])])))
+
+
+def _boing() -> np.ndarray:
+    t = _t(0.9)
+    f = 330 + 280 * np.sin(2 * np.pi * 13 * t) * np.exp(-3.2 * t) + 120 * np.exp(-6 * t)
+    return _norm(np.sin(_phase(f)) * _env(t, 0.004, 0.28))
+
+
+def _squeak() -> np.ndarray:
+    t = _t(0.28)
+    f = 1500 + 1500 * (t / 0.28) ** 1.6
+    return _norm((np.sin(_phase(f)) + 0.35 * np.sin(2 * _phase(f))) * np.sin(np.pi * t / 0.28) ** 0.6)
+
+
+def _stab() -> np.ndarray:
+    t = _t(1.3)
+    chord = sum(_saw(np.full(len(t), f), 5) for f in (1760.0, 1864.7, 2093.0, 2217.5)) * (0.7 + 0.3 * np.sin(2 * np.pi * 17 * t))
+    return _norm(np.tanh(1.2 * chord) * _env(t, 0.003, 0.35) * np.minimum(1.0, (1.3 - t) / 0.2))
+
+
+def _tada() -> np.ndarray:
+    parts = []
+    for at, f, dur in ((0.0, 523.3, 0.16), (0.16, 659.3, 0.16), (0.32, 784.0, 0.18), (0.55, 1046.5, 1.1)):
+        t = _t(dur)
+        note = (_saw(np.full(len(t), f), 7) + 0.6 * _saw(np.full(len(t), f * 1.5), 4)) * np.minimum(1, t / 0.015) * np.exp(-t / (dur * 0.9))
+        parts.append((at, note))
+    return _norm(np.tanh(1.1 * _place(1.75, parts)))
+
+
+def _laser() -> np.ndarray:
+    t = _t(0.5)
+    f = 300 + 2400 * np.exp(-9 * t)
+    return _norm((np.sin(_phase(f)) + 0.3 * _saw(f, 4)) * _env(t, 0.002, 0.16))
+
+
+def _siren() -> np.ndarray:
+    t = _t(2.2)
+    f = 850 + 300 * (2 * np.abs(2 * ((t * 0.9) % 1.0) - 1) - 1)
+    return _norm(np.tanh(1.8 * np.sin(_phase(f))) * np.minimum(1, t / 0.05) * np.minimum(1, (2.2 - t) / 0.15))
+
+
+def _heartbeat() -> np.ndarray:
+    def thump(dur, f):
+        t = _t(dur)
+        return np.sin(_phase(f * (1 + 0.5 * np.exp(-30 * t)))) * _env(t, 0.006, 0.07)
+    parts = []
+    for beat in (0.0, 0.85):
+        parts += [(beat, thump(0.3, 58.0)), (beat + 0.26, 0.75 * thump(0.3, 52.0))]
+    return _norm(_place(1.8, parts))
+
+
+def _bruh() -> np.ndarray:
+    """A low, tired "bruh": a falling voice-like buzz with two vowel peaks, a soft "b" at the start and an "h" at the end."""
+    t = _t(0.75)
+    f0 = 135 * np.exp(-0.55 * t)
+    ph = _phase(f0)
+    voice = np.zeros_like(t)
+    for k in range(1, 40):
+        fk = k * f0
+        voice += np.sin(k * ph) / k * (np.exp(-((fk - 620) / 190) ** 2) + 0.55 * np.exp(-((fk - 1250) / 260) ** 2))
+    body = voice * np.minimum(1, t / 0.05) * np.exp(-t / 0.5) * np.minimum(1, (0.75 - t) / 0.12)
+    pop = _sweep_lowpass(_noise(0.75, 8) * np.exp(-t / 0.02), 2500, 300) * 0.5
+    breath = _sweep_lowpass(_noise(0.75, 9), 5000, 2500) * np.clip((t - 0.5) / 0.2, 0, 1) * np.minimum(1, (0.75 - t) / 0.05) * 0.05
+    return _norm(np.tanh(1.8 * (body + pop + breath)))
+
+
+MEMES = {"vineboom": _vineboom, "bruh": _bruh, "bonk": _bonk, "sadtrombone": _sadtrombone, "dundundun": _dundundun, "rimshot": _rimshot, "crickets": _crickets,
+         "drumroll": _drumroll, "kaching": _kaching, "boing": _boing, "squeak": _squeak, "stab": _stab, "tada": _tada, "laser": _laser, "siren": _siren,
+         "heartbeat": _heartbeat}
+
+
 def make(name: str) -> np.ndarray:
     """One effect as mono floats in [-1, 1], the same every time."""
+    if name in MEMES:
+        return MEMES[name]()
     if name == "whoosh":
         t = _t(0.9)
         n = _noise(0.9, 11)

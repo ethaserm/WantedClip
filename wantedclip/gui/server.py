@@ -913,20 +913,26 @@ class Handler(BaseHTTPRequestHandler):
         d = self._sfx_dirs()[1]
         return sorted(f.name for f in d.iterdir() if f.is_file()) if d.is_dir() else []
 
+    def _sfx_public(self) -> dict:
+        return {"library": [{"name": k, "label": v, "group": sfx_mod.group_of(k)} for k, v in sfx_mod.LIBRARY.items()], "custom": self._sfx_custom()}
+
     def h_sfx_list(self, qs):
-        self._json({"library": [{"name": k, "label": v} for k, v in sfx_mod.LIBRARY.items()], "custom": self._sfx_custom()})
+        self._json(self._sfx_public())
 
     def h_sfx_upload(self, qs):
         """Add a sound of your own (a short sound file) to the effects you can pick."""
         name = sfx_mod.custom_name((qs.get("name") or ["sound"])[0])
-        if Path(name).suffix.lower() not in sfx_mod.CUSTOM_TYPES:
-            raise ApiError(400, "Use a sound file: mp3, wav, m4a, aac, ogg or flac.")
+        ext = Path(name).suffix.lower()
+        from_video = ext in SOUND_FROM_VIDEO                                   # a short video: only its sound is kept (as an mp3, at most 15 seconds)
+        if ext not in sfx_mod.CUSTOM_TYPES and not from_video:
+            raise ApiError(400, "Use a sound file (mp3, wav, m4a, aac, ogg, flac) or a short video.")
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0:
             raise ApiError(400, "Empty upload.")
-        if length > sfx_mod.MAX_CUSTOM_BYTES or (self.app.max_upload and length > self.app.max_upload):
+        limit = sfx_mod.MAX_CUSTOM_VIDEO_BYTES if from_video else sfx_mod.MAX_CUSTOM_BYTES
+        if length > limit or (self.app.max_upload and length > self.app.max_upload):
             self.close_connection = True
-            raise ApiError(413, f"That sound is too big (the limit is {sfx_mod.MAX_CUSTOM_BYTES // (1024 * 1024)} MB). Effects are short.")
+            raise ApiError(413, f"That {'video' if from_video else 'sound'} is too big (the limit is {limit // (1024 * 1024)} MB). Effects are short.")
         d = self._sfx_dirs()[1]
         d.mkdir(parents=True, exist_ok=True)
         dest = d / name
@@ -942,20 +948,63 @@ class Handler(BaseHTTPRequestHandler):
         if left > 0:
             tmp.unlink(missing_ok=True)
             raise ApiError(400, "The upload was cut off. Try again.")
+        if from_video:
+            dest = d / (Path(name).stem + ".mp3")
+            made = d / (dest.name + ".part.mp3")
+            r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-nostdin", "-i", str(tmp), "-vn", "-t", f"{sfx_mod.MAX_SECONDS:g}", "-c:a", "libmp3lame", "-q:a", "4", str(made)], capture_output=True)
+            tmp.unlink(missing_ok=True)
+            if r.returncode != 0 or not made.is_file():
+                made.unlink(missing_ok=True)
+                raise ApiError(400, "That video has no sound the app can read.")
+            tmp = made
         seconds = probe_audio(tmp)
         if seconds is None or seconds <= 0:
             tmp.unlink(missing_ok=True)
             raise ApiError(400, "That doesn't look like a sound file.")
-        if seconds > 15:
+        if seconds > sfx_mod.MAX_SECONDS and not from_video:
             tmp.unlink(missing_ok=True)
-            raise ApiError(400, f"That sound is {seconds:.0f} seconds long. Sound effects should be under 15 seconds (use Background music for songs).")
+            raise ApiError(400, f"That sound is {seconds:.0f} seconds long. Sound effects should be under {sfx_mod.MAX_SECONDS:g} seconds (use Background music for songs).")
         os.replace(tmp, dest)
-        self._json({"name": "custom:" + name, "library": [{"name": k, "label": v} for k, v in sfx_mod.LIBRARY.items()], "custom": self._sfx_custom()}, 201)
+        self._json({"name": "custom:" + dest.name, **self._sfx_public()}, 201)
+
+    def h_sfx_search(self, qs):
+        """Look for a sound effect on YouTube by its name (or look up a pasted link): the results are listed, nothing is downloaded yet."""
+        self._local_only()
+        try:
+            self._json({"results": musicfetch.search(self.app.store, str(self._body().get("q") or ""))})
+        except musicfetch.MusicFetchError as e:
+            raise ApiError(400, str(e))
+
+    def h_sfx_from_link(self, qs):
+        """Take the sound of a short YouTube video into your sound effects (downloaded here, on this computer; the first 12 seconds are kept)."""
+        self._local_only()
+        url = str(self._body().get("url") or "").strip()
+        store = self.app.store
+        d = self._sfx_dirs()[1]
+        d.mkdir(parents=True, exist_ok=True)
+        store.brand_dir.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix="yt_", dir=store.brand_dir))
+        try:
+            try:
+                f, title = musicfetch.fetch_audio(store, url, work, max_seconds=sfx_mod.FIND_MAX_VIDEO_SECONDS)
+            except musicfetch.MusicFetchError as e:
+                raise ApiError(400, str(e))
+            stem = sfx_mod.custom_name(re.sub(r"\s+", " ", title)).strip("._") or "sound"
+            dest, n = d / f"{stem}.mp3", 2
+            while dest.exists():
+                dest, n = d / f"{stem}-{n}.mp3", n + 1
+            r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-nostdin", "-i", str(f), "-vn", "-t", f"{sfx_mod.FIND_KEEP_SECONDS:g}", "-af", "afade=t=out:st=11:d=1", "-c:a", "libmp3lame", "-q:a", "4", str(dest)], capture_output=True)
+            if r.returncode != 0 or not dest.is_file():
+                dest.unlink(missing_ok=True)
+                raise ApiError(400, "That video's sound could not be cut to a sound effect. Try another one.")
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        self._json({"name": "custom:" + dest.name, **self._sfx_public()}, 201)
 
     def h_sfx_delete(self, qs):
         name = sfx_mod.custom_name((qs.get("name") or [""])[0])
         (self._sfx_dirs()[1] / name).unlink(missing_ok=True)
-        self._json({"library": [{"name": k, "label": v} for k, v in sfx_mod.LIBRARY.items()], "custom": self._sfx_custom()})
+        self._json(self._sfx_public())
 
     def h_media_sfx(self, qs, name):
         """A built-in effect as a sound file, for the little play button."""
@@ -2093,7 +2142,7 @@ class Handler(BaseHTTPRequestHandler):
         clips.sort(key=lambda r: -r["made"])
         downloads = [{"id": it["id"], "title": it.get("title") or it["id"], "size": it.get("size", 0)} for it in self.app.fetcher.items() if it["status"] == "done" and it["file"]]
         library = [{"id": x["id"], "name": x.get("name") or x["id"], "about": x.get("about", ""), "builtin": bool(x.get("builtin")), "seconds": x.get("duration")} for x in songs(store.brand())]
-        effects = {"library": [{"name": k, "label": v} for k, v in sfx_mod.LIBRARY.items()], "custom": self._sfx_custom()}
+        effects = self._sfx_public()
         self._json({"clips": clips[:300], "downloads": downloads[:100], "songs": library, "sfx": effects, "translate": bool(store.settings().get("translate", True))})
 
     def _ve_add_from(self, eid: str, body: dict) -> dict:
@@ -3390,6 +3439,8 @@ ROUTES = [
     ("POST", re.compile(r"/api/youtube/cancel"), Handler.h_yt_cancel),
     ("GET", re.compile(rf"/api/projects/{PID}/youtube"), Handler.h_yt_plan),
     ("POST", re.compile(rf"/api/projects/{PID}/youtube"), Handler.h_yt_upload),
+    ("POST", re.compile(r"/api/sfx/search"), Handler.h_sfx_search),
+    ("POST", re.compile(r"/api/sfx/from-link"), Handler.h_sfx_from_link),
     ("GET", re.compile(r"/api/sfx"), Handler.h_sfx_list),
     ("POST", re.compile(r"/api/sfx"), Handler.h_sfx_upload),
     ("DELETE", re.compile(r"/api/sfx"), Handler.h_sfx_delete),
