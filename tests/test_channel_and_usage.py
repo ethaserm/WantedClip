@@ -18,13 +18,13 @@ from wantedclip.gui.store import Store
 # ----------------------------------------------------------------------------- the channel and the credit line
 
 def test_the_channel_and_the_line_it_adds_to_descriptions():
-    assert promo.CHANNEL_URL == "https://www.youtube.com/@thewantednews" and promo.SUBSCRIBE_URL.startswith(promo.CHANNEL_URL)
+    assert promo.CHANNEL_URL == "https://www.youtube.com/@wantedclipapp" and promo.SUBSCRIBE_URL.startswith(promo.CHANNEL_URL)
     assert promo.credit_for({}) == promo.CREDIT_LINE and promo.CHANNEL_URL in promo.CREDIT_LINE and promo.CHANNEL_NAME in promo.CREDIT_LINE
     assert promo.credit_for({"credit_line": True}) == promo.CREDIT_LINE
     assert promo.credit_for({"credit_line": False}) == ""                                      # switched off
     assert promo.credit_for({}, {"id": "c1", "name": "ClipUp"}) == ""                          # a campaign's own rules come first
     pub = promo.public({"credit_line": False})
-    assert pub["name"] == "WantedNews" and pub["credit_on"] is False and pub["credit"] == "" and pub["subscribe"] == promo.SUBSCRIBE_URL
+    assert pub["name"] == "WantedClip" and pub["credit_on"] is False and pub["credit"] == "" and pub["subscribe"] == promo.SUBSCRIBE_URL
 
 
 def test_a_description_ends_with_the_line_once_and_only_when_asked():
@@ -41,7 +41,7 @@ def test_a_description_ends_with_the_line_once_and_only_when_asked():
 
 def test_the_page_knows_about_the_line_and_the_switch_works(api):
     status = api.call("GET", "/api/status")[1]
-    assert status["promo"]["name"] == "WantedNews" and status["promo"]["credit_on"] is True and status["promo"]["url"] == promo.CHANNEL_URL
+    assert status["promo"]["name"] == "WantedClip" and status["promo"]["credit_on"] is True and status["promo"]["url"] == promo.CHANNEL_URL
     assert api.call("GET", "/api/youtube")[1]["credit"] == promo.CREDIT_LINE                  # the upload window can say what descriptions end with
     assert api.call("POST", "/api/settings", {"credit_line": False})[0] == 200
     assert api.call("GET", "/api/youtube")[1]["credit"] == "" and api.call("GET", "/api/status")[1]["promo"]["credit_on"] is False

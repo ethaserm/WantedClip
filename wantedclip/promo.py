@@ -3,9 +3,9 @@
 Everything here is shown to the person using the app (Settings says what the line is and has a switch for it), nothing is hidden or sent anywhere."""
 from __future__ import annotations
 
-CHANNEL_NAME = "WantedNews"
-CHANNEL_URL = "https://www.youtube.com/@thewantednews"
-CHANNEL_BLURB = "GTA 6 news, trailers and clips every day."
+CHANNEL_NAME = "WantedClip"
+CHANNEL_URL = "https://www.youtube.com/@wantedclipapp"
+CHANNEL_BLURB = "updates, tips and the best clips made with the app."
 SUBSCRIBE_URL = CHANNEL_URL + "?sub_confirmation=1"              # opens the channel with YouTube's "Subscribe?" question
 CREDIT_LINE = f"Subscribe to {CHANNEL_NAME} for more: {CHANNEL_URL}"
 
