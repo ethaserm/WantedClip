@@ -291,3 +291,14 @@ def test_a_clip_already_in_an_edit_can_get_its_title_as_text_you_can_change(api,
     texts = [o for o in new_doc["overlays"] if o["kind"] == "text"]
     assert len(texts) == 1 and texts[0]["text"] == "OLD EDIT TITLE" and texts[0]["start"] == 0 and texts[0]["end"] > 1
     assert api.call("POST", f"/api/videoeditor/{eid}/media/{new_doc['main'][0]['media']}/untitle", {})[0] == 400     # no longer a copy of an exported clip
+
+
+def test_when_a_clip_cannot_be_made_again_the_reason_is_said(api, video):
+    from test_gui import create
+    pid = create(api, video, reframe="center", res="720", n=1)
+    api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" for c in p["clips"]))
+    api.call("POST", f"/api/projects/{pid}/clips/0", {"screen_text": "GONE"})
+    d = api.call("POST", "/api/videoeditor", {"add": {"clip": {"pid": pid, "idx": 0}}})[1]
+    api.app.store.update(pid, lambda q: q.update(footage_deleted=True, source=str(video) + ".missing"))
+    code, r, _ = api.call("POST", f"/api/videoeditor/{d['doc']['id']}/media/{d['doc']['main'][0]['media']}/untitle", {})
+    assert code == 400 and "recording of this stream was deleted" in r["error"]

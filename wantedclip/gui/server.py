@@ -64,6 +64,7 @@ from .. import sfx as sfx_mod
 from . import streams as streams_mod
 from .fetcher import Fetcher, QUALITIES
 from .ytauth import RUNTIMES, find_runtime
+from .jobs import friendly as _jobs_friendly
 from .store import AUTO_MUSICS, BACKDROPS, ENDINGS, FADES, GRADES, MUSIC_DUCKS, SOUNDS, TITLE_MODES, export_subfolder_name
 from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER, ZOOMS,
                     SONG_ID, Store, pick_song, render_signature, screen_title, song_file, songs, user_songs)
@@ -2165,9 +2166,14 @@ class Handler(BaseHTTPRequestHandler):
         if not text:
             raise ApiError(400, "This clip has no title on its picture.")
         folder = ed.dir(eid) / "media"
-        made = self.app.manager.render_untitled(p["id"], i, folder / f"plain_{secrets.token_hex(2)}")
+        try:
+            made = self.app.manager.render_untitled(p["id"], i, folder / f"plain_{secrets.token_hex(2)}")
+        except ValueError as e:
+            raise ApiError(400, f"The clip couldn't be made again: {e}.")
+        except Exception as e:  # noqa: BLE001 - shown to you, with the real reason
+            raise ApiError(500, f"The clip couldn't be made again: {_jobs_friendly(e)}")
         if not made or not Path(made).is_file():
-            raise ApiError(400, "The clip couldn't be made again (its source video may be gone).")
+            raise ApiError(400, "The clip couldn't be made again: it has no title on its picture.")
         copy = folder / f"clip_{int(time.time() * 1000)}_{secrets.token_hex(2)}.mp4"
         shutil.move(made, copy)
         shutil.rmtree(Path(made).parent, ignore_errors=True)

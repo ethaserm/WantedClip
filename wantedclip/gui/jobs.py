@@ -596,10 +596,13 @@ class Manager:
         if not p:
             return None
         exp, src, mine = p["export"], p.get("source"), p["clips"][idx]
-        if not exp.get("hook") or not src or not Path(src).is_file() or not (self.store.dir(pid) / "transcript.json").is_file():
+        if not exp.get("hook") or not (screen_title(exp, p.get("title", ""), mine) or mine.get("hook")):
             return None
-        if not (screen_title(exp, p.get("title", ""), mine) or mine.get("hook")):
-            return None
+        if not (src and Path(src).is_file()):                          # said out loud: the caller shows this to you
+            raise ValueError("the recording of this stream was deleted when it ended, so the clip can't be made again" if p.get("footage_deleted")
+                             else "the original video file isn't there any more (it was moved or deleted)")
+        if not (self.store.dir(pid) / "transcript.json").is_file():
+            raise ValueError("this project has no transcript to make the clip again from")
         log = lambda t: self._log(pid, t)  # noqa: E731
         words = json.loads((self.store.dir(pid) / "transcript.json").read_text(encoding="utf-8"))["words"]
         if mine.get("words_override") is not None:
