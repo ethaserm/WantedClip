@@ -322,3 +322,4 @@ What has been verified (about 280 automated tests, plus manual checks):
   clip once before posting. The "natural" level keeps extra air around each cut for this reason.
 
 Only clip videos you have the rights to use.
+- Type your own on-screen title for each clip: a new box on every clip card shows your words on the picture for the whole clip (the Hook box only shows for the first few seconds). Leave it empty to keep how it worked before.

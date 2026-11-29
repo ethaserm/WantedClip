@@ -52,8 +52,12 @@ def export_subfolder_name(settings: dict, today=None) -> str:
     return ""
 
 
-def screen_title(export: dict, project_title: str) -> str:
-    """The video's short name shown for the whole clip, or "" when the hook line is used instead."""
+def screen_title(export: dict, project_title: str, clip: dict | None = None) -> str:
+    """The text shown for the whole clip: the clip's own on-screen title if you typed one, else the video's short name
+    (when the project shows that), or "" when the hook line is used instead."""
+    own = str((clip or {}).get("screen_text") or "").strip()
+    if own:
+        return own
     if (export.get("title_mode") or "hook") != "video":
         return ""
     from ..titles import video_label

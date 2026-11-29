@@ -254,7 +254,7 @@ class App:
         for c in p.get("clips", []):
             c = dict(c)
             camp = campaigns.effective(c, exp, items)
-            c["stale"] = bool(c.get("render") == "done" and c.get("rendered_with") != render_signature(c, exp, brand, screen_title(exp, p.get("title", "")), mark, camp))
+            c["stale"] = bool(c.get("render") == "done" and c.get("rendered_with") != render_signature(c, exp, brand, screen_title(exp, p.get("title", ""), c), mark, camp))
             if p.get("edit"):
                 c["stale"] = False                                          # made in the video editor: there is no original to export it from again
             c.pop("rendered_with", None)
@@ -2342,6 +2342,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, "That isn't a layout this app has.")
         title = str(body["title"])[:120] if "title" in body else c.get("title", "")
         hook = str(body["hook"])[:120] if "hook" in body else c.get("hook", "")
+        screen_text = str(body["screen_text"]).strip()[:80] if "screen_text" in body else c.get("screen_text", "")     # the title shown on the picture for the whole clip ("" = none of your own)
         camp = c.get("campaign")                         # None = follows the project, "none" = not a campaign clip, or a campaign's id
         if "campaign" in body:
             camp = campaigns.choice(body["campaign"], self.app.store.campaigns())
@@ -2379,6 +2380,10 @@ class Handler(BaseHTTPRequestHandler):
                 q["clips"][i]["framing"] = framing
             else:
                 q["clips"][i].pop("framing", None)
+            if screen_text:
+                q["clips"][i]["screen_text"] = screen_text
+            else:
+                q["clips"][i].pop("screen_text", None)
             if track:
                 q["clips"][i]["music_track"] = track
             else:
@@ -2805,7 +2810,7 @@ class Handler(BaseHTTPRequestHandler):
         brand_cfg = clean_brand(body["brand"]) if "brand" in body else clean_brand(exp.get("brand"))
         logo_path = self._logo_path()
         brand_cfg, logo_path = self._campaign_look(body["campaign"] if isinstance(body.get("campaign"), str) else None, p["clips"][i], exp, brand_cfg, logo_path)
-        title_text = screen_title({**exp, "title_mode": body.get("title_mode", exp.get("title_mode"))}, p.get("title", ""))
+        title_text = screen_title({**exp, "title_mode": body.get("title_mode", exp.get("title_mode"))}, p.get("title", ""), p["clips"][i])
         t = body.get("t")
         t = None if t is None else _clock(t)
         full_w, full_h = output_size("1080", fmt)

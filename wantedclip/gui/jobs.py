@@ -696,7 +696,7 @@ class Manager:
                     zoom=exp.get("zoom", "off"), backdrop=exp.get("backdrop", "black"),
                     grade=exp.get("grade", "off"), fade=exp.get("fade", "off"),
                     ending=exp.get("ending", "off"), end_text=exp.get("end_text", ""),
-                    title_text=screen_title(exp, p.get("title", "")), sound=exp.get("sound", "keep"), sfx=effects or None,
+                    title_text=screen_title(exp, p.get("title", ""), mine), sound=exp.get("sound", "keep"), sfx=effects or None,
                     layout={**(exp.get("layout") or {}), **(mine.get("framing") or {})} or None, mark_text=self.store.settings().get("watermark_text") or None,
                     mark_pos=self.store.settings().get("watermark_pos") or "top-right", overlay=clip_overlay, duck=exp.get("music_duck", "strong"))[0]
             except Cancelled:
@@ -713,7 +713,7 @@ class Manager:
                 old_file = c.get("file")
                 c.update(render="done", pct=1.0, file=res["file"], layout=res["layout"], error="",
                          tightened=res.get("removed", 0), recipe=notes.recipe_of(c, q["export"]),
-                         rendered_with=render_signature(c, q["export"], brand, screen_title(q["export"], q.get("title", "")), self._mark(), camp))
+                         rendered_with=render_signature(c, q["export"], brand, screen_title(q["export"], q.get("title", ""), c), self._mark(), camp))
                 if old_file and old_file != res["file"]:
                     try:
                         (out / old_file).unlink()

@@ -1672,7 +1672,8 @@ function projectView(pid) {
     const ringNum = h('span'); const ring = h('div', { class: 'ring' }, ringNum); const ringLabel = h('small', {}, 'Score');
     const titleIn = h('textarea', { class: 'edit t', rows: 1, maxlength: 120, 'aria-label': 'Clip title' });
     const hookIn = h('textarea', { class: 'edit k', rows: 1, maxlength: 120, placeholder: 'Hook text shown at the start', 'aria-label': 'Hook text' });
-    [titleIn, hookIn].forEach((el) => {
+    const screenIn = h('textarea', { class: 'edit k', rows: 1, maxlength: 80, placeholder: 'On-screen title for the whole clip (optional)', 'aria-label': 'On-screen title', title: 'Text shown on the picture for the whole clip. Leave empty to use the hook line / the project setting.' });
+    [titleIn, hookIn, screenIn].forEach((el) => {
       el.addEventListener('input', () => autosize(el));
       el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } });
     });
@@ -1866,6 +1867,7 @@ function projectView(pid) {
     }
     titleIn.addEventListener('change', () => patch({ title: titleIn.value }));
     hookIn.addEventListener('change', () => patch({ hook: hookIn.value }));
+    screenIn.addEventListener('change', () => patch({ screen_text: screenIn.value }));
     const commitTimes = () => {
       const s = parseClock(startIn.value), e = parseClock(endIn.value);
       if (s == null || e == null) { toast('Use a time like 1:23 or 83.5', true); return update(true); }
@@ -1894,8 +1896,8 @@ function projectView(pid) {
       ring.style.setProperty('--c', scoreColor(c.score));
       ringNum.textContent = manual ? '—' : Math.round(c.score);
       ringLabel.textContent = manual ? 'Yours' : 'Score';
-      setVal(titleIn, c.title || ''); setVal(hookIn, c.hook || '');
-      requestAnimationFrame(() => { autosize(titleIn); autosize(hookIn); });
+      setVal(titleIn, c.title || ''); setVal(hookIn, c.hook || ''); setVal(screenIn, c.screen_text || '');
+      requestAnimationFrame(() => { autosize(titleIn); autosize(hookIn); autosize(screenIn); });
       setVal(startIn, fmtClock(c.start)); setVal(endIn, fmtClock(c.end)); setVal(layoutSel, c.reframe || ''); syncMusicSel(); syncFraming();
       const ck = CAMPS.sig + '|' + (p.export.campaign || '');
       if (campKey !== ck) {
@@ -2013,7 +2015,7 @@ function projectView(pid) {
       h('div', { class: 'cbody' },
         h('div', { class: 'crow' },
           h('div', { class: 'ring-wrap' }, ring, ringLabel),
-          h('div', { class: 'titles' }, titleIn, hookIn)),
+          h('div', { class: 'titles' }, titleIn, hookIn, screenIn)),
         h('div', { class: 'times' },
           h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'Start'), startIn),
           h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'End'), endIn),

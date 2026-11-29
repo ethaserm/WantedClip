@@ -310,3 +310,21 @@ def test_a_clips_own_framing_really_changes_the_exported_picture(tmp_path):
     a = cv2.imdecode(np.frombuffer(fa, np.uint8), cv2.IMREAD_COLOR)
     b = cv2.imdecode(np.frombuffer(fb, np.uint8), cv2.IMREAD_COLOR)
     assert a.shape == b.shape and float(np.abs(a.astype(int) - b.astype(int)).mean()) > 5          # the framing override really changed the picture
+
+
+def test_a_clip_can_have_its_own_on_screen_title_shown_the_whole_clip(api, video):
+    from wantedclip.gui.store import render_signature, screen_title
+    exp = {"hook": True, "title_mode": "hook", "caption_style": "pop", "reframe": "center", "res": "720"}
+    clip = {"start": 0, "end": 5}
+    assert screen_title(exp, "My stream", clip) == ""                                   # the hook line, as before
+    assert screen_title(exp, "My stream", {**clip, "screen_text": "  GTA chase  "}) == "GTA chase"
+    assert screen_title({**exp, "title_mode": "video"}, "My stream", {**clip, "screen_text": "Mine"}) == "Mine"   # beats the video name
+    assert render_signature(clip, exp, None, "GTA chase") != render_signature(clip, exp, None, "")               # changing it means: export again
+    pid = create(api, video, reframe="center", res="720", n=1)
+    api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" for c in p["clips"]))
+    code, c, _ = api.call("POST", f"/api/projects/{pid}/clips/0", {"screen_text": "The car jump"})
+    assert code == 200 and c["screen_text"] == "The car jump"
+    _, p, _ = api.call("GET", f"/api/projects/{pid}")
+    assert p["clips"][0]["stale"] is True
+    code, c, _ = api.call("POST", f"/api/projects/{pid}/clips/0", {"screen_text": ""})
+    assert code == 200 and "screen_text" not in c
