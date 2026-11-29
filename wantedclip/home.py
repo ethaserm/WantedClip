@@ -12,4 +12,13 @@ def default_home() -> Path:
     if chosen:
         return Path(chosen)
     new, old = Path.home() / "WantedClip", Path.home() / "FreeOpusClip"
-    return old if old.is_dir() and not new.exists() else new
+    return old if has_data(old) and not has_data(new) else new
+
+
+def has_data(folder: Path) -> bool:
+    """True when this folder holds the person's own work (projects, settings, music...), not only tools the app put there. A WantedClip folder that holds only a
+    downloaded ffmpeg must not hide the projects of the old FreeOpusClip folder."""
+    try:
+        return folder.is_dir() and any((folder / name).exists() for name in ("projects", "settings.json", "brand", "usage.json", "edits", "streams.json", "campaigns.json", "licence.json", "quota.json"))
+    except OSError:
+        return False

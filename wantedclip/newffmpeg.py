@@ -21,10 +21,16 @@ OLD_BEFORE = 2021                                   # a build whose copyright en
 
 
 def home() -> Path:
-    return Path(os.environ.get("WANTEDCLIP_HOME") or Path.home() / "WantedClip")
+    from .home import default_home                      # the same folder as the projects (an old FreeOpusClip folder is still used when it holds the work)
+    return default_home()
 
 
 def folder() -> Path:
+    """Where the newer ffmpeg is: in the app's folder, or (if the folder moved after it was downloaded) in either default folder."""
+    for base in (home(), Path.home() / "WantedClip", Path.home() / "FreeOpusClip"):
+        found = base / "tools" / "ffmpeg" / "bin"
+        if (found / f"ffmpeg{_exe()}").is_file() and (found / f"ffprobe{_exe()}").is_file():
+            return found
     return home() / "tools" / "ffmpeg" / "bin"
 
 
