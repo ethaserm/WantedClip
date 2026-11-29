@@ -274,3 +274,20 @@ def test_a_clip_opened_in_the_video_editor_gets_its_title_back_as_text_you_can_c
     # without asking for it (or when nothing is written on the clip) the clip comes as it is, with no extra text
     code, d, _ = api.call("POST", "/api/videoeditor", {"add": {"clip": {"pid": pid, "idx": 0}}})
     assert code in (200, 201) and d["doc"]["overlays"] == []
+
+
+def test_a_clip_already_in_an_edit_can_get_its_title_as_text_you_can_change(api, video):
+    from test_gui import create
+    pid = create(api, video, reframe="center", res="720", n=1)
+    api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" for c in p["clips"]))
+    assert api.call("POST", f"/api/projects/{pid}/clips/0", {"screen_text": "OLD EDIT TITLE"})[0] == 200
+    code, d, _ = api.call("POST", "/api/videoeditor", {"add": {"clip": {"pid": pid, "idx": 0}}})      # an edit made the old way: the title is in the picture
+    eid, doc = d["doc"]["id"], d["doc"]
+    old = doc["main"][0]["media"]
+    code, r, _ = api.call("POST", f"/api/videoeditor/{eid}/media/{old}/untitle", {})
+    assert code == 200
+    new_doc = r["doc"]
+    assert old not in new_doc["media"] and new_doc["main"][0]["media"] != old and len(new_doc["main"]) == 1
+    texts = [o for o in new_doc["overlays"] if o["kind"] == "text"]
+    assert len(texts) == 1 and texts[0]["text"] == "OLD EDIT TITLE" and texts[0]["start"] == 0 and texts[0]["end"] > 1
+    assert api.call("POST", f"/api/videoeditor/{eid}/media/{new_doc['main'][0]['media']}/untitle", {})[0] == 400     # no longer a copy of an exported clip

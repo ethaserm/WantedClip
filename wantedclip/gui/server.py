@@ -2137,6 +2137,58 @@ class Handler(BaseHTTPRequestHandler):
             raise
         self._json({"media": editdoc.public_media(medium), "doc": editdoc.public_doc(ed.get(eid))}, 201)
 
+    def h_ve_untitle(self, qs, eid, mid):
+        """A clip put in this edit before the title was a text of its own: find the clip it was copied from (same size and date), make it again without the
+        words on the picture and swap it in, with those words on the timeline as a text that can be changed."""
+        ed = self._edits()
+        doc = self._ve(ed.get, eid)
+        m = doc["media"].get(mid)
+        if not m or editdoc.kind_of(m) != "video":
+            raise ApiError(404, "That video isn't in this edit.")
+        try:
+            want = Path(m["path"]).stat()
+        except OSError:
+            raise ApiError(404, "The file of this video is gone.")
+        found = None
+        for p in self.app.store.all():
+            for i, c in enumerate(p.get("clips", [])):
+                f = self.app.store.dir(p["id"]) / (c.get("file") or "-")
+                if c.get("file") and f.is_file() and f.stat().st_size == want.st_size and abs(f.stat().st_mtime - want.st_mtime) < 2:
+                    found = (p, i, c)
+                    break
+            if found:
+                break
+        if not found:
+            raise ApiError(400, "This video isn't one of your exported clips (or it was exported again since), so its title can't be separated.")
+        p, i, c = found
+        text = (screen_title(p["export"], p.get("title", ""), c) or (c.get("hook") or "")) if p["export"].get("hook") else ""
+        if not text:
+            raise ApiError(400, "This clip has no title on its picture.")
+        folder = ed.dir(eid) / "media"
+        made = self.app.manager.render_untitled(p["id"], i, folder / f"plain_{secrets.token_hex(2)}")
+        if not made or not Path(made).is_file():
+            raise ApiError(400, "The clip couldn't be made again (its source video may be gone).")
+        copy = folder / f"clip_{int(time.time() * 1000)}_{secrets.token_hex(2)}.mp4"
+        shutil.move(made, copy)
+        shutil.rmtree(Path(made).parent, ignore_errors=True)
+        new = self._ve(ed.add_media, eid, copy, m["name"], owned=True)
+        doc = ed.get(eid)
+        main, at, start, end = [], 0.0, None, 0.0
+        for piece in doc["main"]:
+            length = editdoc.piece_seconds(piece)
+            if piece["media"] == mid:
+                piece = {**piece, "media": new["id"]}
+                start = at if start is None else start
+                end = at + length
+            main.append(piece)
+            at += length
+        overlays = list(doc.get("overlays", []))
+        if start is not None and end - start >= 0.2:
+            overlays.append({"id": "o" + secrets.token_hex(3), "kind": "text", "text": text, "start": round(start, 3), "end": round(end, 3), "x": 50, "y": 14, "size": 6.5, "font": "Arial",
+                             **{k: v for k, v in editdoc.TEXT_LOOKS["pop"].items() if k != "size"}})
+        ed.save(eid, {"main": main, "overlays": overlays})
+        self._json({"doc": editdoc.public_doc(self._ve(ed.remove_media, eid, mid)), "media": editdoc.public_media(new)})
+
     def h_ve_media_remove(self, qs, eid, mid):
         self._json({"doc": editdoc.public_doc(self._ve(self._edits().remove_media, eid, mid))})
 
@@ -3139,6 +3191,7 @@ ROUTES = [
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/media"), Handler.h_ve_media_add),
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/upload"), Handler.h_ve_upload),
     ("DELETE", re.compile(r"/api/videoeditor/([0-9a-f]{8})/media/(m[0-9a-f]{6})"), Handler.h_ve_media_remove),
+    ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/media/(m[0-9a-f]{6})/untitle"), Handler.h_ve_untitle),
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/ask"), Handler.h_ve_ask),
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/captions"), Handler.h_ve_captions_start),
     ("GET", re.compile(r"/api/videoeditor/([0-9a-f]{8})/captions"), Handler.h_ve_captions_status),

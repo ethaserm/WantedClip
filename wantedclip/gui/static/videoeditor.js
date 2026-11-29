@@ -1189,6 +1189,16 @@ window.WantedVideoEditor = (D) => {
         h('div', { class: 'wacts' }, h('button', { class: 'btn small', title: 'Give every clip this colour look and these three sliders', onclick: sameAll }, 'Same look on all clips'),
           h('button', { class: 'btn small ghost', onclick: () => change(() => { Object.assign(p, { filter: 'none', bright: 0, contrast: 1, sat: 1 }); }) }, 'Reset the look')),
         trans,
+        h('div', { class: 'dfield' }, h('button', { class: 'btn small', title: 'If this clip has a title burned into the picture, take it off and put the words on the timeline as a text you can change', onclick: async (ev) => {
+          const btn = ev.currentTarget; btn.disabled = true; btn.textContent = 'Working...';
+          try {
+            await save();
+            const r = await api('POST', `/api/videoeditor/${eid}/media/${p.media}/untitle`, {});
+            mergeMedia(r.doc.media);
+            change(() => { st.doc.main = r.doc.main; st.doc.overlays = r.doc.overlays; });
+            toast('The title is now a text on the timeline. Click it to change it.');
+          } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = 'Make the title changeable'; }
+        } }, 'Make the title changeable'), h('div', { class: 'hint' }, 'For a clip that already has its title in the picture: it is made again without it, and the words become a text.')),
         h('div', { class: 'wacts' }, h('button', { class: 'btn small', onclick: () => change(() => { p.volume = p.volume === 0 ? 1 : 0; }) }, p.volume === 0 ? 'Unmute' : 'Mute'),
           h('button', { class: 'btn small', onclick: split }, icon('scissors', 14), 'Split here'), h('button', { class: 'btn small', onclick: removeSelected }, icon('trash', 14), 'Delete')));
     }
