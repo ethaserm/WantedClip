@@ -146,8 +146,8 @@ def _picture_filters(n: int, k: int, o: dict, size: tuple[int, int], prev: str) 
             out)
 
 
-def _sound_filters(n: int, k: int, a: dict, total: float) -> str:
-    """The filters that turn sound item `a` (input n) into [t<k>]: cut to its part, volume, fades, moved to its start, as long as the video."""
+def _sound_filters(src: str, k: int, a: dict, total: float) -> str:
+    """The filters that turn sound item `a` (src: an input like "[2:a:0]", or a source filter like "amovie='x.wav'") into [t<k>]: cut to its part, volume, fades, moved to its start, as long as the video."""
     length = float(a["out"]) - float(a["in"])
     ms = int(round(float(a["start"]) * 1000))
     steps = [f"atrim=start={a['in']:.3f}:end={a['out']:.3f}", "asetpts=PTS-STARTPTS", "aresample=48000", "aformat=sample_fmts=fltp:channel_layouts=stereo", f"volume={float(a.get('volume', 1.0)):g}"]
@@ -156,7 +156,7 @@ def _sound_filters(n: int, k: int, a: dict, total: float) -> str:
     if float(a.get("fade_out") or 0) > 0:
         steps.append(f"afade=t=out:st={max(0.0, length - float(a['fade_out'])):.3f}:d={float(a['fade_out']):.3f}")
     steps += [f"adelay={ms}|{ms}", "apad", f"atrim=0:{total:.3f}", "asetpts=PTS-STARTPTS"]
-    return f"[{n}:a:0]" + ",".join(steps) + f"[t{k}]"
+    return src + ",".join(steps) + f"[t{k}]"
 
 
 def speech_wav(doc: dict, wav) -> float:
@@ -231,7 +231,7 @@ def build(doc: dict, out_path, ass_name: str | list | None = None) -> tuple[list
         ducked = [k for k, a in enumerate(sounds) if a.get("duck")]
         for k, a in enumerate(sounds):
             cmd += ["-i", str(Path(doc["media"][a["media"]]["path"]).resolve())]
-            parts.append(_sound_filters(first + k, k, a, total))
+            parts.append(_sound_filters(f"[{first + k}:a:0]", k, a, total))
         base = "a"
         if ducked:                                                           # the speech is kept as it is and also used to press the music down
             parts.append(f"[a]asplit={1 + len(ducked)}[am]" + "".join(f"[key{k}]" for k in ducked))
@@ -268,6 +268,9 @@ def export(doc: dict, out_path, on_progress=lambda f: None, cancel: threading.Ev
             (out_path.parent / name).unlink(missing_ok=True)
 
 
+STEADY = "wc_steady_"                                                      # the start of the names of the plain sound files made for an export
+
+
 def _steady_sounds(doc: dict, folder: Path) -> dict:
     """The doc with each sound it uses made into a plain wav (48 kHz, stereo) first. A song or a music video whose sound changes its settings part of the way through
     (some downloads do) makes ffmpeg stop with "Error reinitializing filters"; a plain wav never does. A sound that can't be converted is used as it is."""
@@ -277,7 +280,7 @@ def _steady_sounds(doc: dict, folder: Path) -> dict:
         m = media.get(mid)
         if not m or kind_of(m) != "audio" or not Path(m.get("path", "")).is_file():
             continue
-        dest = folder / f"steady_{mid}.wav"
+        dest = folder / f"{STEADY}{mid}.wav"
         r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-nostdin", "-i", str(Path(m["path"]).resolve()), "-vn", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(dest)],
                            capture_output=True)
         if r.returncode == 0 and dest.is_file() and dest.stat().st_size > 0:
@@ -295,10 +298,10 @@ def _premixed(doc: dict, folder: Path) -> dict | None:
     cmd, parts = ["ffmpeg", "-y", "-v", "error", "-nostdin"], []
     for k, a in enumerate(sounds):
         cmd += ["-i", str(Path(doc["media"][a["media"]]["path"]).resolve())]
-        parts.append(_sound_filters(k, k, a, total))
+        parts.append(_sound_filters(f"[{k}:a:0]", k, a, total))
     n = len(sounds)
     parts.append("".join(f"[t{k}]" for k in range(n)) + f"amix=inputs={n}:duration=longest:dropout_transition=0,volume={n},atrim=0:{total:.3f}[bed]")
-    bed = folder / "bed.wav"
+    bed = folder / f"{STEADY}bed.wav"
     r = subprocess.run(cmd + ["-filter_complex", ";".join(parts), "-map", "[bed]", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(bed)], capture_output=True)
     if r.returncode != 0 or not bed.is_file() or bed.stat().st_size == 0:
         return None
@@ -306,6 +309,46 @@ def _premixed(doc: dict, folder: Path) -> dict | None:
     item = {"id": "a_bed", "kind": "music", "media": "m_bed", "start": 0.0, "in": 0.0, "out": round(total, 3), "volume": 1.0, "fade_in": 0.0, "fade_out": 0.0,
             "duck": any(a.get("duck") for a in sounds)}
     return {**doc, "media": media, "audio": [item]}
+
+
+def _export_in_steps(doc: dict, folder: Path, out_path: Path, tmp: Path, ass_name, on_progress, cancel) -> Path:
+    """Plan C, for an old ffmpeg that cannot have a video and sounds in one filter graph: (1) the video with the sound of its own clips, no extra sounds; (2) in a job with only
+    sound in it, that sound and the extra sounds mixed (music lowered while someone talks when asked); (3) the two put together without touching either."""
+    total = sum(piece_seconds(p) for p in doc.get("main") or [])
+    sounds = [a for a in doc.get("audio") or [] if kind_of(doc["media"].get(a.get("media"))) == "audio" and Path(doc["media"][a["media"]]["path"]).is_file() and float(a["start"]) < total - 0.01]
+    plain = Path(out_path).with_name(Path(out_path).stem + ".nosounds.mp4")
+    try:
+        _export_steady({**doc, "audio": []}, plain, plain.with_name(plain.stem + ".part.mp4"), ass_name, lambda f: on_progress(f * 0.85), cancel)
+        speech, mixed = folder / "speech.wav", folder / "mixed.m4a"
+        r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-nostdin", "-i", str(plain), "-vn", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(speech)], capture_output=True)
+        if r.returncode != 0 or not speech.is_file():
+            raise ExportError("ffmpeg could not make the video. (the sound of the clips could not be taken out)")
+        cmd, parts = ["ffmpeg", "-y", "-v", "error", "-nostdin", "-i", str(speech)], []
+        for k, a in enumerate(sounds):
+            cmd += ["-i", str(Path(doc["media"][a["media"]]["path"]).resolve())]
+            parts.append(_sound_filters(f"[{k + 1}:a:0]", k, a, total))
+        ducked = [k for k, a in enumerate(sounds) if a.get("duck")]
+        base = "[0:a:0]"
+        if ducked:
+            parts.append(f"[0:a:0]asplit={1 + len(ducked)}[am]" + "".join(f"[key{k}]" for k in ducked))
+            base = "[am]"
+            for k in ducked:
+                parts.append(f"[t{k}][key{k}]sidechaincompress=threshold=0.02:ratio=14:attack=10:release=300[d{k}]")
+        n = 1 + len(sounds)
+        parts.append(base + "".join(f"[d{k}]" if k in ducked else f"[t{k}]" for k in range(len(sounds))) + f"amix=inputs={n}:duration=first:dropout_transition=0,volume={n},alimiter=limit=0.95[aout]")
+        r = subprocess.run(cmd + ["-filter_complex", ";".join(parts), "-map", "[aout]", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", str(mixed)], capture_output=True, text=True, errors="replace")
+        if r.returncode != 0 or not mixed.is_file():
+            raise ExportError("ffmpeg could not make the video. (the sounds could not be mixed: " + " ".join(r.stderr.strip().splitlines()[-2:])[:200] + ")")
+        r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-nostdin", "-i", str(plain), "-i", str(mixed), "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", "-shortest", str(tmp)],
+                           capture_output=True, text=True, errors="replace")
+        if r.returncode != 0 or not Path(tmp).is_file() or Path(tmp).stat().st_size == 0:
+            Path(tmp).unlink(missing_ok=True)
+            raise ExportError("ffmpeg could not make the video. (the video and sound could not be joined)")
+        Path(tmp).replace(out_path)
+        on_progress(1.0)
+        return Path(out_path)
+    finally:
+        plain.unlink(missing_ok=True)
 
 
 def _export(doc, out_path, tmp, ass_name, on_progress, cancel) -> Path:
@@ -318,9 +361,13 @@ def _export(doc, out_path, tmp, ass_name, on_progress, cancel) -> Path:
             if "reinitializing filters" not in str(e) or not steadied.get("audio"):
                 raise
             plan_b = _premixed(steadied, steady)                                      # some ffmpeg versions only manage the sounds one at a time
-            if plan_b is None:
-                raise
-            return _export_steady(plan_b, out_path, tmp, ass_name, on_progress, cancel)
+            if plan_b is not None:
+                try:
+                    return _export_steady(plan_b, out_path, tmp, ass_name, on_progress, cancel)
+                except ExportError as e2:
+                    if "reinitializing filters" not in str(e2):
+                        raise
+            return _export_in_steps(steadied, steady, out_path, tmp, ass_name, on_progress, cancel)      # an old ffmpeg: the video, the sound and the joining are three small jobs
     finally:
         shutil.rmtree(steady, ignore_errors=True)
 

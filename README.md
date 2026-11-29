@@ -331,3 +331,4 @@ Only clip videos you have the rights to use.
 - Fixed the video editor failing to export on some computers with "Error initializing filter 'apad'": it now uses the sound-padding step that every ffmpeg version knows.
 - The video editor's export is more careful with songs and music videos: each sound is first made into a plain, steady sound file, so a download whose sound changes settings halfway no longer stops the export. If an export still fails, the message now names the file ffmpeg had trouble with.
 - If an export of the video editor still stops with "Error reinitializing filters" (some ffmpeg versions), it now tries again by mixing all the sounds into one first, and failed exports also say which ffmpeg version is being used.
+- Video editor export on a very old ffmpeg (2018 builds): if the sounds still can't go into the video in one go, the export is made in three small steps (the video, then the sounds mixed, then joined) so it finishes instead of failing.

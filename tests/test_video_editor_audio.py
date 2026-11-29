@@ -250,3 +250,35 @@ def test_when_ffmpeg_stops_with_reinitializing_filters_the_export_is_tried_again
     out = tmp_path / "o.mp4"
     editrender.export(doc, out, lambda f: None)
     assert out.is_file() and seen == ["m000002", "m_bed"]
+
+
+@needs_ffmpeg
+def test_plan_c_makes_the_video_the_sound_and_the_joining_as_three_small_jobs(tmp_path):
+    doc = silent_doc(tmp_path, seconds=6, speech_hz=300)
+    doc["media"]["m000003"] = editdoc.media_entry("m000003", "t3", tone(tmp_path / "t3.wav", 880, 5), owned=True, duration=5, width=0, height=0, fps=0, audio=True, kind="audio")
+    doc["audio"] = [{"id": "a000001", "kind": "music", "media": "m000002", "start": 0, "in": 0, "out": 4, "volume": 1.0, "fade_in": 0, "fade_out": 0, "duck": False},
+                    {"id": "a000002", "kind": "sfx", "media": "m000003", "start": 4, "in": 0, "out": 2, "volume": 1.0, "fade_in": 0, "fade_out": 0, "duck": False}]
+    folder = tmp_path / "w"
+    folder.mkdir()
+    out = tmp_path / "c.mp4"
+    got = editrender._export_in_steps(doc, folder, out, tmp_path / "c.part.mp4", [], lambda f: None, None)
+    info = probe(str(got))
+    assert got == out and info.has_audio and abs(info.duration - 6.0) < 0.3 and not list(tmp_path.glob("*.nosounds*"))
+    assert level(out, 300, 0.5, 3.5) > 0.05 and level(out, 440, 0.5, 3.5) > 0.05 and level(out, 880, 4.2, 5.8) > 0.05      # the clip's own sound, the first sound, the second sound
+
+
+@needs_ffmpeg
+def test_when_plan_b_fails_too_plan_c_is_used(tmp_path, monkeypatch):
+    doc = silent_doc(tmp_path, seconds=4)
+    doc["audio"] = [{"id": "a000001", "kind": "music", "media": "m000002", "start": 0, "in": 0, "out": 4, "volume": 1.0, "fade_in": 0, "fade_out": 0, "duck": False}]
+    real, calls = editrender._export_steady, []
+
+    def old_ffmpeg(d, *a, **k):
+        calls.append(len(d.get("audio") or []))
+        if d.get("audio"):                                                         # any export with a sound in the video graph fails, like on an old ffmpeg
+            raise editrender.ExportError("ffmpeg could not make the video. (Error reinitializing filters!)")
+        return real(d, *a, **k)
+    monkeypatch.setattr(editrender, "_export_steady", old_ffmpeg)
+    out = tmp_path / "o.mp4"
+    editrender.export(doc, out, lambda f: None)
+    assert out.is_file() and calls == [1, 1, 0] and level(out, 440, 0.5, 3.5) > 0.05
