@@ -10,6 +10,8 @@ uploaded to anyone's servers: it runs on your own computer.
 > data folder `FreeOpusClip` in your user folder is used until you make a `WantedClip` one), the old `FREEOPUSCLIP_*` settings still
 > count, and add-ons that import the old name still work.
 
+**Community:** questions, ideas and clips welcome on the [WantedClip Discord](https://discord.gg/uf22uwXzez).
+
 It comes as a **point-and-click app** (opens in your browser, no commands) and as a command-line tool.
 
 ```
