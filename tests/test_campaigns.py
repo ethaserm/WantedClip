@@ -297,3 +297,15 @@ def test_the_banner_can_sit_anywhere_in_the_picture_and_not_only_in_a_corner(api
     assert np.abs(withb[middle].astype(int) - plain[middle].astype(int)).sum(axis=2).mean() > 100         # a red banner sits in the middle of the picture
     corner = (slice(int(h * 0.85), int(h * 0.95)), slice(int(w * 0.6), int(w * 0.95)))
     assert np.abs(withb[corner].astype(int) - plain[corner].astype(int)).mean() < 2                    # and not in the bottom right corner any more
+
+
+def test_a_project_can_be_started_inside_a_campaign_from_the_start_screen(api, video):
+    cid = api.call("POST", "/api/campaigns", {"name": "Clip Up"})[1]["saved"]
+    code, p, _ = api.call("POST", "/api/projects", {"path": str(video), "title": "Talk", "options": {"reframe": "center", "length": "short", "n": 1, "campaign": cid}})
+    assert code == 201
+    assert api.call("GET", f"/api/projects/{p['id']}")[1]["export"]["campaign"] == cid               # every clip of it is a campaign clip
+    code, q, _ = api.call("POST", "/api/projects", {"path": str(video), "title": "Talk", "options": {"reframe": "center", "length": "short", "n": 1, "campaign": ""}})
+    assert code == 201 and not api.call("GET", f"/api/projects/{q['id']}")[1]["export"].get("campaign")  # "No campaign" means none
+    assert "campaign" not in api.call("GET", "/api/settings")[1] or not api.call("GET", "/api/settings")[1].get("campaign")   # and it is not remembered for the next project
+    js = (__import__("pathlib").Path(__file__).resolve().parent.parent / "wantedclip" / "gui" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "Campaign (optional)" in js and "campaign: state.campaign" in js

@@ -735,7 +735,7 @@ function uploadFile(file, onProgress) {
 
 /* ------------------------------------------------------------------ home */
 function homeView() {
-  const state = { picked: null, url: '', opts: null, showOpts: false, uploading: null };
+  const state = { picked: null, url: '', opts: null, showOpts: false, uploading: null, campaign: '' };      // the campaign is chosen per project here and is not remembered for the next one
   const root = h('div', { class: 'page' });
   const createSlot = h('div', { class: 'create' });
   const projSlot = h('div');
@@ -771,7 +771,7 @@ function homeView() {
   async function go() {
     if (state.picked) {
       try {
-        const p = await api('POST', '/api/projects', { options: state.opts, path: state.picked.path, title: stem(state.picked.name) });
+        const p = await api('POST', '/api/projects', { options: { ...state.opts, campaign: state.campaign || '' }, path: state.picked.path, title: stem(state.picked.name) });
         location.hash = '#/p/' + p.id;
       } catch (e) { toast(e.message, true); }
       return;
@@ -779,7 +779,7 @@ function homeView() {
     const links = parseLinks(state.url);
     let first = null, made = 0;
     for (const url of links) {  // each link becomes its own project; they run one after another
-      try { const p = await api('POST', '/api/projects', { options: state.opts, url }); first = first || p; made++; }
+      try { const p = await api('POST', '/api/projects', { options: { ...state.opts, campaign: state.campaign || '' }, url }); first = first || p; made++; }
       catch (e) { toast(`${url}: ${e.message}`, true); }
     }
     if (!made) return;
@@ -883,10 +883,13 @@ function homeView() {
     const chev = icon('chevron', 16); chev.style.transition = 'transform .15s'; chev.style.transform = state.showOpts ? 'rotate(90deg)' : '';
     optsToggle.append(chev, 'Options');
 
+    if (state.campaign && !CAMPS.list.some((c) => c.id === state.campaign)) state.campaign = '';                      // a campaign that was deleted meanwhile
+    const campRow = isPublic() || !CAMPS.list.length ? null : h('div', { class: 'field', style: { marginTop: '16px', maxWidth: '420px' } },
+      selectField('Campaign (optional)', campOptions([['', 'No campaign']]), state.campaign, (v) => { state.campaign = v; }, 'Every clip of this project gets the campaign\'s banner and its posting rules. You can still change a single clip later.'));
     createSlot.replaceChildren(h('div', { class: 'card' },
       top,
       state.picked || state.uploading !== null ? null : [h('div', { class: 'or' }, 'or paste a link'), h('div', { class: 'linkrow' }, urlIn)],
-      optsToggle, optsGrid, h('div', { class: 'go' }, goBtn)));
+      campRow, optsToggle, optsGrid, h('div', { class: 'go' }, goBtn)));
     syncGo();
   }
 
@@ -943,6 +946,7 @@ function homeView() {
     async start() {
       try { state.opts = { ...(await api('GET', '/api/settings')), find: '', look: '' }; } catch (e) { toast(e.message, true); return; }
       try { state.looks = (await api('GET', '/api/brand')).looks || []; } catch (e) { state.looks = []; }
+      await loadCampaigns().catch(() => {});                                                              // so the Campaign choice under the link box has its list
       render(); refreshProjects();
       timer = setInterval(refreshProjects, 2000);
       document.addEventListener('visibilitychange', onVisible);
