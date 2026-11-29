@@ -690,6 +690,11 @@ class Manager:
         for k, idx in enumerate(indexes):
             if ev.is_set():
                 raise Cancelled()
+            from .. import licence
+            if not licence.allowed():                                   # this month's exports of the plan are used up (see licence.py)
+                msg = licence.limit_message()
+                self.store.update(pid, lambda q, idx=idx, msg=msg: q["clips"][idx].update(render="error", error=msg, pct=0))
+                continue
             self.store.update(pid, lambda q, idx=idx: q["clips"][idx].update(render="rendering", pct=0, error=""))
 
             def progress(stage, frac, msg="", k=k, idx=idx):
@@ -764,6 +769,7 @@ class Manager:
                     except OSError:
                         pass
             self.store.update(pid, done)
+            licence.add_export()
             self._copy_to_folder(pid, idx, out, log)
 
         self.write_notes(pid, generate=True, log=log)

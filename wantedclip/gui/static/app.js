@@ -421,6 +421,17 @@ async function openSettings() {
     s.public || !s.promo ? null : row('Follow ' + s.promo.name, 'The channel behind this app: ' + s.promo.blurb, h('a', { class: 'btn small primary', href: s.promo.subscribe, target: '_blank', rel: 'noopener' }, 'Open the channel')),
     s.public || !s.promo ? null : row('A line about ' + s.promo.name + ' in my YouTube descriptions', `When the app posts a clip to YouTube, its description ends with: "${s.promo.credit}". It is never added to a clip that is in a campaign (a campaign's own rules come first). Switch it off here any time.`,
       toggle('', !!s.promo.credit_on, async (v) => { try { await api('POST', '/api/settings', { credit_line: v }); toast(v ? 'On.' : 'Off. Descriptions end as you wrote them.'); await refreshStatus(); } catch (e) { toast(e.message, true); } })),
+    s.public || !s.plan ? null : (() => {
+      const p = s.plan;
+      const usage = p.limit == null ? 'No limit on clip exports.' : `${p.used} of ${p.limit} clip exports used this month.`;
+      const key = h('input', { type: 'text', placeholder: p.has_key ? `Key saved (ends ${p.key_hint})` : 'Paste your licence key', 'aria-label': 'Licence key from your receipt email', autocomplete: 'off', style: { maxWidth: '260px' } });
+      const send = async (value, okText) => { try { await api('POST', '/api/plan', { key: value }); toast(okText); await refreshStatus(); m.close(); openSettings(); } catch (e) { toast(e.message, true); } };
+      return row('Plan: ' + p.name, usage + (p.plan === 'free' ? ' Free clips carry the WantedClip mark. Starter and Pro remove it.' : p.plan === 'friend' ? ' You have a friend pass.' : '') + (p.stale ? ' Your subscription could not be checked for a while: connect to the internet so the app can confirm it.' : ''),
+        h('div', { class: 'linkrow' }, key,
+          h('button', { class: 'btn small primary', onclick: () => key.value.trim() && send(key.value.trim(), 'Thank you! Your plan is on.') }, 'Use key'),
+          p.plan === 'free' ? h('a', { class: 'btn small', href: p.buy_url, target: '_blank', rel: 'noopener' }, 'Subscribe') : h('a', { class: 'btn small', href: p.manage_url, target: '_blank', rel: 'noopener' }, 'Manage'),
+          p.has_key ? h('button', { class: 'btn small ghost', onclick: () => send('', 'The key was taken off this computer.') }, 'Remove key') : null));
+    })(),
     s.public ? null : (() => {
       const code = h('input', { type: 'text', placeholder: s.mark_removed ? 'The mark is off' : 'The free code', 'aria-label': 'Code to remove the WantedClip mark', autocomplete: 'off', style: { maxWidth: '200px' } });
       const send = async (value, okText) => { try { const r = await api('POST', '/api/licence', { code: value }); await refreshStatus(); code.value = ''; code.placeholder = r.mark_removed ? 'The mark is off' : 'The free code'; toast(okText(r)); } catch (e) { toast(e.message, true); } };

@@ -107,16 +107,24 @@ def _is_the_code(word: str, salt: str, rounds: int, expected: str) -> bool:
     return bool(normalise(word)) and hmac.compare_digest(fingerprint(word, salt, rounds), expected)
 
 
-def active() -> bool:
-    """True unless the owner's key file holds the right word."""
+def has_friend_code() -> bool:
+    """True when the owner's free code is in (the "friend pass")."""
     for f in key_files():
         try:
             word = f.read_text(encoding="utf-8", errors="replace").strip()
         except OSError:
             continue
         if word and _is_the_code(word, KEY_SALT, KEY_ROUNDS, KEY_HASH):
-            return False
-    return True
+            return True
+    return False
+
+
+def active() -> bool:
+    """True (the mark is on the clips) unless the owner's free code is in or a Starter/Pro subscription is running."""
+    if has_friend_code():
+        return False
+    from . import licence
+    return not licence.paid()
 
 
 def bezier(x1: float, y1: float, x2: float, y2: float):

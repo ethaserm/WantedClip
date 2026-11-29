@@ -59,6 +59,7 @@ from . import radar as radar_mod
 from . import streamerlook as streamerlook_mod
 from . import selfcheck
 from .. import newffmpeg
+from .. import licence as licence_mod
 from .. import power as power_mod
 from ..keepawake import KeepAwake
 from .. import sfx as sfx_mod
@@ -202,6 +203,7 @@ class App:
             "home": "" if self.public else str(self.store.root), "public": self.public, "tools": self.tools, "streams": self.streams is not None,
             "chat_helper": importlib.util.find_spec("chat_downloader") is not None,
             "promo": promo.public(self.store.settings()), "mark_removed": False if self.public else not self._mark_on(),
+            "plan": None if self.public else licence_mod.plan(),
             "stats": self.stats.state() if self.stats is not None else {"configured": False, "choice": None, "name": "", "ask": False},
         }
         self._status = (time.time(), data)
@@ -1574,6 +1576,21 @@ class Handler(BaseHTTPRequestHandler):
         self.app._status = None
         self._json({"mark_removed": not wm.active()})
 
+    def h_plan_get(self, qs):
+        self._local_only()
+        self._json(licence_mod.plan())
+
+    def h_plan_set(self, qs):
+        """Paste the licence key from the receipt email (it is checked with Gumroad); an empty key takes the subscription off this computer."""
+        self._local_only()
+        key = licence_mod.clean_key(self._body().get("key"))
+        try:
+            data = licence_mod.activate(key) if key else licence_mod.remove()
+        except licence_mod.LicenceError as e:
+            raise ApiError(400, str(e))
+        self.app._status = None
+        self._json(data)
+
     def h_ffmpeg_get(self, qs):
         self._local_only()
         self._json(self.app.ffmpeg_fetch.state())
@@ -2264,7 +2281,12 @@ class Handler(BaseHTTPRequestHandler):
             dest.mkdir(parents=True, exist_ok=True)
             shutil.copy2(out, dest / out.name)
             return str(dest / out.name)
-        self._json(self._ve(ed.start_export, eid, copy_to), 202)
+        from .. import licence
+        if not licence.allowed():
+            raise ApiError(402, licence.limit_message())
+        started = self._ve(ed.start_export, eid, copy_to)
+        licence.add_export()
+        self._json(started, 202)
 
     def h_ve_ask(self, qs, eid):
         """Talk to the video editor: a sentence and a short description of the edit in, a reply and a list of checked operations out. Nothing is changed here;
@@ -3205,6 +3227,8 @@ ROUTES = [
     ("GET", re.compile(r"/api/extensions"), Handler.h_extensions),
     ("GET", re.compile(r"/media/x/([a-z0-9_-]{1,40})/([A-Za-z0-9_.-]{1,80})"), Handler.h_extension_file),
     ("POST", re.compile(r"/api/licence"), Handler.h_licence_set),
+    ("GET", re.compile(r"/api/plan"), Handler.h_plan_get),
+    ("POST", re.compile(r"/api/plan"), Handler.h_plan_set),
     ("GET", re.compile(r"/api/ffmpeg"), Handler.h_ffmpeg_get),
     ("POST", re.compile(r"/api/ffmpeg/update"), Handler.h_ffmpeg_update),
     ("GET", re.compile(r"/api/stats"), Handler.h_stats_get),
@@ -3669,6 +3693,9 @@ def main(argv: list[str] | None = None) -> None:
             print(f"\n  Picked up {picked} stream watch{'es' if picked != 1 else ''} from last time.")
     if app.radar is not None:
         app.radar.resume()                          # the stream radar carries on if you left it switched on
+    if not app.public:
+        licence_mod.ENFORCE = True                  # the clip limit of the plans only counts in the real app (see licence.py)
+        licence_mod.start()                         # asks Gumroad again every few days whether the subscription still runs
     if app.stats is not None:
         app.stats.start()                           # a note about how the app is used, once a day, only if you said yes (nothing happens before that)
     print(f"\n  WantedClip is running at {url}" + ("" if local else "  (password protected)"))
