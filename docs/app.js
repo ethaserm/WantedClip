@@ -50,7 +50,7 @@
   } else if (words[2]) words[2].classList.add('on');
 
   // latest version and size from GitHub, falls back to the HTML defaults
-  fetch('https://api.github.com/repos/ethaserm/FreeOpusClip/releases/latest')
+  fetch('https://api.github.com/repos/ethaserm/WantedClip/releases/latest')
     .then((r) => (r.ok ? r.json() : Promise.reject()))
     .then((rel) => {
       const v = String(rel.tag_name || '').replace(/^v/, '');
