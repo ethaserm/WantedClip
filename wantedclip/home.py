@@ -16,9 +16,14 @@ def default_home() -> Path:
 
 
 def has_data(folder: Path) -> bool:
-    """True when this folder holds the person's own work (projects, settings, music...), not only tools the app put there. A WantedClip folder that holds only a
-    downloaded ffmpeg must not hide the projects of the old FreeOpusClip folder."""
+    """True when this folder holds the person's own work (a project, settings, music, a saved key...), not only tools the app put there or the empty folders it makes
+    every time it starts. A WantedClip folder that holds only a downloaded ffmpeg and empty folders must not hide the projects of the old FreeOpusClip folder."""
+    def filled(path: Path) -> bool:
+        try:
+            return path.is_file() or (path.is_dir() and any(path.iterdir()))
+        except OSError:
+            return False
     try:
-        return folder.is_dir() and any((folder / name).exists() for name in ("projects", "settings.json", "brand", "usage.json", "edits", "streams.json", "campaigns.json", "licence.json", "quota.json"))
+        return folder.is_dir() and any(filled(folder / name) for name in ("projects", "uploads", "settings.json", "brand", "usage.json", "edits", "streams.json", "campaigns.json", "licence.json", "quota.json"))
     except OSError:
         return False

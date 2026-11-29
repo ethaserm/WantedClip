@@ -32,6 +32,13 @@ def test_with_no_old_work_the_new_folder_is_used(user):
 
 
 def test_the_tool_download_goes_to_the_same_folder_as_the_projects(user):
-    (user / "FreeOpusClip" / "projects").mkdir(parents=True)
+    (user / "FreeOpusClip" / "projects" / "abc").mkdir(parents=True)
     from wantedclip import newffmpeg
     assert newffmpeg.folder() == user / "FreeOpusClip" / "tools" / "ffmpeg" / "bin"
+
+
+def test_empty_folders_the_app_makes_at_every_start_do_not_count_as_work(user):
+    (user / "FreeOpusClip" / "projects" / "abc").mkdir(parents=True)
+    (user / "WantedClip" / "projects").mkdir(parents=True)                                   # made empty by a start of the app in the new folder
+    (user / "WantedClip" / "uploads").mkdir()
+    assert home_mod.default_home() == user / "FreeOpusClip"
