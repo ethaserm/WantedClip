@@ -1982,11 +1982,30 @@ class Handler(BaseHTTPRequestHandler):
             folder = ed.dir(eid) / "media"
             folder.mkdir(parents=True, exist_ok=True)
             copy = folder / f"clip_{int(time.time() * 1000)}_{secrets.token_hex(2)}{f.suffix}"
-            shutil.copy2(f, copy)                                        # the edit keeps its own copy: re-exporting the clip later must not change it
+            title_text = ""
+            if body.get("untitled") and not body.get("as_sound"):        # the clip again without its words on the picture: they come back as a text you can change
+                title_text = screen_title(p["export"], p.get("title", ""), c) or (c.get("hook") or "") if p["export"].get("hook") else ""
+                made = None
+                try:
+                    made = self.app.manager.render_untitled(p["id"], self._clip_index(p, str(body["clip"].get("idx"))), folder / f"plain_{secrets.token_hex(2)}")
+                except Exception:  # noqa: BLE001 - if it can't be made again, the exported clip is used as it is
+                    made = None
+                if made and Path(made).is_file():
+                    copy = copy.with_suffix(".mp4")
+                    shutil.move(made, copy)
+                    shutil.rmtree(Path(made).parent, ignore_errors=True)
+                else:
+                    title_text = ""
+                    shutil.copy2(f, copy)
+            else:
+                shutil.copy2(f, copy)                                    # the edit keeps its own copy: re-exporting the clip later must not change it
             try:
                 if body.get("as_sound"):
                     return self._ve(ed.add_audio, eid, copy, c.get("title") or f.stem, move=True)
-                return self._ve(ed.add_media, eid, copy, c.get("title") or f.stem, owned=True)
+                medium = self._ve(ed.add_media, eid, copy, c.get("title") or f.stem, owned=True)
+                if title_text:
+                    medium = {**medium, "title_text": title_text}
+                return medium
             except ApiError:
                 copy.unlink(missing_ok=True)
                 raise
@@ -2039,7 +2058,11 @@ class Handler(BaseHTTPRequestHandler):
                 fresh = ed.get(doc["id"])
                 piece = editdoc.piece_for(fresh, medium["id"])
                 if piece:
-                    doc = ed.save(doc["id"], {"main": [piece]})
+                    change = {"main": [piece]}
+                    if medium.get("title_text"):                         # the words that were on the picture are now a text on the timeline
+                        change["overlays"] = [{"id": "o" + secrets.token_hex(3), "kind": "text", "text": medium["title_text"], "start": 0, "end": round(piece["out"] - piece["in"], 3),
+                                               "x": 50, "y": 14, "size": 6.5, "font": "Arial", **{k: v for k, v in editdoc.TEXT_LOOKS["pop"].items() if k != "size"}}]
+                    doc = ed.save(doc["id"], change)
                 else:
                     doc = fresh
             except ApiError:

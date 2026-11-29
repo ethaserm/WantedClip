@@ -3535,7 +3535,7 @@ let view = null;
 const VE = window.WantedVideoEditor ? window.WantedVideoEditor({ h, fill, api, icon, toast, openModal, TOKEN, mediaUrl }) : null;      // the video editor lives in videoeditor.js
 const openInVideoEditor = async (pid, idx, btn) => {                                   // "Video editor" button on an exported clip: a new edit that starts with it
   if (btn) btn.disabled = true;
-  try { await VE.newEdit({ clip: { pid, idx } }); } catch (e) { toast(e.message, true); if (btn) btn.disabled = false; }
+  try { await VE.newEdit({ clip: { pid, idx }, untitled: true }); } catch (e) { toast(e.message, true); if (btn) btn.disabled = false; }
 };
 const videoPage = () => { const m = location.hash.match(/^#\/video\/([0-9a-f]{8})/); return m ? VE.editView(m[1]) : VE.listView(); };
 const TOOL_PAGES = [['#/video', videoPage], ['#/download', downloadView], ['#/streams', streamsView], ['#/clips', clipsView], ['#/editor', editorView], ['#/campaigns', campaignsView], ['#/music', musicView]];

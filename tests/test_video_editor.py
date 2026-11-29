@@ -258,3 +258,19 @@ def test_the_video_editor_page_is_wired_into_the_app(api):
 def srv_static():
     from wantedclip.gui import server as srv
     return srv.STATIC
+
+
+def test_a_clip_opened_in_the_video_editor_gets_its_title_back_as_text_you_can_change(api, video):
+    from test_gui import create
+    pid = create(api, video, reframe="center", res="720", n=1)
+    api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" for c in p["clips"]))
+    assert api.call("POST", f"/api/projects/{pid}/clips/0", {"screen_text": "WATCH THIS CAR"})[0] == 200
+    code, d, _ = api.call("POST", "/api/videoeditor", {"add": {"clip": {"pid": pid, "idx": 0}, "untitled": True}})
+    assert code in (200, 201)
+    doc = d["doc"]
+    assert len(doc["main"]) == 1
+    texts = [o for o in doc["overlays"] if o["kind"] == "text"]
+    assert len(texts) == 1 and texts[0]["text"] == "WATCH THIS CAR" and texts[0]["start"] == 0 and texts[0]["end"] > 1
+    # without asking for it (or when nothing is written on the clip) the clip comes as it is, with no extra text
+    code, d, _ = api.call("POST", "/api/videoeditor", {"add": {"clip": {"pid": pid, "idx": 0}}})
+    assert code in (200, 201) and d["doc"]["overlays"] == []
