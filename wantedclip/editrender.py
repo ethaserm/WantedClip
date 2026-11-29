@@ -76,7 +76,7 @@ def _audio_filters(i: int, m: dict, src_seconds: float, volume: float, speed: fl
         steps = ["aresample=48000", "aformat=sample_fmts=fltp:channel_layouts=stereo", f"volume={volume:g}"]
         if abs(speed - 1.0) > 1e-6:
             steps.append(_atempo(speed))
-        steps += [f"apad=whole_dur={seconds:.3f}", f"atrim=duration={seconds:.3f}"]
+        steps += ["apad", f"atrim=duration={seconds:.3f}"]          # plain apad: older ffmpeg versions do not know apad=whole_dur
     else:
         return f"anullsrc=r=48000:cl=stereo,atrim=duration={seconds:.3f},asetpts=N/SR/TB[a{i}]"
     if fade_in > 0:

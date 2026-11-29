@@ -328,3 +328,4 @@ Only clip videos you have the rights to use.
 - A clip you already put in a video edit can get its title changed too: select it and press "Make the title changeable". The app finds the clip it came from, makes it again without the burned-in title and puts the words on the timeline as a text you can change.
 - If a clip can't be made again for "Make the title changeable", the message now says why (for example the stream's recording was deleted, or the original video was moved).
 - "Make the title changeable" now works even when the original video is gone (for example a deleted stream recording): the old title can't be removed from the picture, so a black bar is laid over the place where it is and the new title is written on the bar as text you can change.
+- Fixed the video editor failing to export on some computers with "Error initializing filter 'apad'": it now uses the sound-padding step that every ffmpeg version knows.
