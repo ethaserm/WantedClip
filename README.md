@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" alt="WantedClip logo" width="120"></p>
+
 # WantedClip
 
 WantedClip hunts down the best moments of a long video, or of a live stream while you are away, and turns them into vertical Shorts
