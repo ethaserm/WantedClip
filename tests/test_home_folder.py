@@ -25,10 +25,10 @@ def test_the_new_folder_wins_once_it_holds_work_of_its_own(user):
     assert home_mod.default_home() == user / "WantedClip"
 
 
-def test_with_no_old_work_the_new_folder_is_used(user):
-    (user / "FreeOpusClip").mkdir()
+def test_with_no_old_work_the_new_folder_is_used_once_it_exists(user):
+    (user / "FreeOpusClip").mkdir()                                                         # an old folder with nothing in it
+    (user / "WantedClip" / "tools").mkdir(parents=True)
     assert home_mod.default_home() == user / "WantedClip"
-    assert not (user / "WantedClip").exists()                                               # looking does not create it
 
 
 def test_the_tool_download_goes_to_the_same_folder_as_the_projects(user):

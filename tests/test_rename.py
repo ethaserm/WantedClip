@@ -14,6 +14,8 @@ MAY_MENTION_OLD_NAME = {
     "wantedclip/__init__.py": "reads the old FREEOPUSCLIP_* settings",
     "wantedclip/_legacy.py": "the alias for the old import name",
     "wantedclip/home.py": "keeps using the old data folder",
+    "wantedclip/newffmpeg.py": "looks for the downloaded ffmpeg in the old data folder too",
+    "tests/test_home_folder.py": "tests which data folder is used when the old one still exists",
     "wantedclip/watermark.py": "looks for the owner's key in the old data folder too",
     "freeopusclip/__init__.py": "the old import name itself",
     "Watermark On.bat": "removes the key from the old data folder too",

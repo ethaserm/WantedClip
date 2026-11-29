@@ -12,7 +12,9 @@ def default_home() -> Path:
     if chosen:
         return Path(chosen)
     new, old = Path.home() / "WantedClip", Path.home() / "FreeOpusClip"
-    return old if has_data(old) and not has_data(new) else new
+    if old.is_dir() and not new.exists():                       # the old folder, and no new one yet
+        return old
+    return old if has_data(old) and not has_data(new) else new          # a new folder with only a tool or empty folders in it must not hide the old one's work
 
 
 def has_data(folder: Path) -> bool:
