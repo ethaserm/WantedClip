@@ -33,6 +33,7 @@ class RenderOptions:
     normalize: bool = False        # even out the volume (about -14 LUFS, what the big platforms aim for)
     music: str | None = None       # path of a background music track, played quietly under the speech
     music_volume: int = 20         # percent
+    duck: str = "strong"            # off | gentle | strong: whether the music is pressed down while someone speaks (strong is how it always worked; off: it never stops)
     brand: dict | None = None      # logo and progress bar settings (see brand.py)
     logo: str | None = None        # path of the logo image
     zoom: str = "off"              # off | subtle | dynamic: push in on the picture
@@ -149,12 +150,15 @@ def _with_audio_fade(graph: str | None, has_audio: bool, fade: bool, dur: float)
     return graph[: graph.rindex("[aout]")] + f"[afin];[afin]{tail}[aout]"
 
 
+DUCKS = {"gentle": "threshold=0.06:ratio=3:attack=80:release=700", "strong": "threshold=0.02:ratio=14:attack=10:release=300"}     # how the music is pressed down while someone speaks
+
+
 def _audio_graph(pieces: list[tuple[float, float]], clip_start: float, tightened: bool, has_audio: bool,
-                 normalize: bool, music_volume: int | None, dur: float, sound: str = "keep", sfx=None) -> str | None:
+                 normalize: bool, music_volume: int | None, dur: float, sound: str = "keep", sfx=None, duck: str = "strong") -> str | None:
     """The ffmpeg filter graph for the sound (ending in [aout]), or None when it can be used as it is.
 
     Input 1 is the source video (limited to this clip), input 2 the music track if there is one.
-    Pieces are joined with tiny fades so cuts don't click; music is ducked while someone speaks.
+    Pieces are joined with tiny fades so cuts don't click. duck: "off" (the music plays at its own level all the time), "gentle" or "strong" (the music is pressed down while someone speaks).
     sfx: [(input number, seconds into the clip, gain)] sound effects, each delayed to its moment and mixed over everything else."""
     parts: list[str] = []
     speech = None
@@ -186,11 +190,13 @@ def _audio_graph(pieces: list[tuple[float, float]], clip_start: float, tightened
         level = 0.9 if sound == "off" else music_volume / 100       # on its own the music is the whole sound: not the quiet "under the voice" level
         parts.append(f"[2:a:0]volume={level:.3f},atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
                      f"afade=t=in:d={fade:.2f},afade=t=out:st={max(0.0, dur - fade):.3f}:d={fade:.2f}[mus]")
-        if speech:
+        if speech and duck in DUCKS:
             parts.append(f"[{speech}]asplit=2[spa][spb]")
-            parts.append("[mus][spb]sidechaincompress=threshold=0.02:ratio=14:attack=10:release=300[duck]")
+            parts.append(f"[mus][spb]sidechaincompress={DUCKS[duck]}[duck]")
             # amix halves what it mixes; volume=2 puts that back (this works on every ffmpeg version)
             parts.append("[spa][duck]amix=inputs=2:duration=first:dropout_transition=0,volume=2,alimiter=limit=0.95[aout]")
+        elif speech:                                        # no ducking: the speech and the music are just mixed
+            parts.append(f"[{speech}][mus]amix=inputs=2:duration=first:dropout_transition=0,volume=2,alimiter=limit=0.95[aout]")
         else:
             parts.append("[mus]anull[aout]")
     elif speech:
@@ -283,6 +289,15 @@ def _cover(region: tuple, aspect: float, zoom: float = 1.0, focus_x: float = 0.5
     return rx0, ry0, rx0 + rw, ry0 + rh
 
 
+def _grow_box(box: tuple, grow: float, w: int, h: int) -> tuple:
+    """The box made `grow` times wider and taller around its middle (it slides to stay inside the picture and never gets bigger than the picture)."""
+    x0, y0, x1, y1 = box
+    bw, bh = min(float(w), (x1 - x0) * grow), min(float(h), (y1 - y0) * grow)
+    nx0 = max(0.0, min(w - bw, (x0 + x1) / 2 - bw / 2))
+    ny0 = max(0.0, min(h - bh, (y0 + y1) / 2 - bh / 2))
+    return int(nx0), int(ny0), int(nx0 + bw), int(ny0 + bh)
+
+
 def _compose_facecam(frame: np.ndarray, out_w: int, out_h: int, box: tuple, face_first: bool = False, backdrop: str = "black",
                      layout: dict | None = None, trace: list | None = None) -> np.ndarray:
     """Two panels one above the other: the game picture, bigger (about 60% of the room), and the streamer's face (cut out of the corner it sat
@@ -303,14 +318,15 @@ def _compose_facecam(frame: np.ndarray, out_w: int, out_h: int, box: tuple, face
     face_h = max(2, room - game_h)
     face_w = max(2, int(round(out_w * lay.get(L, "face_scale") / 100.0)))
     game_zoom, face_zoom = lay.get(L, "game_zoom") / 100.0, lay.get(L, "face_zoom") / 100.0
-    region = game_crop(box, w, h)
+    region = (0, 0, w, h) if lay.get(L, "game_whole") else game_crop(box, w, h)     # the whole game picture when asked: the corner of the facecam stays in it
     gw, gh = region[2] - region[0], region[3] - region[1]
     rx0, ry0, rx1, ry1 = _cover(region, out_w / game_h, game_zoom)
     crop_w, crop_h = rx1 - rx0, ry1 - ry0
     # moving the game picture inside its panel: up to the edge of what is there (50 = to the edge)
     rx0 = max(region[0], min(region[2] - crop_w, rx0 + int(round(lay.get(L, "game_x") / 50.0 * ((gw - crop_w) / 2)))))
     ry0 = max(region[1], min(region[3] - crop_h, ry0 + int(round(lay.get(L, "game_y") / 50.0 * ((gh - crop_h) / 2)))))
-    fx0, fy0, fx1, fy1 = _cover((x0, y0, x1, y1), face_w / face_h, face_zoom, 0.5, lay.get(L, "face_focus") / 100.0)
+    seen = _grow_box((x0, y0, x1, y1), 1.0 / face_zoom, w, h) if face_zoom < 1.0 else (x0, y0, x1, y1)        # zoomed out: more of the picture around the webcam is shown
+    fx0, fy0, fx1, fy1 = _cover(seen, face_w / face_h, max(1.0, face_zoom), 0.5, lay.get(L, "face_focus") / 100.0)
     canvas = _blurred_backdrop(frame, out_w, out_h) if backdrop == "blur" else np.zeros((out_h, out_w, 3), np.uint8)       # blurred: no black bars at all
     game_src = frame[ry0:ry0 + crop_h, rx0:rx0 + crop_w]
     game = cv2.resize(game_src, (out_w, game_h), interpolation=cv2.INTER_AREA if out_w < crop_w else cv2.INTER_LINEAR)
@@ -518,7 +534,7 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
     sfx_in = [(first_sfx + k, at, g) for k, (_p, at, g) in enumerate(sfx_files)]
     sound_off = opts.sound == "off"
     graph = _audio_graph(pieces, clip.start, tightened, info.has_audio, opts.normalize,
-                         opts.music_volume if music else None, dur, opts.sound, sfx=sfx_in)
+                         opts.music_volume if music else None, dur, opts.sound, sfx=sfx_in, duck=opts.duck)
     graph = _with_audio_fade(graph, (info.has_audio and not sound_off) or bool(music) or bool(sfx_in), opts.fade == "on", dur)
     if graph:
         enc_cmd += ["-filter_complex", graph, "-map", "0:v:0", "-map", "[aout]"]

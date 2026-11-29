@@ -165,7 +165,8 @@ def render_clips(video: str, info, words: list[dict], clips: list[Clip], out_dir
                  music_volume: int = 20, brand: dict | None = None, logo: str | None = None,
                  zoom: str = "off", backdrop: str = "black", grade: str = "off", fade: str = "off",
                  ending: str = "off", end_text: str = "", title_text: str = "", sound: str = "keep",
-                 sfx: list | None = None, layout: dict | None = None, mark_text: str | None = None, mark_pos: str = "top-right", overlay: dict | None = None) -> list[dict]:
+                 sfx: list | None = None, layout: dict | None = None, mark_text: str | None = None, mark_pos: str = "top-right", overlay: dict | None = None,
+                 duck: str = "off") -> list[dict]:
     """Render the chosen clips (default: all). Returns [{"index", "file", "layout", "removed"}, ...].
 
     progress(stage, fraction, message) is called with stage 'render' (fraction over all chosen clips).
@@ -183,7 +184,7 @@ def render_clips(video: str, info, words: list[dict], clips: list[Clip], out_dir
                          hook=hook, captions_available=has_ass, design=design, tighten=tighten,
                          normalize=normalize, music=music, music_volume=music_volume,
                          brand=brand, logo=logo, zoom=zoom, backdrop=backdrop, grade=grade, fade=fade,
-                         ending=ending, end_text=end_text, title_text=title_text, sound=sound, sfx=sfx, layout=layout, mark_text=mark_text, mark_pos=mark_pos, overlay=overlay)
+                         ending=ending, end_text=end_text, title_text=title_text, sound=sound, sfx=sfx, layout=layout, mark_text=mark_text, mark_pos=mark_pos, overlay=overlay, duck=duck)
     if detector is None:
         detector = get_detector(reframe, log)
 

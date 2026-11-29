@@ -23,7 +23,7 @@ from ..media import make_thumb, probe
 from ..transcript_edit import merge_override
 from ..pipeline import Cancelled
 from ..presets import NEEDS_FACES, WHISPER, output_size
-from .store import Store, export_subfolder_name, pick_song, render_signature, screen_title, song_file
+from .store import Store, clip_song, export_subfolder_name, render_signature, screen_title, song_file
 from .ytauth import ONE_PIECE, auth_options, download_message, is_forbidden, is_join_error, retry_other_clients  # noqa: F401  (download_message is re-exported)
 
 # where each engine stage sits on the project's 0-1 progress bar
@@ -622,14 +622,19 @@ class Manager:
                       message="Getting the face finder ready (first time only)...")
         detector = self._get_detector("auto" if needs_faces else "center", log)
         brand = self.store.brand()
-        music_path = None
-        song = pick_song(brand, exp) if exp.get("music") else None
-        if song:
-            try:
-                candidate = song_file(self.store.brand_dir, song)
-            except Exception:  # noqa: BLE001 - a built-in song that cannot be made must not stop the export
-                candidate = None
-            music_path = str(candidate) if candidate else None
+        song_files: dict[str, str | None] = {}
+
+        def song_path(song):                                           # the sound file of a song, made once for all the clips of this export
+            if not song:
+                return None
+            key = str(song.get("id"))
+            if key not in song_files:
+                try:
+                    candidate = song_file(self.store.brand_dir, song)
+                except Exception:  # noqa: BLE001 - a built-in song that cannot be made must not stop the export
+                    candidate = None
+                song_files[key] = str(candidate) if candidate else None
+            return song_files[key]
         logo_path = None
         if (exp.get("brand") or {}).get("logo") and brand.get("logo"):
             candidate = self.store.brand_dir / brand["logo"]["file"]
@@ -662,8 +667,8 @@ class Manager:
                 if mine.get("words_override") is not None:   # the user fixed this clip's caption text
                     a, b = mine.get("override_range") or (mine["start"], mine["end"])
                     spoken = merge_override(words, mine["words_override"], a, b)
-                clip_music = music_path
-                if not clip_music and exp.get("sound") == "off":        # the original sound is removed and no track was chosen: the app picks one
+                clip_music = song_path(clip_song(brand, exp, mine))       # the song of this clip (its own choice, else the project's)
+                if not clip_music and exp.get("sound") == "off" and mine.get("music_track") != "none":        # the original sound is removed and no track was chosen: the app picks one
                     from .. import automusic
                     style = automusic.pick_style(exp.get("auto_music", "auto"), float(mine.get("score") or 0))
                     if style:
@@ -692,8 +697,8 @@ class Manager:
                     grade=exp.get("grade", "off"), fade=exp.get("fade", "off"),
                     ending=exp.get("ending", "off"), end_text=exp.get("end_text", ""),
                     title_text=screen_title(exp, p.get("title", "")), sound=exp.get("sound", "keep"), sfx=effects or None,
-                    layout=exp.get("layout") or None, mark_text=self.store.settings().get("watermark_text") or None,
-                    mark_pos=self.store.settings().get("watermark_pos") or "top-right", overlay=clip_overlay)[0]
+                    layout={**(exp.get("layout") or {}), **(mine.get("framing") or {})} or None, mark_text=self.store.settings().get("watermark_text") or None,
+                    mark_pos=self.store.settings().get("watermark_pos") or "top-right", overlay=clip_overlay, duck=exp.get("music_duck", "strong"))[0]
             except Cancelled:
                 raise
             except (Exception, SystemExit) as e:  # noqa: BLE001 - one bad clip shouldn't stop the rest

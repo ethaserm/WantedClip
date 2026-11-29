@@ -305,3 +305,86 @@ def test_a_403_while_getting_a_song_is_asked_again_another_way(api, monkeypatch)
     code, body, _ = api.call("POST", "/api/music/from-link", {"url": "https://www.youtube.com/watch?v=9wCfNFmpL1s"})
     assert code == 201 and mine(body)[0]["name"] == "QKThr official.mp3"
     assert [c for _, d, c in FakeTube.seen if d] == [None, ["web_safari"]]                           # the normal way was refused; the next one worked
+
+
+# ----------------------------------------------------------------------------- a clip's own song (overrides the project's)
+
+def test_a_clip_can_choose_its_own_song_or_no_music_at_all(tmp_path):
+    from wantedclip.gui.store import clip_song
+    brand = {"music": {"id": "s1", "file": "a.mp3", "name": "a", "duration": 9, "rev": 1},
+             "songs": [{"id": "s1", "file": "a.mp3", "name": "a", "duration": 9, "rev": 1}, {"id": "s2", "file": "b.mp3", "name": "b", "duration": 9, "rev": 2}]}
+    on = {"music": True}
+    assert clip_song(brand, on, {})["id"] == "s1"                                       # nothing chosen on the clip: the project's song
+    assert clip_song(brand, on, {"music_track": "s2"})["id"] == "s2"                    # the clip's own choice wins
+    assert clip_song(brand, on, {"music_track": "none"}) is None                        # this clip: no music, even though the project has music on
+    assert clip_song(brand, {"music": False}, {"music_track": "s2"})["id"] == "s2"      # the clip's own song plays even with the project's music off
+    assert clip_song(brand, {"music": False}, {}) is None                               # neither chose a song
+    assert clip_song(brand, on, {"music_track": "gone"})["id"] == "s1"                  # a song that no longer exists: back to the project's
+
+
+def test_a_clips_own_song_is_part_of_what_it_was_made_from(tmp_path):
+    brand = {"music": {"id": "s1", "file": "a.mp3", "name": "a", "duration": 9, "rev": 1},
+             "songs": [{"id": "s1", "file": "a.mp3", "name": "a", "duration": 9, "rev": 1}, {"id": "s2", "file": "b.mp3", "name": "b", "duration": 9, "rev": 2}]}
+    project_song = render_signature(CLIP, EXPORT, brand)
+    own_song = render_signature({**CLIP, "music_track": "s2"}, EXPORT, brand)
+    none_at_all = render_signature({**CLIP, "music_track": "none"}, EXPORT, brand)
+    assert own_song != project_song and "music" in own_song                            # a different clip-level song is a different video
+    assert "music" not in none_at_all                                                   # this clip has no music, even though the project does
+
+
+def test_a_clip_patch_can_set_and_clear_its_own_song(api, video, tmp_path):
+    first = add(api, tmp_path, "first.mp3")["added"]
+    second = add(api, tmp_path, "second.mp3")["added"]
+    pid = create(api, video, reframe="center", res="720", n=1)
+    api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" for c in p["clips"]))
+    code, c, _ = api.call("POST", f"/api/projects/{pid}/clips/0", {"music_track": second})
+    assert code == 200 and c["music_track"] == second
+    code, c, _ = api.call("POST", f"/api/projects/{pid}/clips/0", {"music_track": "none"})
+    assert code == 200 and c["music_track"] == "none"
+    code, c, _ = api.call("POST", f"/api/projects/{pid}/clips/0", {"music_track": "not-a-real-song"})
+    assert code == 400
+    code, c, _ = api.call("POST", f"/api/projects/{pid}/clips/0", {"music_track": ""})
+    assert code == 200 and "music_track" not in c
+
+
+def test_the_duck_setting_is_saved_and_checked(api, video):
+    pid = create(api, video, reframe="center", res="720", n=1)
+    code, p, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"music_duck": "gentle"})
+    assert code == 200 and p["export"]["music_duck"] == "gentle"
+    code, p, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"music_duck": "not-a-level"})
+    assert code == 200 and p["export"]["music_duck"] == "gentle"                        # junk keeps today's choice
+    code, p, _ = api.call("POST", f"/api/projects/{pid}/export-settings", {"music_duck": "off"})
+    assert p["export"]["music_duck"] == "off"
+
+
+def test_different_duck_settings_mean_a_different_video(tmp_path):
+    brand = {}
+    off = render_signature(CLIP, {**EXPORT, "music_duck": "off"}, brand)
+    strong = render_signature(CLIP, {**EXPORT, "music_duck": "strong"}, brand)          # the default: not flagged
+    gentle = render_signature(CLIP, {**EXPORT, "music_duck": "gentle"}, brand)
+    assert off != strong and gentle != strong and "music_duck" not in strong.get("music", []) and off["music"][-1] == "off"
+
+
+def test_a_clips_own_song_choice_really_changes_the_exported_sound(api, video, tmp_path):
+    from wantedclip.media import probe
+
+    def level(path, flt):
+        r = subprocess.run(["ffmpeg", "-v", "info", "-i", str(path), "-af", f"{flt},volumedetect", "-vn", "-f", "null", "-"], capture_output=True, text=True)
+        line = [x for x in r.stderr.splitlines() if "mean_volume" in x][-1]
+        return float(line.split("mean_volume:")[1].split("dB")[0])
+    low = add(api, tmp_path, "low.mp3", hz=400)["added"]
+    high = add(api, tmp_path, "high.mp3", hz=4000)["added"]
+    pid = create(api, video, reframe="center", res="720", n=1)
+    api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" for c in p["clips"]))
+    api.call("POST", f"/api/projects/{pid}/export-settings", {"music": True, "music_track": low, "sound": "off"})
+    api.call("POST", f"/api/projects/{pid}/clips/0", {"music_track": high})            # this clip plays the high track instead
+    api.call("POST", f"/api/projects/{pid}/export", {})
+    p = api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" and not c["stale"] for c in p["clips"]))
+    out = api.app.store.dir(pid) / p["clips"][0]["file"]
+    assert probe(str(out)).has_audio
+    assert level(out, "highpass=f=2500") > level(out, "lowpass=f=1000") + 15           # the 4 kHz clip-level choice is what plays, not the project's 400 Hz
+    api.call("POST", f"/api/projects/{pid}/clips/0", {"music_track": "none"})
+    api.call("POST", f"/api/projects/{pid}/export", {})
+    p = api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" and not c["stale"] for c in p["clips"]))
+    silent = api.app.store.dir(pid) / p["clips"][0]["file"]
+    assert not probe(str(silent)).has_audio                                            # "none": the sound was off, and now no music either

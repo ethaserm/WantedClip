@@ -13,6 +13,8 @@ from pathlib import Path
 from ..presets import CAPTION_STYLES, FORMATS, LENGTHS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER, ZOOMS  # noqa: F401
 from ..presets import AUTO_MUSICS, BACKDROPS, ENDINGS, FADES, GRADES, SOUNDS, TITLE_MODES  # noqa: E402,F401
 
+MUSIC_DUCKS = ("off", "gentle", "strong")        # whether the music is pressed down while someone speaks: never, a little, a lot
+
 PID_RE = re.compile(r"^[0-9a-f]{10}$")
 
 LLMS = ("auto", "groq", "none")
@@ -21,7 +23,7 @@ DEFAULTS = {
     "whisper": "base", "llm": "auto", "language": "", "translate": True, "vocabulary": "", "base_tags": "gta 6, gta vi, grand theft auto 6, rockstar games, gta 6 trailer", "length": "medium", "n": 5,
     "caption_style": "pop", "reframe": "auto", "hook": True, "auto_render": True, "res": "1080",
     "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "grade": "off", "fade": "off", "ending": "loop", "sound": "keep", "auto_music": "auto", "title_mode": "video", "end_text": "", "normalize": False, "music": False, "music_track": "", "music_volume": 20, "cookies_browser": "", "export_folder": "", "export_subfolder": "", "export_day_start": "", "pick": "auto",
-    "autoclip_folder": "", "autoclip_keep": 8, "ignore_certs": False, "credit_line": True,
+    "autoclip_folder": "", "autoclip_keep": 8, "ignore_certs": False, "credit_line": True, "music_duck": "strong",
     "remote_access": False, "remote_pw": "", "watermark_text": "", "watermark_pos": "top-right",
     "stream_format": {"reframe": "facecam", "title_mode": "hook", "backdrop": "blur"},
     "groq_key": "", "update_token": "", "update_auto": True,
@@ -108,6 +110,19 @@ def pick_song(brand: dict | None, export: dict | None = None) -> dict:
     return library[0]
 
 
+def clip_song(brand: dict | None, export: dict | None, clip: dict | None) -> dict | None:
+    """The song that plays on one clip: the one chosen for that clip (it plays even when the project's music is off), none when the clip says "none",
+    otherwise the project's own song (when its music is on)."""
+    want = str((clip or {}).get("music_track") or "")
+    if want == "none":
+        return None
+    if want:
+        for s in songs(brand):
+            if s["id"] == want:
+                return s                                        # (a song that was deleted since: the clip follows the project again)
+    return pick_song(brand, export) if (export or {}).get("music") else None
+
+
 def render_signature(clip: dict, export: dict, brand: dict | None = None, title_text: str = "", mark: tuple | None = None, campaign: dict | None = None) -> dict:
     """What a rendered file was made from. If this changes, the clip needs re-exporting.
 
@@ -147,10 +162,14 @@ def render_signature(clip: dict, export: dict, brand: dict | None = None, title_
         sig["campaign"] = camp
     if export.get("normalize"):
         sig["normalize"] = True
-    song = pick_song(brand, export) if export.get("music") else None
+    song = clip_song(brand, export, clip)
     if song:                                                # a different song or volume means a different video
         sig["music"] = [int(export.get("music_volume", 20)), song.get("rev")]
-    if export.get("sound") == "off" and not song:           # the built-in music, when it is what plays
+        if song.get("id") != (pick_song(brand, export) or {}).get("id") or not export.get("music"):
+            sig["music"].append(song.get("id"))                 # a song chosen for this clip alone
+        if (export.get("music_duck") or "strong") != "strong":
+            sig["music"].append(export["music_duck"])           # changed from the usual full duck
+    if export.get("sound") == "off" and not song and clip.get("music_track") != "none":           # the built-in music, when it is what plays
         from ..automusic import VERSION, pick_style
         style = pick_style(export.get("auto_music", "auto"), float(clip.get("score") or 0))
         if style:
@@ -163,6 +182,8 @@ def render_signature(clip: dict, export: dict, brand: dict | None = None, title_
         sig["design"] = export["design"]
     if export.get("layout"):                                   # a panel moved or resized in the Editor means a different video
         sig["layout"] = export["layout"]
+    if clip.get("framing"):                                    # this clip's own panel moves and zooms (Editor, "only this clip")
+        sig["framing"] = clip["framing"]
     if clip.get("sfx"):                                        # a sound effect added or moved means a different video
         sig["sfx"] = [[e.get("name"), e.get("at"), e.get("vol")] for e in clip["sfx"]]
     if clip.get("words_override") is not None:

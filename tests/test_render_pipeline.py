@@ -22,6 +22,17 @@ def threads_named(*names):
     return [t for t in threading.enumerate() if t.name in names and t.is_alive()]
 
 
+def wait_for_no_thread(*names, seconds=10):
+    """None of these threads is still alive, waited for (not asserted the instant render_clip returns): under heavy
+    parallel load a background thread can take a little longer than usual to actually finish."""
+    end = time.time() + seconds
+    while time.time() < end:
+        if not threads_named(*names):
+            return
+        time.sleep(0.05)
+    assert not threads_named(*names)
+
+
 # ----------------------------------------------------------------------------- the two helpers on their own
 
 def test_the_decoder_is_read_ahead_in_order_and_the_short_end_is_kept():
@@ -117,7 +128,7 @@ def test_an_export_has_every_picture_in_order_with_its_sound_and_no_thread_is_le
     a, b, c = frames(out, (0.2, 2.0, 3.8))
     assert float(np.abs(a.astype(int) - b.astype(int)).mean()) > 3 and float(np.abs(b.astype(int) - c.astype(int)).mean()) > 3     # the picture moves: pictures are not repeated or frozen
     assert done and done[-1] == 1.0 and done == sorted(done)                                                                        # progress only goes forward
-    assert not threads_named("decode-ahead", "encode-behind")
+    wait_for_no_thread("decode-ahead", "encode-behind")
 
 
 @needs_ffmpeg
@@ -135,8 +146,7 @@ def test_cancelling_an_export_stops_it_cleanly(moving, tmp_path):
     with pytest.raises(Stop):
         render_clip(str(moving), probe(str(moving)), Clip(0.0, 6.0, 60.0), [], tmp_path / "out.mp4", work, opts, None, "c", on_progress=cancel)
     assert time.time() - t0 < 30
-    time.sleep(0.3)
-    assert not threads_named("decode-ahead", "encode-behind")                                  # no thread keeps running after a cancel
+    wait_for_no_thread("decode-ahead", "encode-behind")                                       # no thread keeps running after a cancel
 
 
 @needs_ffmpeg
@@ -155,5 +165,4 @@ def test_an_encoder_that_cannot_start_is_reported_as_an_error_and_not_a_hang(mov
     with pytest.raises(RuntimeError):
         render_clip(str(moving), probe(str(moving)), Clip(0.0, 5.0, 60.0), [], tmp_path / "out.mp4", work, opts, None, "c")
     assert time.time() - t0 < 30
-    time.sleep(0.3)
-    assert not threads_named("decode-ahead", "encode-behind")
+    wait_for_no_thread("decode-ahead", "encode-behind")

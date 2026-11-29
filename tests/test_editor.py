@@ -7,7 +7,7 @@ from wantedclip.captions import build_ass, clean_design
 from wantedclip.preview import SAMPLE_FACE_BOX, sample_frame, sample_words
 from wantedclip.render import _compose_facecam, _compose_letterbox
 from wantedclip.gui.store import render_signature
-from test_gui import api  # noqa: F401  (the app fixtures live in test_gui.py)
+from test_gui import api, create, video  # noqa: F401  (the app fixtures live in test_gui.py)
 
 BOX = SAMPLE_FACE_BOX
 
@@ -260,3 +260,53 @@ def test_the_box_title_really_is_a_white_box_with_black_words_in_the_preview(api
     js = (Path(__file__).resolve().parent.parent / "wantedclip" / "gui" / "static" / "app.js").read_text(encoding="utf-8")
     for key, v in HOOK_STYLES.items():                                      # the swatches of the Editor show what each style really looks like
         assert f"{key}: ['{v['color'].upper()}', '{v['edge'].upper()}']" in js
+
+
+def test_the_whole_game_picture_can_be_kept_even_where_the_facecam_sits():
+    frame = sample_frame()
+    cut, whole = [], []
+    _compose_facecam(frame, 1080, 1920, BOX, False, "black", None, cut)
+    _compose_facecam(frame, 1080, 1920, BOX, False, "black", {"game_whole": 1}, whole)
+    gx0, gy0, gx1, gy1 = next((x0, y0, x1, y1) for name, x0, y0, x1, y1 in cut if name == "Game")
+    a = _compose_facecam(frame, 1080, 1920, BOX, False, "black", None)
+    b = _compose_facecam(frame, 1080, 1920, BOX, False, "black", {"game_whole": 1})
+    assert np.abs(a[gy0:gy1, gx0:gx1].astype(int) - b[gy0:gy1, gx0:gx1].astype(int)).mean() > 5     # with game_whole the game panel shows more of the picture
+    assert lay.clean_layout({"game_whole": 1}) == {"game_whole": 1} and lay.clean_layout({"game_whole": 0}) == {}
+
+
+def test_a_clip_can_have_its_own_framing_that_overrides_the_projects(api, video):
+    pid = create(api, video, reframe="facecam", res="720", n=1)
+    api.wait(pid, lambda p: p["status"] == "ready" and all(c["render"] == "done" for c in p["clips"]))
+    code, c, _ = api.call("POST", f"/api/projects/{pid}/clips/0", {"framing": {"face_zoom": 60, "game_y": 30}})
+    assert code == 200 and c["framing"] == {"face_zoom": 60, "game_y": 30}
+    code, c, _ = api.call("POST", f"/api/projects/{pid}/clips/0", {"framing": {"face_zoom": 999}})
+    assert code == 200 and c["framing"]["face_zoom"] == 250                            # out-of-range numbers are clamped like anywhere else
+    code, c, _ = api.call("POST", f"/api/projects/{pid}/clips/0", {"framing": {}})
+    assert code == 200 and "framing" not in c                                          # empty = back to the project's own layout
+
+
+@needs_ffmpeg
+def test_a_clips_own_framing_really_changes_the_exported_picture(tmp_path):
+    import cv2
+    import subprocess
+    from wantedclip import pipeline
+    from wantedclip.highlights import Clip
+    from wantedclip.media import probe
+    png = tmp_path / "sample.png"
+    cv2.imwrite(str(png), sample_frame())
+    video = tmp_path / "game.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-framerate", "15", "-i", str(png), "-f", "lavfi", "-i", "sine=frequency=300:duration=4",
+                    "-t", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(video)], check=True)
+    info = probe(str(video))
+    clip = Clip(start=0.0, end=3.5, score=50.0, title="t", hook="", reason="", scores={}, scorer="chat")
+    out_a = tmp_path / "a"
+    out_b = tmp_path / "b"
+    pipeline.render_clips(str(video), info, sample_words(), [clip], str(out_a), reframe="facecam", caption_style="none", hook=False, backdrop="black",
+                          layout={"face_box": [1.5, 65, 25, 97]}, log=lambda *_: None)
+    pipeline.render_clips(str(video), info, sample_words(), [clip], str(out_b), reframe="facecam", caption_style="none", hook=False, backdrop="black",
+                          layout={"face_box": [1.5, 65, 25, 97], "face_zoom": 60}, log=lambda *_: None)
+    fa = subprocess.run(["ffmpeg", "-v", "error", "-i", str(next(out_a.glob("*.mp4"))), "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"], capture_output=True, check=True).stdout
+    fb = subprocess.run(["ffmpeg", "-v", "error", "-i", str(next(out_b.glob("*.mp4"))), "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"], capture_output=True, check=True).stdout
+    a = cv2.imdecode(np.frombuffer(fa, np.uint8), cv2.IMREAD_COLOR)
+    b = cv2.imdecode(np.frombuffer(fb, np.uint8), cv2.IMREAD_COLOR)
+    assert a.shape == b.shape and float(np.abs(a.astype(int) - b.astype(int)).mean()) > 5          # the framing override really changed the picture

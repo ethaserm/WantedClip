@@ -267,6 +267,7 @@ def _action_plan(src, info, start, dur, fps, n, cw, ch, cx0, cy0, axis, lean: fl
 
 
 FACECAM_ASPECT = 0.75      # the face panel is this tall for its width (4:3)
+FACECAM_SPREAD = 3.3       # the facecam box is this many face-widths wide (it was 2.6, which showed little more than the face: a lot of zoom once it fills the panel)
 
 
 def facecam_box(samples, src_w: int, src_h: int, aspect: float = FACECAM_ASPECT):
@@ -283,7 +284,7 @@ def facecam_box(samples, src_w: int, src_h: int, aspect: float = FACECAM_ASPECT)
     if not same or coverage < 0.3:
         return None
     cx, cy, fw = (float(np.median([getattr(f, a) for f in same])) for a in ("cx", "cy", "w"))
-    bw = min(0.5 * src_w, max(0.12 * src_w, 2.6 * fw))
+    bw = min(0.5 * src_w, max(0.12 * src_w, FACECAM_SPREAD * fw))
     bh = bw * aspect
     x0, y0 = cx - bw / 2, cy - bh / 2
     x0, y0 = max(0.0, min(src_w - bw, x0)), max(0.0, min(src_h - bh, y0))      # keep it inside the picture: slide it, do not shrink it

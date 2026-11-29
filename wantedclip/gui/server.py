@@ -64,14 +64,14 @@ from .. import sfx as sfx_mod
 from . import streams as streams_mod
 from .fetcher import Fetcher, QUALITIES
 from .ytauth import RUNTIMES, find_runtime
-from .store import AUTO_MUSICS, BACKDROPS, ENDINGS, FADES, GRADES, SOUNDS, TITLE_MODES, export_subfolder_name
+from .store import AUTO_MUSICS, BACKDROPS, ENDINGS, FADES, GRADES, MUSIC_DUCKS, SOUNDS, TITLE_MODES, export_subfolder_name
 from .store import (CAPTION_STYLES, DEFAULTS, FORMATS, LENGTHS, LLMS, REFRAMES, RESOLUTIONS, TIGHTEN, WHISPER, ZOOMS,
                     SONG_ID, Store, pick_song, render_signature, screen_title, song_file, songs, user_songs)
 
 STATIC = Path(__file__).parent / "static"
 PID = r"([0-9a-f]{10})"
 MAX_JSON = 1_000_000
-EXPORT_KEYS = ("campaign", "caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "grade", "fade", "ending", "end_text", "title_mode", "sound", "auto_music", "normalize", "music", "music_track", "music_volume")
+EXPORT_KEYS = ("campaign", "caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "grade", "fade", "ending", "end_text", "title_mode", "sound", "auto_music", "normalize", "music", "music_track", "music_volume", "music_duck")
 MAX_CLIPS = 60
 PICKS = ("auto", "text", "action")
 COOKIE_BROWSERS = ("", "chrome", "edge", "firefox", "brave", "opera", "vivaldi")
@@ -83,7 +83,7 @@ MAX_SONGS = 40
 LOGO_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 MAX_LOGO = 8 * 1024 * 1024
 MAX_LOOKS = 30
-LOOK_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "grade", "fade", "ending", "end_text", "title_mode", "sound", "auto_music", "normalize", "music", "music_track", "music_volume")
+LOOK_KEYS = ("caption_style", "reframe", "hook", "res", "format", "tighten", "zoom", "backdrop", "grade", "fade", "ending", "end_text", "title_mode", "sound", "auto_music", "normalize", "music", "music_track", "music_volume", "music_duck")
 
 
 def _gpu_found() -> bool:
@@ -301,7 +301,7 @@ def clean_options(o: dict, base: dict) -> dict:
     s = {k: v for k, v in base.items() if k not in ("groq_key", "remote_pw", "update_token")}
     for key, allowed in (("whisper", WHISPER), ("llm", LLMS), ("caption_style", CAPTION_STYLES),
                          ("reframe", REFRAMES), ("length", LENGTHS), ("res", RESOLUTIONS), ("format", FORMATS),
-                         ("tighten", TIGHTEN), ("zoom", ZOOMS), ("pick", PICKS), ("backdrop", BACKDROPS), ("grade", GRADES), ("fade", FADES), ("ending", ENDINGS), ("title_mode", TITLE_MODES), ("sound", SOUNDS), ("auto_music", AUTO_MUSICS)):
+                         ("tighten", TIGHTEN), ("music_duck", MUSIC_DUCKS), ("zoom", ZOOMS), ("pick", PICKS), ("backdrop", BACKDROPS), ("grade", GRADES), ("fade", FADES), ("ending", ENDINGS), ("title_mode", TITLE_MODES), ("sound", SOUNDS), ("auto_music", AUTO_MUSICS)):
         if o.get(key) in allowed:
             s[key] = o[key]
     if isinstance(o.get("n"), (int, float)) and not isinstance(o.get("n"), bool):
@@ -431,7 +431,8 @@ def export_from(s: dict) -> dict:
             "res": s["res"], "format": s.get("format", "vertical"), "tighten": s.get("tighten", "off"),
             "zoom": s.get("zoom", "off"), "backdrop": s.get("backdrop", "black"), "grade": s.get("grade", "off"), "fade": s.get("fade", "off"), "title_mode": s.get("title_mode", "hook"), "sound": s.get("sound", "keep"), "auto_music": s.get("auto_music", "auto"), "ending": s.get("ending", "off"), "end_text": s.get("end_text", ""), "normalize": bool(s.get("normalize")), "music": bool(s.get("music")),
             **({"music_track": s["music_track"]} if s.get("music_track") else {}),
-            "music_volume": int(s.get("music_volume", 20)), "brand": clean_brand(s.get("brand")), "design": clean_design(s.get("design")),
+            "music_volume": int(s.get("music_volume", 20)), "music_duck": s.get("music_duck", "off") if s.get("music_duck") in MUSIC_DUCKS else "off",
+            "brand": clean_brand(s.get("brand")), "design": clean_design(s.get("design")),
             "layout": clean_layout(s.get("layout")), **({"campaign": s["campaign"]} if s.get("campaign") else {})}
 
 
@@ -2349,6 +2350,16 @@ class Handler(BaseHTTPRequestHandler):
         done = c.get("rules_done") or []
         if isinstance(body.get("rules_done"), list):     # the rules only you can check ("posted at 6pm"), ticked off
             done = [str(x)[:60] for x in body["rules_done"] if isinstance(x, str)][:40]
+        framing = clean_layout(body["framing"]) if "framing" in body else (c.get("framing") or {})      # this clip's own panel moves and zooms ({} = the project's)
+        track = c.get("music_track") or ""
+        if "music_track" in body:                       # "" = the project's song, "none" = no music on this clip, or one song of the library
+            want = body["music_track"]
+            if want in ("", None):
+                track = ""
+            elif want == "none" or (isinstance(want, str) and SONG_ID.fullmatch(want) and any(x["id"] == want for x in songs(self.app.store.brand()))):
+                track = want
+            else:
+                raise ApiError(400, "That song is not in your library.")
 
         def apply(q):
             q["clips"][i].update(start=round(start, 2), end=round(end, 2), title=title, hook=hook)
@@ -2364,6 +2375,14 @@ class Handler(BaseHTTPRequestHandler):
                 q["clips"][i]["rules_done"] = done
             else:
                 q["clips"][i].pop("rules_done", None)
+            if framing:
+                q["clips"][i]["framing"] = framing
+            else:
+                q["clips"][i].pop("framing", None)
+            if track:
+                q["clips"][i]["music_track"] = track
+            else:
+                q["clips"][i].pop("music_track", None)
         self.app.store.update(pid, apply)
         if title != c.get("title", ""):
             self.app.manager.sync_names(pid)            # the exported file takes the new name too

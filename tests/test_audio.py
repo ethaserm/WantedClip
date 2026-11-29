@@ -179,3 +179,31 @@ def test_a_clip_with_the_sound_removed_has_only_my_music_or_none(tmp_path):
     assert rms > 0.05 and 190 <= peak_hz <= 210                                                   # only my 200 Hz music, no 1000 Hz from the video
     kept = render("kept", music=str(music), music_volume=20)
     assert 990 <= stats(kept)[1] <= 1010                                                          # the default still keeps the video's own sound
+
+
+def test_duck_off_leaves_the_music_at_the_same_level_all_the_way(tmp_path):
+    talk = _make(tmp_path, "talk.mp4", 300, "volume='if(lt(t,5),2,0)':eval=frame")
+    music = _make(tmp_path, "music.mp3", 4000, "volume=0.5", secs=4, with_video=False)
+    out = _render(tmp_path, talk, "noduck", music=str(music), music_volume=30, duck="off")
+    during = _loudness(out, 0.5, 4, band="music")
+    after = _loudness(out, 5.7, 4, band="music")
+    assert after > -45 and during > -45 and abs(after - during) < 4          # no real difference: it was never pressed down
+
+
+def test_duck_gentle_is_between_off_and_strong(tmp_path):
+    talk = _make(tmp_path, "talk.mp4", 300, "volume='if(lt(t,5),2,0)':eval=frame")
+    music = _make(tmp_path, "music.mp3", 4000, "volume=0.5", secs=4, with_video=False)
+    levels = {}
+    for duck in ("off", "gentle", "strong"):
+        out = _render(tmp_path, talk, f"d_{duck}", music=str(music), music_volume=30, duck=duck)
+        levels[duck] = _loudness(out, 5.7, 4, band="music") - _loudness(out, 0.5, 4, band="music")   # how much quieter while talking (positive = ducked)
+    assert levels["off"] < levels["gentle"] < levels["strong"] - 3                                    # off presses down the least, strong the most
+
+
+def test_the_graph_takes_three_duck_levels_and_an_unknown_one_means_no_ducking():
+    p = [(0.0, 10.0)]
+    for duck in ("strong", "gentle"):
+        assert "sidechaincompress" in _audio_graph(p, 0.0, False, True, False, 20, 10.0, duck=duck)
+    g = _audio_graph(p, 0.0, False, True, False, 20, 10.0, duck="off")
+    assert "sidechaincompress" not in g and "[2:a:0]" in g and g.endswith("[aout]")                    # music and speech both still there, just mixed plainly
+    assert "sidechaincompress" not in _audio_graph(p, 0.0, False, True, False, 20, 10.0, duck="nonsense")

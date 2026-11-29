@@ -647,6 +647,7 @@ const SORTS = [['found', 'Order found'], ['score', 'Best score first'], ['time',
 const TIGHTENS = [['off', 'Off'], ['natural', 'Cut ums and long pauses'], ['tight', 'Tighter (cut more pauses)']];
 const AUTO_MUSICS = [['auto', 'Automatic (the app picks)'], ['hype', 'Hype'], ['dark', 'Dark'], ['chill', 'Chill'], ['off', 'None']];
 const MUSIC_VOLUMES = [[10, 'Very quiet'], [20, 'Quiet'], [30, 'Medium'], [45, 'Loud']];
+const MUSIC_DUCKS = [['strong', 'Lower a lot while someone talks'], ['gentle', 'Lower a little while someone talks'], ['off', "Don't lower it - keep playing"]];
 const POST_PLATFORMS = [['tiktok', 'TikTok'], ['instagram', 'Instagram Reels'], ['shorts', 'YouTube Shorts']];
 const RESES = [['1080', 'Full HD (sharper)'], ['720', 'Faster (HD 720)']];
 const FORMATS = [['vertical', 'Tall 9:16 (Shorts, TikTok, Reels)'], ['square', 'Square 1:1'], ['portrait', 'Tall 4:5 (Instagram)'], ['wide', 'Wide 16:9 (normal video)']];
@@ -949,12 +950,13 @@ function projectView(pid) {
     const mine = list.filter((x) => !x.builtin), built = list.filter((x) => x.builtin);
     audio.song.replaceChildren(...(mine.length ? [h('optgroup', { label: 'My songs' }, mine.map(opt)), h('optgroup', { label: 'Built-in' }, built.map(opt))] : built.map(opt)));
     if (cur) audio.song.value = cur.id;
-    for (const el of [audio.song, audio.play, audio.vol]) el.style.display = on ? '' : 'none';
+    for (const el of [audio.song, audio.play, audio.vol, audio.duck]) el.style.display = on ? '' : 'none';
     audio.remove.style.display = on && !cur.builtin ? '' : 'none';
     audio.def.style.display = on && !cur.default ? '' : 'none';
     audio.none.style.display = cur ? 'none' : '';
+    if (audio.duck) audio.duck.value = e.music_duck || 'strong';
   }
-  async function loadBrand() { try { brand = await api('GET', '/api/brand'); syncAudio(); } catch (err) { /* the toolbar still works without it */ } }
+  async function loadBrand() { try { brand = await api('GET', '/api/brand'); syncAudio(); paintCards(); } catch (err) { /* the toolbar still works without it */ } }
 
   let writing = false;
   async function writeText(indexes) {
@@ -1281,6 +1283,9 @@ function projectView(pid) {
           });
           const volSel = h('select', { 'aria-label': 'Music volume' }, MUSIC_VOLUMES.map(([v, t]) => h('option', { value: v }, t)));
           volSel.addEventListener('change', () => post({ music_volume: Number(volSel.value) }));
+          const duckSel = h('select', { 'aria-label': 'While someone talks', title: 'What the music does while someone in the clip is talking' }, MUSIC_DUCKS.map(([v, t]) => h('option', { value: v }, t)));
+          duckSel.addEventListener('change', () => post({ music_duck: duckSel.value }));
+          audio.duck = duckSel;
           const normTog = toggle('Even out volume', e.normalize, (v) => post({ normalize: v }));
           const musTog = toggle('Background music', e.music, (v) => post({ music: v }));
           audio.norm = normTog.querySelector('input'); audio.music = musTog.querySelector('input'); audio.vol = volSel;
@@ -1306,6 +1311,7 @@ function projectView(pid) {
           autoSel.addEventListener('change', () => post({ auto_music: autoSel.value }));
           audio.auto = autoSel;
           return h('div', { class: 'grp' }, h('span', { class: 'lab' }, 'Audio'), normTog, musTog, audio.song, audio.play, audio.def, audio.remove, audio.none,
+            duckSel,
             h('button', { class: 'btn small', title: 'Add songs from your computer: sound files, or videos (their whole sound is taken out). Pick as many as you like.', onclick: async () => {
               if (isPublic()) { file.click(); return; }
               const r = await addSongsFromComputer(null, () => file.click());
@@ -1313,7 +1319,7 @@ function projectView(pid) {
               brand = r.brand; stopSong(); syncAudio();
               await post({ music_track: r.added[r.added.length - 1], music: true });
             } }, icon('upload', 14), 'Add songs'),
-            file, volSel, autoSel);
+            file, volSel, autoSel, duckSel);
         })()),
         h('div', { class: 'trow end' },
           h('button', { class: 'btn', id: 'find-moment', title: 'Search what was said and make a clip from it', onclick: findMomentDialog }, icon('search', 16), 'Find a moment'),
@@ -1676,6 +1682,15 @@ function projectView(pid) {
     layoutSel.addEventListener('change', () => patch({ reframe: layoutSel.value }));
     const campSel = h('select', { 'aria-label': 'Campaign for this clip', title: 'Is this clip for a campaign? It gets the campaign\'s banner and rules.' });
     campSel.addEventListener('change', () => patch({ campaign: campSel.value }));
+    const musicSel = h('select', { 'aria-label': 'Music for this clip', title: 'Pick a song for only this clip, or turn music off just here' });
+    musicSel.addEventListener('change', () => patch({ music_track: musicSel.value }));
+    function syncMusicSel() {
+      const list = songList();
+      fill(musicSel, [['', "Same as the project"], ['none', 'No music on this clip'], ...list.map((x) => [x.id, x.builtin ? `${x.name} (${x.about.toLowerCase()})` : songName(x.name)])]
+        .map(([v, t]) => h('option', { value: v }, t)));
+      const c = get();
+      musicSel.value = c && list.some((x) => x.id === c.music_track) ? c.music_track : (c && c.music_track === 'none' ? 'none' : '');
+    }
     let campKey = '', campBoxKey = '';
     const campBox = h('details', { class: 'why campbox' });
     function paintCampaign(c) {
@@ -1747,6 +1762,39 @@ function projectView(pid) {
         sfxInfo = d; fillSfxSel(); sfxSel.value = d.name; toast('Added. Pick it from the list.');
       } catch (err) { toast(err.message, true); }
     });
+    const framing = {};
+    function framingRow(key, label, lo, hi, dflt) {
+      const range = h('input', { type: 'range', min: lo, max: hi, step: 1, 'aria-label': label });
+      const num = h('input', { type: 'number', min: lo, max: hi, step: 1, class: 'ednum', 'aria-label': label + ' (number)' });
+      const set = (v) => {
+        v = Math.max(lo, Math.min(hi, Math.round(Number(v))));
+        if (!isFinite(v)) return;
+        if (v === dflt) delete framing[key]; else framing[key] = v;
+        range.value = num.value = v;
+        patch({ framing });
+      };
+      range.addEventListener('input', () => set(range.value));
+      num.addEventListener('change', () => set(num.value));
+      const reset = h('button', { class: 'btn icon ghost small', title: "Back to the project's own value", onclick: () => set(dflt) }, '↺');
+      return { key, dflt, show: () => { const v = framing[key] === undefined ? dflt : framing[key]; range.value = v; num.value = v; }, el: h('div', { class: 'edrow' }, h('label', {}, label), h('div', { class: 'edctl' }, range, num, reset)) };
+    }
+    const fFaceZoom = framingRow('face_zoom', 'Zoom the face in or out', 50, 250, 100);
+    const fGameZoom = framingRow('game_zoom', 'Zoom the gameplay in or out', 100, 250, 100);
+    const fGameX = framingRow('game_x', 'Move the gameplay left or right', -50, 50, 0);
+    const fGameY = framingRow('game_y', 'Move the gameplay up or down', -50, 50, 0);
+    const fWholeTog = toggle('Show the whole gameplay picture (not cropped where the face sits)', false, (v) => { if (v) framing.game_whole = 1; else delete framing.game_whole; patch({ framing }); });
+    const framingRows = [fFaceZoom, fGameZoom, fGameX, fGameY];
+    const framingBox = h('details', { class: 'why' }, h('summary', {}, 'Framing (this clip only)'),
+      h('div', { class: 'hint', style: { margin: '6px 0' } }, 'Fix the zoom and position for just this clip, for example to see the car better, or zoom out so the face is not so close.'),
+      framingRows.map((r) => r.el), fWholeTog,
+      h('button', { class: 'btn small ghost', onclick: () => { for (const k of ['face_zoom', 'game_zoom', 'game_x', 'game_y', 'game_whole']) delete framing[k]; patch({ framing }); } }, 'Reset all to the project\'s look'));
+    function syncFraming() {
+      const c = get();
+      Object.assign(framing, c && c.framing ? c.framing : {});
+      for (const k of Object.keys(framing)) if (!(c && c.framing && k in c.framing)) delete framing[k];
+      framingRows.forEach((r) => r.show());
+      fWholeTog.querySelector('input').checked = !!framing.game_whole;
+    }
     const sfxBox = h('details', { class: 'why' }, h('summary', {}, 'Sound effects'),
       h('div', { class: 'hint', style: { margin: '6px 0' } }, 'Pick a sound and the moment it should play, then press Add. Play the exported video, pause where you want the sound, and press "Use the video\'s time". Export the clip again to put the sounds in.'),
       sfxList,
@@ -1848,7 +1896,7 @@ function projectView(pid) {
       ringLabel.textContent = manual ? 'Yours' : 'Score';
       setVal(titleIn, c.title || ''); setVal(hookIn, c.hook || '');
       requestAnimationFrame(() => { autosize(titleIn); autosize(hookIn); });
-      setVal(startIn, fmtClock(c.start)); setVal(endIn, fmtClock(c.end)); setVal(layoutSel, c.reframe || '');
+      setVal(startIn, fmtClock(c.start)); setVal(endIn, fmtClock(c.end)); setVal(layoutSel, c.reframe || ''); syncMusicSel(); syncFraming();
       const ck = CAMPS.sig + '|' + (p.export.campaign || '');
       if (campKey !== ck) {
         campKey = ck;
@@ -1970,8 +2018,9 @@ function projectView(pid) {
           h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'Start'), startIn),
           h('div', { class: 'tf' }, h('div', { class: 'lab' }, 'End'), endIn),
           h('div', { class: 'tf', style: { width: '240px' } }, h('div', { class: 'lab' }, 'Layout'), layoutSel),
+          h('div', { class: 'tf', style: { width: '220px' } }, h('div', { class: 'lab' }, 'Music'), musicSel),
           h('div', { class: 'tf', style: { width: '240px' } }, h('div', { class: 'lab' }, 'Campaign'), campSel)),
-        why, campBox, capEdit, sfxBox, postBox, extras, tags, errEl, actions));
+        why, campBox, framingBox, capEdit, sfxBox, postBox, extras, tags, errEl, actions));
     return { root, update };
   }
 
