@@ -294,10 +294,10 @@ function askUsage() {
     m.close();
   };
   const m = openModal(h('div', {},
-    h('h2', {}, 'Can the app count you as a user?'),
-    h('p', {}, `This app is free. It helps ${who} to know that people use it. ` + USAGE_TEXT),
+    h('h2', {}, 'Help make WantedClip better?'),
+    h('p', {}, `WantedClip is free, so a quick "yes" is the best way to say thanks. It shows ${who} which parts people really use, so the next updates fix and improve those first. Without it, they are guessing. ` + USAGE_TEXT),
     h('div', { class: 'field' }, h('label', {}, 'Your name (optional)'), name),
-    h('div', { class: 'wacts', style: { marginTop: '10px' } }, h('button', { class: 'btn primary', onclick: () => answer(true) }, 'Yes, count me'), h('button', { class: 'btn', onclick: () => answer(false) }, 'No thanks')),
+    h('div', { class: 'wacts', style: { marginTop: '10px' } }, h('button', { class: 'btn primary', onclick: () => answer(true) }, 'Yes, I\'ll help'), h('button', { class: 'btn', onclick: () => answer(false) }, 'No thanks')),
     h('div', { class: 'hint' }, 'Pick one to carry on. You can change your answer any time in Settings.')), { blocking: true });
 }
 async function openSettings() {
