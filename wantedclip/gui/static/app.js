@@ -426,6 +426,18 @@ async function openSettings() {
       toggle('', window.FOCDisguise && window.FOCDisguise.on(), (v) => window.FOCDisguise && window.FOCDisguise.set(v))),
     s.public ? null : row('YouTube channel', 'Connect your channel to upload clips from the app, with their titles, descriptions and tags.', h('button', { class: 'btn small', id: 'yt-settings', onclick: () => { m.close(); openYouTube(); } }, icon('upload', 15), 'Set up')),
     s.public && !s.tools ? null : row('YouTube downloads helper', s.js_runtime ? `Found: ${s.js_runtime}. YouTube downloads can use it.` : 'Not found. YouTube downloads need a small helper program now. Double-click "Update Downloader.bat" in the app folder, or see the README.', tag(!!s.js_runtime, 'Ready', 'Missing')),
+    s.public ? null : (() => {
+      const box = h('div', { class: 'linkrow' });
+      let timer = null;
+      const paint = (f) => {
+        clearTimeout(timer);
+        const btn = h('button', { class: 'btn small' + (f.old ? ' primary' : ''), disabled: f.busy, onclick: async () => { try { paint(await api('POST', '/api/ffmpeg/update', {})); } catch (e) { toast(e.message, true); } } }, f.busy ? 'Working...' : (f.own ? 'Update the video tools' : 'Get newer video tools'));
+        fill(box, h('div', { class: 'hint', style: { margin: 0, flex: 1, overflowWrap: 'anywhere' } }, (f.busy ? f.message : f.error ? f.error : (f.version || 'Not found')) + (f.old && !f.busy ? ' - this is very old: the video editor may fail to export. Press the button.' : '')), f.windows ? btn : null);
+        if (f.busy) timer = setTimeout(() => api('GET', '/api/ffmpeg').then(paint).catch(() => {}), 1500);
+      };
+      api('GET', '/api/ffmpeg').then(paint).catch(() => {});
+      return row('Video tools (ffmpeg)', 'The program that cuts and joins the video. A very old copy on the computer can make the video editor fail. This downloads a free newer one just for WantedClip (about 90 MB) and changes nothing else.', box);
+    })(),
     s.public ? null : row('Check my setup', 'Tries the downloader, the YouTube helper, the internet, a real YouTube link, the disk, your folders and your YouTube login, and says what to fix.', h('button', { class: 'btn small primary', id: 'selfcheck', onclick: () => { m.close(); openSelfCheck(); } }, icon('check', 15), 'Check')),
     s.public ? null : row('Graphics card (faster)', s.gpu ? 'An NVIDIA card was found, so speech recognition can use it.' : 'Optional. With an NVIDIA card, speech recognition is much faster. See Enable GPU.bat.', tag(s.gpu, 'Found', 'Not used')),
     h('div', { style: { marginTop: '16px' } },

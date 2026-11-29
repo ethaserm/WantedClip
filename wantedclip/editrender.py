@@ -416,7 +416,12 @@ def _export_steady(doc, out_path, tmp, ass_name, on_progress, cancel) -> Path:
             ver = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, errors="replace", timeout=10).stdout.splitlines()[0][:60]
         except (OSError, subprocess.SubprocessError, IndexError):
             ver = ""
-        raise ExportError("ffmpeg could not make the video." + (f" ({tail})" if tail else "") + (f" [{ver}]" if ver else ""))
+        try:
+            from .newffmpeg import is_old
+            hint = " Your ffmpeg is very old: open Settings and press \"Get newer video tools\" (it is free), then export again." if is_old(ver) else ""
+        except Exception:  # noqa: BLE001 - only a hint
+            hint = ""
+        raise ExportError("ffmpeg could not make the video." + (f" ({tail})" if tail else "") + (f" [{ver}]" if ver else "") + hint)
     tmp.replace(out_path)
     on_progress(1.0)
     return out_path

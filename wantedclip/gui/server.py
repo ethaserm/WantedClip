@@ -58,6 +58,7 @@ from . import addons, jobs
 from . import radar as radar_mod
 from . import streamerlook as streamerlook_mod
 from . import selfcheck
+from .. import newffmpeg
 from .. import power as power_mod
 from ..keepawake import KeepAwake
 from .. import sfx as sfx_mod
@@ -116,6 +117,7 @@ class App:
         self.edits = Edits(self.store.root)                  # the video editor's edits (your own computer only)
         self.streams = None if public and not tools else streams_mod.StreamWatches(self.store, self.manager)   # stream watches: your own computer only
         self.radar = radar_mod.Radar(self.store, self.streams) if self.streams is not None else None     # looks for big live streams (your own computer only)
+        self.ffmpeg_fetch = newffmpeg.Fetch()                                  # downloads a newer ffmpeg when the computer only has a very old one
         self.stats = None if public else stats_mod.Stats(self.store)        # counts how the app is used, only after you said yes (and only once a form to send to is set up)
         self.streamer = streamerlook_mod.StreamerLook(self.store) if self.streams is not None else None     # looks a streamer up: live now, streamed lately, posted lately
         if self.streams is not None and self.radar is not None:
@@ -1571,6 +1573,15 @@ class Handler(BaseHTTPRequestHandler):
             files[0].write_text(code + "\n", encoding="utf-8")
         self.app._status = None
         self._json({"mark_removed": not wm.active()})
+
+    def h_ffmpeg_get(self, qs):
+        self._local_only()
+        self._json(self.app.ffmpeg_fetch.state())
+
+    def h_ffmpeg_update(self, qs):
+        self._local_only()
+        started = self.app.ffmpeg_fetch.start()
+        self._json({**self.app.ffmpeg_fetch.state(), "started": started}, 202)
 
     def h_stats_get(self, qs):
         self._local_only()
@@ -3194,6 +3205,8 @@ ROUTES = [
     ("GET", re.compile(r"/api/extensions"), Handler.h_extensions),
     ("GET", re.compile(r"/media/x/([a-z0-9_-]{1,40})/([A-Za-z0-9_.-]{1,80})"), Handler.h_extension_file),
     ("POST", re.compile(r"/api/licence"), Handler.h_licence_set),
+    ("GET", re.compile(r"/api/ffmpeg"), Handler.h_ffmpeg_get),
+    ("POST", re.compile(r"/api/ffmpeg/update"), Handler.h_ffmpeg_update),
     ("GET", re.compile(r"/api/stats"), Handler.h_stats_get),
     ("POST", re.compile(r"/api/stats"), Handler.h_stats_set),
     ("POST", re.compile(r"/api/streamer/look"), Handler.h_streamer_look),

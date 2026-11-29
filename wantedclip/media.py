@@ -59,6 +59,12 @@ def use_local_ffmpeg_if_needed() -> Path | None:
     return folder
 
 
+def _own_ffmpeg_first() -> bool:
+    from . import newffmpeg                      # the newer ffmpeg the app downloaded for itself (if any) is used before one that was already on the computer
+    return newffmpeg.use_if_installed()
+
+
+_own_ffmpeg_first()
 LOCAL_FFMPEG = use_local_ffmpeg_if_needed()
 
 
