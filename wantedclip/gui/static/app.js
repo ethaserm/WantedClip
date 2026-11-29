@@ -432,6 +432,47 @@ async function openSettings() {
           p.plan === 'free' ? h('a', { class: 'btn small', href: p.buy_url, target: '_blank', rel: 'noopener' }, 'Subscribe') : h('a', { class: 'btn small', href: p.manage_url, target: '_blank', rel: 'noopener' }, 'Manage'),
           p.has_key ? h('button', { class: 'btn small ghost', onclick: () => send('', 'The key was taken off this computer.') }, 'Remove key') : null));
     })(),
+    s.public || !s.outro ? null : (() => {
+      const o = s.outro, df = o.defaults;
+      const save = async (patch, quiet) => { try { await api('POST', '/api/settings', patch); if (!quiet) toast('Saved. Clips you export from now on get this end card.'); await refreshStatus(); } catch (e) { toast(e.message, true); } };
+      const modeSel = h('select', { 'aria-label': 'End card after every clip' }, [['off', 'No end card'], ['builtin', "The app's own card"], ['custom', 'My own video']].map(([v, t]) => h('option', { value: v }, t)));
+      modeSel.value = o.mode;
+      const field = (label, key, value, dflt, max) => { const i = h('input', { type: 'text', value, maxlength: max, placeholder: dflt, 'aria-label': label }); return [h('div', { class: 'label', style: { marginTop: '10px' } }, label), i]; };
+      const [tl, ti] = field('First line', 'outro_title', o.title, df.title, 60), [nl, ni] = field('The big name', 'outro_name', o.name, df.name, 24), [ll, li] = field('Last line (your link)', 'outro_line', o.line, df.line, 60);
+      const secs = h('input', { type: 'range', min: 2, max: 6, step: 0.5, value: o.seconds, 'aria-label': 'How long the end card stays' });
+      const secsOut = h('span', { class: 'hint', style: { margin: '0 0 0 10px' } }, o.seconds + ' s');
+      const preview = h('img', { alt: 'What the end card looks like', style: { width: '150px', borderRadius: '10px', border: '1px solid var(--border)', display: o.mode === 'builtin' ? 'block' : 'none', marginTop: '10px' } });
+      const showPreview = () => { preview.src = mediaUrl('/api/outro/preview', { title: ti.value, name: ni.value, line: li.value, v: Date.now() }); };
+      if (o.mode === 'builtin') showPreview();
+      const builtin = h('div', { style: { display: o.mode === 'builtin' ? 'block' : 'none' } }, tl, ti, nl, ni, ll, li,
+        h('div', { class: 'label', style: { marginTop: '10px' } }, 'How long it stays'), h('div', { class: 'linkrow' }, secs, secsOut), preview);
+      [ti, ni, li].forEach((el) => el.addEventListener('change', async () => { await save({ outro_title: ti.value, outro_name: ni.value, outro_line: li.value }, true); showPreview(); }));
+      secs.addEventListener('input', () => { secsOut.textContent = secs.value + ' s'; });
+      secs.addEventListener('change', () => save({ outro_seconds: Number(secs.value) }, true));
+      const file = h('input', { type: 'file', accept: o.types.join(','), style: { display: 'none' } });
+      file.addEventListener('change', async () => {
+        const f = file.files[0]; file.value = '';
+        if (!f) return;
+        try {
+          const r = await fetch('/api/outro/file?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'X-Token': TOKEN }, body: f });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(d.error || 'Upload failed (' + r.status + ')');
+          toast(d.trimmed ? 'Added. Only the first 10 seconds are used.' : 'Added. Every clip you export from now on ends with it.');
+          await refreshStatus(); m.close(); openSettings();
+        } catch (e) { toast(e.message, true); }
+      });
+      const custom = h('div', { style: { display: o.mode === 'custom' ? 'block' : 'none', marginTop: '10px' } },
+        o.has_file ? h('div', { class: 'hint', style: { margin: '0 0 8px' } }, 'Using: ' + (o.file_name || 'your video')) : h('div', { class: 'hint', style: { margin: '0 0 8px' } }, 'No video added yet. Choose one (mp4, mov, webm or gif, up to 10 seconds, up to ' + o.limit_mb + ' MB). It is fitted to each clip, filling the picture.'),
+        h('div', { class: 'linkrow' }, h('button', { class: 'btn small primary', onclick: () => file.click() }, o.has_file ? 'Choose another video' : 'Choose a video'),
+          o.has_file ? h('button', { class: 'btn small ghost', onclick: async () => { try { await api('DELETE', '/api/outro/file'); await refreshStatus(); m.close(); openSettings(); } catch (e) { toast(e.message, true); } } }, 'Remove it') : null), file);
+      modeSel.addEventListener('change', async () => {
+        builtin.style.display = modeSel.value === 'builtin' ? 'block' : 'none'; custom.style.display = modeSel.value === 'custom' ? 'block' : 'none'; preview.style.display = modeSel.value === 'builtin' ? 'block' : 'none';
+        if (modeSel.value === 'builtin') showPreview();
+        await save({ outro: modeSel.value });
+      });
+      return row('End card after every clip', 'A short closing scene added after the last word, for example "Want to make clips like this? WantedClip, free, link in bio". Clips get a few seconds longer. Not added to campaign clips.',
+        h('div', {}, modeSel, builtin, custom));
+    })(),
     s.public ? null : (() => {
       const code = h('input', { type: 'text', placeholder: s.mark_removed ? 'The mark is off' : 'The free code', 'aria-label': 'Code to remove the WantedClip mark', autocomplete: 'off', style: { maxWidth: '200px' } });
       const send = async (value, okText) => { try { const r = await api('POST', '/api/licence', { code: value }); await refreshStatus(); code.value = ''; code.placeholder = r.mark_removed ? 'The mark is off' : 'The free code'; toast(okText(r)); } catch (e) { toast(e.message, true); } };

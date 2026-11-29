@@ -166,7 +166,7 @@ def render_clips(video: str, info, words: list[dict], clips: list[Clip], out_dir
                  zoom: str = "off", backdrop: str = "black", grade: str = "off", fade: str = "off",
                  ending: str = "off", end_text: str = "", title_text: str = "", sound: str = "keep",
                  sfx: list | None = None, layout: dict | None = None, mark_text: str | None = None, mark_pos: str = "top-right", overlay: dict | None = None,
-                 duck: str = "off") -> list[dict]:
+                 duck: str = "off", outro: dict | None = None) -> list[dict]:
     """Render the chosen clips (default: all). Returns [{"index", "file", "layout", "removed"}, ...].
 
     progress(stage, fraction, message) is called with stage 'render' (fraction over all chosen clips).
@@ -205,6 +205,9 @@ def render_clips(video: str, info, words: list[dict], clips: list[Clip], out_dir
             video, info, c, words, file, work, opts, detector, name, log,
             on_progress=lambda f, k=k: _emit(progress, "render", (k + f) / len(chosen),
                                              f"Exporting clip {k + 1} of {len(chosen)}"))
+        if outro:                                                           # the end card goes after the last word (see outro.py)
+            from . import outro as outro_mod
+            outro_mod.attach(file, outro, work, log)
         log(f"  done ({rendered.mode} layout)")
         results.append({"index": i, "file": file.name, "layout": rendered.mode, "removed": rendered.removed})
     return results

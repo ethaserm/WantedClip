@@ -60,6 +60,7 @@ from . import streamerlook as streamerlook_mod
 from . import selfcheck
 from .. import newffmpeg
 from .. import licence as licence_mod
+from .. import outro as outro_mod
 from .. import power as power_mod
 from ..keepawake import KeepAwake
 from .. import sfx as sfx_mod
@@ -204,10 +205,19 @@ class App:
             "chat_helper": importlib.util.find_spec("chat_downloader") is not None,
             "promo": promo.public(self.store.settings()), "mark_removed": False if self.public else not self._mark_on(),
             "plan": None if self.public else licence_mod.plan(),
+            "outro": None if self.public else self.outro_public(),
             "stats": self.stats.state() if self.stats is not None else {"configured": False, "choice": None, "name": "", "ask": False},
         }
         self._status = (time.time(), data)
         return data
+
+    def outro_public(self) -> dict:
+        s = self.store.settings()
+        has_file = bool(s.get("outro_file")) and (self.store.brand_dir / str(s.get("outro_file"))).is_file()
+        return {"mode": s.get("outro") if s.get("outro") in outro_mod.MODES else "off", "title": s.get("outro_title") or "", "name": s.get("outro_name") or "", "line": s.get("outro_line") or "",
+                "seconds": outro_mod.clean_seconds(s.get("outro_seconds")), "has_file": has_file, "file_name": s.get("outro_file_name") or "", "rev": s.get("outro_rev") or 0,
+                "defaults": {"title": outro_mod.DEFAULT_TITLE, "name": outro_mod.DEFAULT_NAME, "line": outro_mod.DEFAULT_LINE}, "limit_mb": overlay.MAX_BYTES // (1024 * 1024),
+                "types": list(outro_mod.VIDEO_TYPES)}
 
     @staticmethod
     def _mark_on() -> bool:
@@ -259,7 +269,7 @@ class App:
         for c in p.get("clips", []):
             c = dict(c)
             camp = campaigns.effective(c, exp, items)
-            c["stale"] = bool(c.get("render") == "done" and c.get("rendered_with") != render_signature(c, exp, brand, screen_title(exp, p.get("title", ""), c), mark, camp))
+            c["stale"] = bool(c.get("render") == "done" and c.get("rendered_with") != render_signature(c, exp, brand, screen_title(exp, p.get("title", ""), c), mark, camp, None if camp else outro_mod.signature(outro_mod.config(self.store.settings(), self.store.brand_dir), self.store.settings())))
             if p.get("edit"):
                 c["stale"] = False                                          # made in the video editor: there is no original to export it from again
             c.pop("rendered_with", None)
@@ -766,7 +776,7 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(body.get("options"), dict):           # the start screen's choices: remembered the moment they change
             kept = {**self.app.store.settings(), **patch}
             s = clean_options(body["options"], kept)
-            own = ("groq_key", "update_token", "update_auto", "export_folder", "export_subfolder", "export_day_start", "cookies_browser", "autoclip_folder", "autoclip_keep", "ignore_certs", "remote_access", "remote_pw", "watermark_text", "watermark_pos")      # the Settings window's own boxes
+            own = ("groq_key", "update_token", "update_auto", "export_folder", "export_subfolder", "export_day_start", "cookies_browser", "autoclip_folder", "autoclip_keep", "ignore_certs", "remote_access", "remote_pw", "watermark_text", "watermark_pos", "outro", "outro_title", "outro_name", "outro_line", "outro_seconds", "outro_file", "outro_rev", "outro_file_name")      # the Settings window's own boxes
             patch.update({k: v for k, v in s.items() if k in DEFAULTS and k not in own})
         now = self.app.store.settings()
         if patch.get("export_subfolder", now.get("export_subfolder")) == "day" and not patch.get("export_day_start", now.get("export_day_start")):
@@ -793,6 +803,14 @@ class Handler(BaseHTTPRequestHandler):
                 patch["watermark_text"] = watermark.clean_text(body["watermark_text"])
             if watermark.clean_pos(body.get("watermark_pos")):
                 patch["watermark_pos"] = watermark.clean_pos(body["watermark_pos"])
+        if any(k in body for k in ("outro", "outro_title", "outro_name", "outro_line", "outro_seconds")):      # the end card after every clip (see outro.py)
+            if body.get("outro") in outro_mod.MODES:
+                patch["outro"] = body["outro"]
+            for key, limit in (("outro_title", 60), ("outro_name", 24), ("outro_line", 60)):
+                if key in body:
+                    patch[key] = outro_mod.clean_text(body[key], limit)          # empty = the app's own words
+            if "outro_seconds" in body:
+                patch["outro_seconds"] = outro_mod.clean_seconds(body["outro_seconds"])
         if "remote_access" in body or "remote_password" in body:       # open the app from your phone and other devices (needs a restart)
             if self.app.public:
                 raise ApiError(501, "This is only for the app on your own computer.")
@@ -1575,6 +1593,85 @@ class Handler(BaseHTTPRequestHandler):
             files[0].write_text(code + "\n", encoding="utf-8")
         self.app._status = None
         self._json({"mark_removed": not wm.active()})
+
+    def h_outro_file_post(self, qs):
+        """Your own end card: a video or gif of up to 10 seconds. It is kept as it is and fitted to each clip when the clip is exported."""
+        self._local_only()
+        name = re.sub(r"[^\w.\- ]+", "_", (qs.get("name") or ["end-card"])[0])[-100:] or "end-card"
+        ext = Path(name).suffix.lower()
+        if ext not in outro_mod.VIDEO_TYPES:
+            raise ApiError(400, "Use a video or gif (mp4, mov, webm, gif).")
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            raise ApiError(400, "Empty upload.")
+        if length > overlay.MAX_BYTES:
+            self.close_connection = True
+            raise ApiError(413, f"That file is too big for an end card (the limit is {overlay.MAX_BYTES // (1024 * 1024)} MB).")
+        store = self.app.store
+        store.brand_dir.mkdir(parents=True, exist_ok=True)
+        rev = int(time.time() * 1000)
+        dest = store.brand_dir / f"outro_{rev}{ext}"
+        left = length
+        with open(dest, "wb") as fh:
+            while left > 0:
+                chunk = self.rfile.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                fh.write(chunk)
+                left -= len(chunk)
+        if left > 0:
+            dest.unlink(missing_ok=True)
+            raise ApiError(400, "The upload was cut off. Try again.")
+        try:
+            info = probe(str(dest))
+            if info.duration <= 0.2:
+                raise ValueError("That has no length the app can read.")
+        except (RuntimeError, ValueError, OSError) as e:
+            dest.unlink(missing_ok=True)
+            raise ApiError(400, "That doesn't look like a video or gif the app can read.") from e
+        old = str(store.settings().get("outro_file") or "")
+        store.save_settings({"outro_file": dest.name, "outro_rev": rev, "outro_file_name": name, "outro": "custom"})
+        if old and old != dest.name:
+            (store.brand_dir / old).unlink(missing_ok=True)
+        self.app._status = None
+        self._json({**self.app.outro_public(), "seconds_of_file": round(info.duration, 1), "trimmed": info.duration > outro_mod.CUSTOM_MAX}, 201)
+
+    def h_outro_file_get(self, qs):
+        self._local_only()
+        name = str(self.app.store.settings().get("outro_file") or "")
+        f = self.app.store.brand_dir / name if name else None
+        if not f or not f.is_file():
+            raise ApiError(404, "No end card file.")
+        self._send_file(f, cache="no-store")
+
+    def h_outro_file_delete(self, qs):
+        self._local_only()
+        store = self.app.store
+        old = str(store.settings().get("outro_file") or "")
+        patch = {"outro_file": "", "outro_file_name": "", "outro_rev": int(time.time() * 1000)}
+        if store.settings().get("outro") == "custom":
+            patch["outro"] = "builtin"
+        store.save_settings(patch)
+        if old:
+            (store.brand_dir / old).unlink(missing_ok=True)
+        self.app._status = None
+        self._json(self.app.outro_public())
+
+    def h_outro_preview(self, qs):
+        """A picture of the end card the app draws, with the words as they are now (the page sends them, so the picture follows the boxes while you type)."""
+        self._local_only()
+        s = self.app.store.settings()
+        def pick(key, limit, default):
+            return outro_mod.clean_text((qs.get(key) or [s.get(f"outro_{key}") or ""])[0], limit) or default
+        cfg = {"mode": "builtin", "title": pick("title", 60, outro_mod.DEFAULT_TITLE), "name": pick("name", 24, outro_mod.DEFAULT_NAME), "line": pick("line", 60, outro_mod.DEFAULT_LINE), "seconds": 3.0}
+        work = Path(tempfile.mkdtemp(prefix="wc_outro_"))
+        try:
+            jpg = outro_mod.preview_jpg((540, 960), cfg, work)
+        except RuntimeError as e:
+            raise ApiError(501, "This computer's ffmpeg can't draw the preview.") from e
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        self._send(200, jpg, "image/jpeg")
 
     def h_plan_get(self, qs):
         self._local_only()
@@ -3227,6 +3324,10 @@ ROUTES = [
     ("GET", re.compile(r"/api/extensions"), Handler.h_extensions),
     ("GET", re.compile(r"/media/x/([a-z0-9_-]{1,40})/([A-Za-z0-9_.-]{1,80})"), Handler.h_extension_file),
     ("POST", re.compile(r"/api/licence"), Handler.h_licence_set),
+    ("POST", re.compile(r"/api/outro/file"), Handler.h_outro_file_post),
+    ("GET", re.compile(r"/api/outro/file"), Handler.h_outro_file_get),
+    ("DELETE", re.compile(r"/api/outro/file"), Handler.h_outro_file_delete),
+    ("GET", re.compile(r"/api/outro/preview"), Handler.h_outro_preview),
     ("GET", re.compile(r"/api/plan"), Handler.h_plan_get),
     ("POST", re.compile(r"/api/plan"), Handler.h_plan_set),
     ("GET", re.compile(r"/api/ffmpeg"), Handler.h_ffmpeg_get),

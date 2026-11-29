@@ -25,6 +25,7 @@ DEFAULTS = {
     "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "grade": "off", "fade": "off", "ending": "loop", "sound": "keep", "auto_music": "auto", "title_mode": "video", "end_text": "", "normalize": False, "music": False, "music_track": "", "music_volume": 20, "cookies_browser": "", "export_folder": "", "export_subfolder": "", "export_day_start": "", "pick": "auto",
     "autoclip_folder": "", "autoclip_keep": 8, "ignore_certs": False, "credit_line": True, "music_duck": "strong",
     "remote_access": False, "remote_pw": "", "watermark_text": "", "watermark_pos": "top-right",
+    "outro": "off", "outro_title": "", "outro_name": "", "outro_line": "", "outro_seconds": 3.0, "outro_file": "", "outro_rev": 0, "outro_file_name": "",
     "stream_format": {"reframe": "facecam", "title_mode": "hook", "backdrop": "blur"},
     "groq_key": "", "update_token": "", "update_auto": True,
 }
@@ -127,7 +128,7 @@ def clip_song(brand: dict | None, export: dict | None, clip: dict | None) -> dic
     return pick_song(brand, export) if (export or {}).get("music") else None
 
 
-def render_signature(clip: dict, export: dict, brand: dict | None = None, title_text: str = "", mark: tuple | None = None, campaign: dict | None = None) -> dict:
+def render_signature(clip: dict, export: dict, brand: dict | None = None, title_text: str = "", mark: tuple | None = None, campaign: dict | None = None, outro=None) -> dict:
     """What a rendered file was made from. If this changes, the clip needs re-exporting.
 
     Newer options only appear when they differ from the default, so clips exported by an older
@@ -141,6 +142,8 @@ def render_signature(clip: dict, export: dict, brand: dict | None = None, title_
         sig["format"] = export["format"]
     if title_text and export.get("hook"):
         sig["video_title"] = title_text
+    if outro:                                                         # an end card changes the video (see outro.py)
+        sig["outro"] = outro
     if (export.get("tighten") or "off") != "off":
         sig["tighten"] = export["tighten"]
     if (export.get("backdrop") or "black") != "black":

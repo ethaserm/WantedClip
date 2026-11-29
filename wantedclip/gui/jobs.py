@@ -19,6 +19,7 @@ from .. import campaigns, notes
 from ..posttext import write_post_text_with_fallbacks, rule_based_post, write_post_text
 from ..titles import clip_text, polish_text, video_label
 from .. import moments
+from .. import outro as outro_mod
 from ..media import make_thumb, probe
 from ..transcript_edit import merge_override
 from ..pipeline import Cancelled
@@ -747,7 +748,8 @@ class Manager:
                     ending=exp.get("ending", "off"), end_text=exp.get("end_text", ""),
                     title_text=screen_title(exp, p.get("title", ""), mine), sound=exp.get("sound", "keep"), sfx=effects or None,
                     layout={**(exp.get("layout") or {}), **(mine.get("framing") or {})} or None, mark_text=self.store.settings().get("watermark_text") or None,
-                    mark_pos=self.store.settings().get("watermark_pos") or "top-right", overlay=clip_overlay, duck=exp.get("music_duck", "strong"))[0]
+                    mark_pos=self.store.settings().get("watermark_pos") or "top-right", overlay=clip_overlay, duck=exp.get("music_duck", "strong"),
+                    outro=None if camp else outro_mod.config(self.store.settings(), self.store.brand_dir))[0]
             except Cancelled:
                 raise
             except (Exception, SystemExit) as e:  # noqa: BLE001 - one bad clip shouldn't stop the rest
@@ -762,7 +764,8 @@ class Manager:
                 old_file = c.get("file")
                 c.update(render="done", pct=1.0, file=res["file"], layout=res["layout"], error="",
                          tightened=res.get("removed", 0), recipe=notes.recipe_of(c, q["export"]),
-                         rendered_with=render_signature(c, q["export"], brand, screen_title(q["export"], q.get("title", ""), c), self._mark(), camp))
+                         rendered_with=render_signature(c, q["export"], brand, screen_title(q["export"], q.get("title", ""), c), self._mark(), camp,
+                                                        None if camp else outro_mod.signature(outro_mod.config(self.store.settings(), self.store.brand_dir), self.store.settings())))
                 if old_file and old_file != res["file"]:
                     try:
                         (out / old_file).unlink()
