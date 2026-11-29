@@ -282,3 +282,72 @@ def test_when_plan_b_fails_too_plan_c_is_used(tmp_path, monkeypatch):
     out = tmp_path / "o.mp4"
     editrender.export(doc, out, lambda f: None)
     assert out.is_file() and calls == [1, 1, 0] and level(out, 440, 0.5, 3.5) > 0.05
+
+
+def _doc_with_a_picture(tmp_path):
+    import cv2
+    doc = silent_doc(tmp_path, seconds=4)
+    img = np.zeros((100, 100, 4), np.uint8)
+    img[:, :] = (0, 0, 255, 255)                                                                         # a solid red square
+    png = tmp_path / "m000009_img.png"
+    cv2.imwrite(str(png), img)
+    doc["media"]["m000009"] = editdoc.media_entry("m000009", "red", png, owned=True, duration=0, width=100, height=100, fps=0, audio=False, kind="image")
+    doc["overlays"] = [{"id": "o000001", "kind": "image", "media": "m000009", "start": 0, "end": 4, "x": 50, "y": 50, "size": 50, "rot": 0, "opacity": 100, "anim": "none"}]
+    return doc
+
+
+def _red_in_the_middle(path):
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1", "-i", str(path), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-vf", "scale=90:160", "-"], capture_output=True, check=True).stdout
+    frame = np.frombuffer(raw, np.uint8).reshape(160, 90, 3)
+    return float(frame[80, 45, 0])                                                                       # the red channel in the middle
+
+
+@needs_ffmpeg
+def test_a_picture_is_read_inside_the_graph_when_ffmpeg_cannot_take_it_as_an_input(tmp_path, monkeypatch):
+    doc = _doc_with_a_picture(tmp_path)
+    real, tried = editrender._export_steady, []
+
+    def old_ffmpeg(d, *a, **k):
+        tried.append(d.get("_pictures"))
+        if d.get("_pictures") != "movie" and d.get("overlays"):
+            raise editrender.ExportError("ffmpeg could not make the video. (Error reinitializing filters! stream #1:0 [that is the file m000009_img.png])")
+        return real(d, *a, **k)
+    monkeypatch.setattr(editrender, "_export_steady", old_ffmpeg)
+    out, notes = tmp_path / "o.mp4", []
+    editrender.export(doc, out, lambda f: None, notes=notes)
+    assert tried == [None, "movie"] and notes == [] and _red_in_the_middle(out) > 200                    # the picture is there
+    assert not list(tmp_path.glob("wc_pic_*"))                                                           # and the copies are cleaned up
+
+
+@needs_ffmpeg
+def test_when_even_that_fails_the_pictures_are_left_out_and_the_video_is_still_made(tmp_path, monkeypatch):
+    doc = _doc_with_a_picture(tmp_path)
+    real = editrender._export_steady
+
+    def very_old(d, *a, **k):
+        if any(o.get("kind") == "image" for o in d.get("overlays") or []):
+            raise editrender.ExportError("ffmpeg could not make the video. (Error reinitializing filters! stream #1:0 [that is the file m000009_img.png])")
+        return real(d, *a, **k)
+    monkeypatch.setattr(editrender, "_export_steady", very_old)
+    out, notes = tmp_path / "o.mp4", []
+    editrender.export(doc, out, lambda f: None, notes=notes)
+    assert out.is_file() and probe(str(out)).has_audio and len(notes) == 1 and "too old" in notes[0] and _red_in_the_middle(out) < 50
+
+
+@needs_ffmpeg
+def test_an_old_ffmpeg_that_fails_at_every_extra_input_still_gets_the_picture_and_the_sound(tmp_path, monkeypatch):
+    doc = _doc_with_a_picture(tmp_path)
+    doc["audio"] = [{"id": "a000001", "kind": "music", "media": "m000002", "start": 0, "in": 0, "out": 4, "volume": 1.0, "fade_in": 0, "fade_out": 0, "duck": False}]
+    real = editrender._export_steady
+
+    def old_ffmpeg(d, *a, **k):
+        if d.get("audio"):
+            raise editrender.ExportError("ffmpeg could not make the video. (Error reinitializing filters! stream #2:0 [that is the file wc_steady_m000002.wav])")
+        if d.get("_pictures") != "movie" and d.get("overlays"):
+            raise editrender.ExportError("ffmpeg could not make the video. (Error reinitializing filters! stream #1:0 [that is the file m000009_img.png])")
+        return real(d, *a, **k)
+    monkeypatch.setattr(editrender, "_export_steady", old_ffmpeg)
+    out, notes = tmp_path / "o.mp4", []
+    editrender.export(doc, out, lambda f: None, notes=notes)
+    assert notes == [] and _red_in_the_middle(out) > 200 and level(out, 440, 0.5, 3.5) > 0.05
+    assert not list(tmp_path.glob("wc_pic_*")) and not list(tmp_path.glob("*.nosounds*"))

@@ -123,7 +123,7 @@ def _pop(start: float) -> str:
             f"if(lt(t,{start + 0.32:.3f}),1.15-0.15*(t-{start + 0.18:.3f})/0.14,1)))")
 
 
-def _picture_filters(n: int, k: int, o: dict, size: tuple[int, int], prev: str) -> tuple[list[str], str]:
+def _picture_filters(n: int | str, k: int, o: dict, size: tuple[int, int], prev: str) -> tuple[list[str], str]:
     """The filters that put picture overlay `o` (input n) on the video called [prev]: (the filters, the name of the result)."""
     w, h = size
     base = max(2, int(round(w * float(o["size"]) / 100.0 / 2)) * 2)
@@ -141,7 +141,7 @@ def _picture_filters(n: int, k: int, o: dict, size: tuple[int, int], prev: str) 
         steps.append(f"fade=t=in:st={s:.3f}:d={editoverlay.FADE}:alpha=1,fade=t=out:st={max(s, e - editoverlay.FADE):.3f}:d={editoverlay.FADE}:alpha=1")
     rise = f"+if(lt(t,{s + editoverlay.ARRIVE:.3f}),(1-(t-{s:.3f})/{editoverlay.ARRIVE})*{h * 0.04:.1f},0)" if anim == "slide" else ""
     out = f"v{k}o"
-    return ([f"[{n}:v]" + ",".join(steps) + f"[p{k}]",
+    return ([(f"[{n}:v]" if isinstance(n, int) else f"[{n}]") + ",".join(steps) + f"[p{k}]",
              f"[{prev}][p{k}]overlay=x='{w * float(o['x']) / 100.0:.1f}-w/2':y='{h * float(o['y']) / 100.0:.1f}-h/2{rise}':enable='between(t,{s:.3f},{e:.3f})':eof_action=pass:format=auto[{out}]"],
             out)
 
@@ -213,7 +213,12 @@ def build(doc: dict, out_path, ass_name: str | list | None = None) -> tuple[list
     parts.append(f"{joined}concat=n={len(pieces)}:v=1:a=1[{label}][a]")
     for k, o in enumerate(pictures):
         n = len(pieces) + k
-        cmd += ["-loop", "1", "-framerate", str(FPS), "-t", f"{total:.3f}", "-i", str(Path(doc["media"][o["media"]]["path"]).resolve())]
+        path = Path(doc["media"][o["media"]]["path"])
+        if doc.get("_pictures") == "movie" and path.name.startswith(PIC):         # the picture is read inside the filter graph (ffmpeg runs in its folder), not as an input
+            parts.append(f"movie='{path.name}':loop=0,setpts=N/({FPS}*TB),fps={FPS}[im{k}]")
+            n = f"im{k}"
+        else:
+            cmd += ["-loop", "1", "-framerate", str(FPS), "-t", f"{total:.3f}", "-i", str(path.resolve())]
         filters, label = _picture_filters(n, k, o, size, label)
         parts += filters
     if label != "v":
@@ -262,12 +267,13 @@ def export(doc: dict, out_path, on_progress=lambda f: None, cancel: threading.Ev
     for name, body in texts:
         (out_path.parent / name).write_text(body, encoding="utf-8")
     try:
-        return _export(doc, out_path, tmp, [name for name, _ in texts], on_progress, cancel)
+        return _export(doc, out_path, tmp, [name for name, _ in texts], on_progress, cancel, notes)
     finally:
         for name in ("captions.ass", "overlay.ass"):
             (out_path.parent / name).unlink(missing_ok=True)
 
 
+PIC = "wc_pic_"                                                            # the start of the names of picture copies made next to the video for plan P
 STEADY = "wc_steady_"                                                      # the start of the names of the plain sound files made for an export
 
 
@@ -351,24 +357,67 @@ def _export_in_steps(doc: dict, folder: Path, out_path: Path, tmp: Path, ass_nam
         plain.unlink(missing_ok=True)
 
 
-def _export(doc, out_path, tmp, ass_name, on_progress, cancel) -> Path:
+def _picture_copies(doc: dict, folder: Path):
+    """For an ffmpeg that cannot take a picture as an input (old ones stop with "Failed to inject frame"): the pictures are copied next to the video being made so the
+    filter graph can read them itself. Returns (the doc that does this, the copies to delete afterwards)."""
+    media, made = dict(doc["media"]), []
+    for o in doc.get("overlays") or []:
+        m = media.get(o.get("media")) if o.get("kind") == "image" else None
+        if m and kind_of(m) == "image" and Path(m["path"]).is_file() and not Path(m["path"]).name.startswith(PIC):
+            dest = folder / f"{PIC}{m['id']}.png"
+            shutil.copyfile(m["path"], dest)
+            made.append(dest)
+            media[m["id"]] = {**m, "path": str(dest)}
+    return {**doc, "media": media, "_pictures": "movie"}, made
+
+
+def _without_pictures(doc: dict) -> dict:
+    return {**doc, "overlays": [o for o in doc.get("overlays") or [] if o.get("kind") != "image"]}
+
+
+def _with_sound_plans(doc, steady: Path, out_path, tmp, ass_name, on_progress, cancel) -> Path:
+    """The export, and when ffmpeg stops with "Error reinitializing filters" because of the extra sounds: plan B (all sounds mixed into one first), then plan C (three jobs)."""
+    try:
+        return _export_steady(doc, out_path, tmp, ass_name, on_progress, cancel)
+    except ExportError as e:
+        if "reinitializing filters" not in str(e) or not doc.get("audio"):
+            raise
+        plan_b = _premixed(doc, steady)                                           # some ffmpeg versions only manage the sounds one at a time
+        if plan_b is not None:
+            try:
+                return _export_steady(plan_b, out_path, tmp, ass_name, on_progress, cancel)
+            except ExportError as e2:
+                if "reinitializing filters" not in str(e2):
+                    raise
+        return _export_in_steps(doc, steady, out_path, tmp, ass_name, on_progress, cancel)      # an old ffmpeg: the video, the sound and the joining are three small jobs
+
+
+def _a_picture_failed(e: ExportError) -> bool:
+    return "reinitializing filters" in str(e) and bool(re.search(r"\.(png|jpe?g|webp)\]", str(e)))
+
+
+def _export(doc, out_path, tmp, ass_name, on_progress, cancel, notes=None) -> Path:
     steady = Path(tempfile.mkdtemp(prefix="wc_sounds_"))
+    copies: list[Path] = []
     try:
         steadied = _steady_sounds(doc, steady)
         try:
-            return _export_steady(steadied, out_path, tmp, ass_name, on_progress, cancel)
+            return _with_sound_plans(steadied, steady, out_path, tmp, ass_name, on_progress, cancel)
         except ExportError as e:
-            if "reinitializing filters" not in str(e) or not steadied.get("audio"):
+            if not _a_picture_failed(e):
                 raise
-            plan_b = _premixed(steadied, steady)                                      # some ffmpeg versions only manage the sounds one at a time
-            if plan_b is not None:
-                try:
-                    return _export_steady(plan_b, out_path, tmp, ass_name, on_progress, cancel)
-                except ExportError as e2:
-                    if "reinitializing filters" not in str(e2):
-                        raise
-            return _export_in_steps(steadied, steady, out_path, tmp, ass_name, on_progress, cancel)      # an old ffmpeg: the video, the sound and the joining are three small jobs
+        try:                                                                        # plan P: the pictures are read inside the filter graph
+            in_graph, copies = _picture_copies(steadied, Path(out_path).parent)
+            return _with_sound_plans(in_graph, steady, out_path, tmp, ass_name, on_progress, cancel)
+        except ExportError as e:
+            if "reinitializing filters" not in str(e):
+                raise
+        if notes is not None:
+            notes.append("This copy of ffmpeg is too old to put pictures and stickers on the video, so they were left out. Press \"Get newer video tools\" in Settings and export again to have them.")
+        return _with_sound_plans(_without_pictures(steadied), steady, out_path, tmp, ass_name, on_progress, cancel)
     finally:
+        for f in copies:
+            f.unlink(missing_ok=True)
         shutil.rmtree(steady, ignore_errors=True)
 
 
