@@ -3584,6 +3584,69 @@ function soundsView() {
     say(added ? `Added ${added} sound${added === 1 ? '' : 's'}.` + (problems.length ? ' Not added: ' + problems.join(' ') : '') : problems.join(' '), problems.length && !added ? 'bad' : 'done');
   };
   file.addEventListener('change', () => { const files = [...file.files]; file.value = ''; take(files); });
+  /* one long recording with many sounds: cut at the quiet gaps, then choose which pieces to keep */
+  const splitBox = h('div');
+  let split = null, splitAudio = null, splitStop = null;
+  const stopSplitAudio = () => { if (splitAudio) { splitAudio.pause(); splitAudio.ontimeupdate = null; splitAudio = null; } root.querySelectorAll('.splitplay.on').forEach((b) => b.classList.remove('on')); };
+  const fmtSec = (v) => (Math.round(v * 10) / 10).toFixed(1);
+  const playPiece = (p, btn) => {
+    const same = splitAudio && btn.classList.contains('on'); stopSplitAudio();
+    if (same) return;
+    splitAudio = new Audio(mediaUrl('/media/sfxpending/' + split.id)); btn.classList.add('on');
+    splitAudio.addEventListener('loadedmetadata', () => { splitAudio.currentTime = p.start; splitAudio.play().catch(() => stopSplitAudio()); }, { once: true });
+    splitAudio.ontimeupdate = () => { if (splitAudio && splitAudio.currentTime >= p.end) stopSplitAudio(); };
+  };
+  const closeSplit = async (cancel) => {
+    stopSplitAudio();
+    const id = split && split.id; split = null; renderSplit();
+    if (cancel && id) api('POST', '/api/sfx/split/cancel', { id }).catch(() => {});
+  };
+  const openSplit = (d) => { split = { ...d, pieces: d.pieces.map((p) => ({ ...p, keep: true, name: '' })) }; renderSplit(); splitBox.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  const redetect = async (level) => {
+    try { const d = await api('POST', '/api/sfx/split/detect', { id: split.id, level }); stopSplitAudio(); openSplit(d); } catch (e) { toast(e.message, true); }
+  };
+  function renderSplit() {
+    if (!split) { fill(splitBox, null); return; }
+    const num = (value, onChange) => { const i = h('input', { type: 'number', step: '0.1', min: '0', value: fmtSec(value), style: { width: '78px' } }); i.addEventListener('change', () => onChange(Math.max(0, Number(i.value) || 0))); return i; };
+    const level = h('select', { 'aria-label': 'How readily the recording is cut' }, [['fewer', 'Fewer, longer pieces'], ['normal', 'Normal'], ['more', 'More, shorter pieces']].map(([v, t]) => h('option', { value: v }, t)));
+    level.value = split.level; level.addEventListener('change', () => { if (!split.pieces.some((p) => p.name) || confirm('Your names for these pieces are lost when it is cut again. Go on?')) redetect(level.value); else level.value = split.level; });
+    const base = split.title.replace(/[^\w ]+/g, ' ').trim().slice(0, 24) || 'sound';
+    const countEl = h('span'), addBtn = h('button', { class: 'btn primary', onclick: save });
+    const sync = () => { const n = split.pieces.filter((p) => p.keep).length; countEl.textContent = n; addBtn.disabled = !n; };
+    const rows = split.pieces.map((p, i) => {
+      const keep = h('input', { type: 'checkbox', checked: p.keep, 'aria-label': 'Keep sound ' + (i + 1) }); keep.addEventListener('change', () => { p.keep = keep.checked; sync(); });
+      const play = h('button', { class: 'btn icon small splitplay', title: 'Listen', 'aria-label': 'Listen to sound ' + (i + 1), onclick: () => playPiece(p, play) }, icon('play', 14));
+      const name = h('input', { type: 'text', placeholder: `${base} ${String(i + 1).padStart(2, '0')}`, maxlength: 60, 'aria-label': 'Name of sound ' + (i + 1) }); name.addEventListener('input', () => { p.name = name.value; });
+      return h('div', { class: 'sfrow splitrow' }, keep, play, name, num(p.start, (v) => { p.start = v; }), h('span', { class: 'hint', style: { margin: 0 } }, 'to'), num(p.end, (v) => { p.end = v; }));
+    });
+    async function save() {
+      const chosen = split.pieces.filter((p) => p.keep).map((p) => ({ start: p.start, end: p.end, name: p.name }));
+      if (!chosen.length) return;
+      addBtn.disabled = true; say(`Cutting ${chosen.length} sounds...`, 'busy', 1);
+      try {
+        const d = await api('POST', '/api/sfx/split/save', { id: split.id, pieces: chosen });
+        info = { library: d.library, custom: d.custom }; stopSplitAudio(); split = null; renderSplit(); paint();
+        say(`Added ${d.added.length} sound${d.added.length === 1 ? '' : 's'} to My sounds.` + (d.problems.length ? ' ' + d.problems.join(' ') : ''), 'done');
+      } catch (e) { say(e.message, 'bad'); addBtn.disabled = false; }
+    }
+    addBtn.append('Add ', countEl, ' sounds'); sync();
+    fill(splitBox, h('div', { class: 'card sfcard' },
+      h('h3', { class: 'cardh' }, `Found ${split.pieces.length} sound${split.pieces.length === 1 ? '' : 's'} in "${split.title}"`),
+      h('div', { class: 'hint' }, `The recording is ${Math.floor(split.seconds / 60)}:${String(Math.round(split.seconds % 60)).padStart(2, '0')} long and was cut where it goes quiet. Press play to hear each piece, untick the ones you do not want, and fix the start and end (in seconds) if a piece is cut badly. A sound can be at most ${split.max} seconds.`),
+      h('div', { class: 'linkrow', style: { margin: '10px 0' } }, level),
+      split.pieces.length ? rows : h('div', { class: 'hint warn' }, 'No gaps were found, so it is one long sound. Try "More, shorter pieces", or use Add sounds for a short file.'),
+      h('div', { class: 'linkrow', style: { marginTop: '12px' } }, addBtn, h('button', { class: 'btn ghost', onclick: () => closeSplit(true) }, 'Cancel'))));
+  }
+  const startSplit = async (promise, label) => {
+    say(`${label} (a minute for a long video)...`, 'busy', 1);
+    try { const d = await promise; say('', 'idle'); openSplit(d); } catch (e) { say(e.message, 'bad'); }
+  };
+  const splitFile = h('input', { type: 'file', accept: '.mp3,.m4a,.aac,.wav,.ogg,.flac,.opus,.mp4,.mkv,.mov,.webm', style: { display: 'none' } });
+  splitFile.addEventListener('change', () => {
+    const f = splitFile.files[0]; splitFile.value = '';
+    if (!f) return;
+    startSplit(fetch('/api/sfx/split/file?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'X-Token': TOKEN }, body: f }).then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Upload failed (' + r.status + ')'); return d; }), `Listening to ${f.name}`);
+  });
   const MEME_SEARCHES = ['vine boom', 'bruh', 'sad violin meme', 'oh no no no', 'sheesh', 'emotional damage', 'anime wow', 'taco bell bong', 'sus', 'fahhh'];
   const yt = (() => {
     const input = h('input', { type: 'text', placeholder: 'A meme sound to look for, or paste a YouTube link', 'aria-label': 'Look for a sound effect on YouTube' });
@@ -3603,7 +3666,8 @@ function soundsView() {
         fill(results, r.results.length ? r.results.map((x) => h('div', { class: 'sfrow' },
           h('div', { class: 'sfinfo' }, h('b', {}, x.title), h('small', {}, [x.channel, x.seconds ? fmtDur(x.seconds) : ''].filter(Boolean).join(' · '))),
           h('a', { class: 'btn small ghost', href: x.url, target: '_blank', rel: 'noopener', title: 'Listen to it on YouTube first' }, 'Listen'),
-          h('button', { class: 'btn small primary', onclick: () => addLink(x.url, x.title) }, 'Add')))
+          h('button', { class: 'btn small', title: 'For a video with many sounds in it (like "top 20 meme sounds"): find each sound and choose which to keep', onclick: () => startSplit(api('POST', '/api/sfx/split/link', { url: x.url }), `Getting "${x.title}"`) }, 'Split into sounds'),
+          h('button', { class: 'btn small primary', title: 'Keep the first 12 seconds as one sound', onclick: () => addLink(x.url, x.title) }, 'Add')))
           : h('div', { class: 'hint' }, 'Nothing found. Try other words.'));
       } catch (e) { fill(results, h('div', { class: 'hint warn' }, e.message)); }
     };
@@ -3642,13 +3706,14 @@ function soundsView() {
   search.addEventListener('input', () => { filter = search.value.trim().toLowerCase(); paint(); });
   root.append(
     h('div', { class: 'dash-head' }, h('div', {}, h('h1', {}, 'Sound effects'), h('p', { class: 'hint' }, 'Add as many as you like: drop sound files (or short videos, their sound is taken out) on this page, or find meme sounds online. Use them on a clip (open the clip, Sound effects) or in the video editor (Sounds).')),
-      h('button', { class: 'btn primary', onclick: () => file.click() }, icon('upload', 16), 'Add sounds'), file),
-    status, yt, h('div', { style: { margin: '18px 0 4px' } }, search),
+      h('div', { class: 'linkrow' }, h('button', { class: 'btn', title: 'A long recording with many sounds (like a "top 20 meme sounds" video file): it is cut into separate sounds', onclick: () => splitFile.click() }, 'Split a long file'),
+        h('button', { class: 'btn primary', onclick: () => file.click() }, icon('upload', 16), 'Add sounds')), file, splitFile),
+    status, splitBox, yt, h('div', { style: { margin: '18px 0 4px' } }, search),
     h('h2', { class: 'sechead' }, 'My sounds'), mine,
     h('h2', { class: 'sechead' }, 'Meme sounds'), h('p', { class: 'hint songnote' }, 'Made by the app in the style of the famous sounds, so nobody can claim them. They are not copies of the original recordings: for those, use Find a sound online or add your own files.'), memes,
     h('h2', { class: 'sechead' }, 'Other effects'), basics);
   async function load() { try { info = await api('GET', '/api/sfx'); } catch (e) { toast(e.message, true); } if (!dead) paint(); }
-  return { root, start() { load(); }, destroy() { dead = true; stop(); } };
+  return { root, start() { load(); }, destroy() { dead = true; stop(); stopSplitAudio(); if (split) api('POST', '/api/sfx/split/cancel', { id: split.id }).catch(() => {}); } };
 }
 
 /* ------------------------------------------------------------------ the dashboard */

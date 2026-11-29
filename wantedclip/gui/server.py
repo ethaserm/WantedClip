@@ -1001,6 +1001,148 @@ class Handler(BaseHTTPRequestHandler):
             shutil.rmtree(work, ignore_errors=True)
         self._json({"name": "custom:" + dest.name, **self._sfx_public()}, 201)
 
+    # -- one long recording with many sounds ("top 20 meme sounds"): cut into pieces at the quiet gaps, then you choose which to keep
+    def _sfx_pending_dir(self) -> Path:
+        d = self.app.store.brand_dir / "sfx_pending"
+        d.mkdir(parents=True, exist_ok=True)
+        for old in d.iterdir():                                          # what nobody finished is cleared after a few hours
+            try:
+                if old.is_dir() and time.time() - old.stat().st_mtime > 6 * 3600:
+                    shutil.rmtree(old, ignore_errors=True)
+            except OSError:
+                pass
+        return d
+
+    def _sfx_pending(self, sid: str) -> tuple[Path, dict]:
+        if not re.fullmatch(r"[0-9a-f]{12}", str(sid or "")):
+            raise ApiError(404, "That recording is gone. Start again.")
+        d = self._sfx_pending_dir() / sid
+        meta = self.app.store._read(d / "meta.json") if d.is_dir() else None
+        if not meta or not (d / "audio.mp3").is_file():
+            raise ApiError(404, "That recording is gone. Start again.")
+        return d, meta
+
+    def _sfx_pieces_json(self, sid: str, d: Path, title: str, level: str) -> dict:
+        seconds = probe_audio(d / "audio.mp3") or 0.0
+        pieces = sfx_mod.detect_pieces(d / "audio.mp3", level, seconds)
+        return {"id": sid, "title": title, "seconds": round(seconds, 1), "level": level, "pieces": pieces[:200], "max": sfx_mod.MAX_SECONDS}
+
+    def h_sfx_split_link(self, qs):
+        """Download a YouTube video's sound (up to 15 minutes) and find the separate sounds in it."""
+        self._local_only()
+        url = str(self._body().get("url") or "").strip()
+        sid = secrets.token_hex(6)
+        d = self._sfx_pending_dir() / sid
+        work = d / "dl"
+        try:
+            try:
+                f, title = musicfetch.fetch_audio(self.app.store, url, work, max_seconds=sfx_mod.SPLIT_MAX_VIDEO_SECONDS)
+            except musicfetch.MusicFetchError as e:
+                raise ApiError(400, str(e))
+            shutil.move(str(f), str(d / "audio.mp3"))
+            shutil.rmtree(work, ignore_errors=True)
+            self.app.store._write(d / "meta.json", {"title": title})
+            self._json(self._sfx_pieces_json(sid, d, title, "normal"), 201)
+        except BaseException:
+            shutil.rmtree(d, ignore_errors=True)
+            raise
+
+    def h_sfx_split_file(self, qs):
+        """The same for a long sound file (or a video) of your own: it is sent here, its sound is taken out and the separate sounds are found."""
+        self._local_only()
+        name = sfx_mod.custom_name((qs.get("name") or ["recording"])[0])
+        ext = Path(name).suffix.lower()
+        if ext not in sfx_mod.CUSTOM_TYPES and ext not in SOUND_FROM_VIDEO:
+            raise ApiError(400, "Use a sound file or a video.")
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            raise ApiError(400, "Empty upload.")
+        if length > sfx_mod.MAX_SPLIT_FILE_BYTES or (self.app.max_upload and length > self.app.max_upload):
+            self.close_connection = True
+            raise ApiError(413, f"That file is too big (the limit is {sfx_mod.MAX_SPLIT_FILE_BYTES // (1024 * 1024)} MB).")
+        sid = secrets.token_hex(6)
+        d = self._sfx_pending_dir() / sid
+        d.mkdir(parents=True)
+        try:
+            raw = d / ("raw" + ext)
+            left = length
+            with open(raw, "wb") as fh:
+                while left > 0:
+                    chunk = self.rfile.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    left -= len(chunk)
+            if left > 0:
+                raise ApiError(400, "The upload was cut off. Try again.")
+            r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-nostdin", "-i", str(raw), "-vn", "-t", str(sfx_mod.SPLIT_MAX_VIDEO_SECONDS), "-c:a", "libmp3lame", "-q:a", "4", str(d / "audio.mp3")], capture_output=True)
+            raw.unlink(missing_ok=True)
+            if r.returncode != 0 or not (d / "audio.mp3").is_file():
+                raise ApiError(400, "That file has no sound the app can read.")
+            title = Path(name).stem.replace("_", " ")
+            self.app.store._write(d / "meta.json", {"title": title})
+            self._json(self._sfx_pieces_json(sid, d, title, "normal"), 201)
+        except BaseException:
+            shutil.rmtree(d, ignore_errors=True)
+            raise
+
+    def h_sfx_split_detect(self, qs):
+        """Look for the pieces again with another sensitivity (fewer, normal or more pieces)."""
+        self._local_only()
+        body = self._body()
+        d, meta = self._sfx_pending(body.get("id"))
+        level = body.get("level") if body.get("level") in sfx_mod.LEVELS else "normal"
+        self._json(self._sfx_pieces_json(d.name, d, meta.get("title", ""), level))
+
+    def h_media_sfx_pending(self, qs, sid):
+        self._local_only()
+        d, _meta = self._sfx_pending(sid)
+        self._send_file(d / "audio.mp3", "audio/mpeg", cache="no-store")
+
+    def h_sfx_split_save(self, qs):
+        """Keep the chosen pieces of a recording as separate sound effects."""
+        self._local_only()
+        body = self._body()
+        d, meta = self._sfx_pending(body.get("id"))
+        wanted = body.get("pieces") if isinstance(body.get("pieces"), list) else []
+        total = probe_audio(d / "audio.mp3") or 0.0
+        out = self._sfx_dirs()[1]
+        out.mkdir(parents=True, exist_ok=True)
+        base = sfx_mod.custom_name(re.sub(r"\s+", " ", str(meta.get("title") or "sound"))).strip("._")[:30] or "sound"
+        added, problems = [], []
+        for n, it in enumerate(wanted[:80], 1):
+            try:
+                a, b = max(0.0, float(it["start"])), min(total, float(it["end"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if b - a < sfx_mod.MIN_PIECE or b - a > sfx_mod.MAX_PIECE + 0.01:
+                problems.append(f"#{n}: a sound must be between {sfx_mod.MIN_PIECE:g} and {sfx_mod.MAX_PIECE:g} seconds.")
+                continue
+            given = str(it.get("name") or "").strip()
+            stem = (sfx_mod.custom_name(given).strip("._") if given else "") or f"{base}_{n:02d}"
+            stem = Path(stem).stem if Path(stem).suffix.lower() in (".mp3", ".wav") else stem
+            dest, k = out / f"{stem}.mp3", 2
+            while dest.exists():
+                dest, k = out / f"{stem}-{k}.mp3", k + 1
+            r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-nostdin", "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(d / "audio.mp3"), "-af", f"afade=t=in:d=0.004,afade=t=out:st={max(0.0, b - a - 0.03):.3f}:d=0.03",
+                                "-c:a", "libmp3lame", "-q:a", "4", str(dest)], capture_output=True)
+            if r.returncode != 0 or not dest.is_file():
+                dest.unlink(missing_ok=True)
+                problems.append(f"#{n}: could not be cut.")
+                continue
+            added.append(dest.name)
+        shutil.rmtree(d, ignore_errors=True)
+        if not added:
+            raise ApiError(400, " ".join(problems) or "Nothing was chosen.")
+        self._json({"added": added, "problems": problems, **self._sfx_public()}, 201)
+
+    def h_sfx_split_cancel(self, qs):
+        self._local_only()
+        sid = str(self._body().get("id") or "")
+        if re.fullmatch(r"[0-9a-f]{12}", sid):
+            shutil.rmtree(self._sfx_pending_dir() / sid, ignore_errors=True)
+        self._json({"ok": True})
+
     def h_sfx_delete(self, qs):
         name = sfx_mod.custom_name((qs.get("name") or [""])[0])
         (self._sfx_dirs()[1] / name).unlink(missing_ok=True)
@@ -3439,6 +3581,12 @@ ROUTES = [
     ("POST", re.compile(r"/api/youtube/cancel"), Handler.h_yt_cancel),
     ("GET", re.compile(rf"/api/projects/{PID}/youtube"), Handler.h_yt_plan),
     ("POST", re.compile(rf"/api/projects/{PID}/youtube"), Handler.h_yt_upload),
+    ("POST", re.compile(r"/api/sfx/split/link"), Handler.h_sfx_split_link),
+    ("POST", re.compile(r"/api/sfx/split/file"), Handler.h_sfx_split_file),
+    ("POST", re.compile(r"/api/sfx/split/detect"), Handler.h_sfx_split_detect),
+    ("POST", re.compile(r"/api/sfx/split/save"), Handler.h_sfx_split_save),
+    ("POST", re.compile(r"/api/sfx/split/cancel"), Handler.h_sfx_split_cancel),
+    ("GET", re.compile(r"/media/sfxpending/([0-9a-f]{12})"), Handler.h_media_sfx_pending),
     ("POST", re.compile(r"/api/sfx/search"), Handler.h_sfx_search),
     ("POST", re.compile(r"/api/sfx/from-link"), Handler.h_sfx_from_link),
     ("GET", re.compile(r"/api/sfx"), Handler.h_sfx_list),

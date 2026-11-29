@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import wave
 from pathlib import Path
 
@@ -49,6 +50,7 @@ def group_of(name: str) -> str:
 MAX_PER_CLIP = 20
 MAX_CUSTOM_BYTES = 6 * 1024 * 1024
 MAX_CUSTOM_VIDEO_BYTES = 60 * 1024 * 1024
+MAX_SPLIT_FILE_BYTES = 400 * 1024 * 1024
 MAX_SECONDS = 15.0                 # a sound effect is shorter than this
 FIND_MAX_VIDEO_SECONDS = 120       # a video found on YouTube may be this long ...
 FIND_KEEP_SECONDS = 12.0           # ... and its first seconds are kept
@@ -361,3 +363,41 @@ def resolve(items, builtin_dir: Path, custom_dir: Path) -> list[tuple[str, float
         except (KeyError, ValueError, OSError):
             continue
     return got
+
+
+# ------------------------------------------------------------------------------------------- one long recording with many sounds
+LEVELS = {"fewer": (-30.0, 0.45), "normal": (-35.0, 0.25), "more": (-40.0, 0.12)}      # (how quiet counts as silence in dB, how long the quiet must last in seconds)
+SPLIT_MAX_VIDEO_SECONDS = 15 * 60
+MIN_PIECE = 0.2
+MAX_PIECE = MAX_SECONDS
+PAD = 0.06
+
+
+def detect_pieces(path, level: str = "normal", total: float | None = None) -> list[dict]:
+    """The sounds in a recording that holds many (a "top 20 meme sounds" video): the stretches between the quiet gaps, as [{start, end}] in seconds.
+    `level` says how readily a quiet moment splits two sounds: fewer, normal or more pieces."""
+    noise, gap = LEVELS.get(level, LEVELS["normal"])
+    r = subprocess.run(["ffmpeg", "-v", "info", "-nostdin", "-i", str(path), "-af", f"silencedetect=noise={noise}dB:d={gap}", "-f", "null", "-"], capture_output=True, text=True, errors="replace")
+    quiet: list[list[float]] = []
+    for line in r.stderr.splitlines():
+        m = re.search(r"silence_start: (-?[\d.]+)", line)
+        if m:
+            quiet.append([max(0.0, float(m.group(1))), -1.0])
+        m = re.search(r"silence_end: ([\d.]+)", line)
+        if m and quiet and quiet[-1][1] < 0:
+            quiet[-1][1] = float(m.group(1))
+    if total is None:
+        m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", r.stderr)
+        total = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0.0
+    if not total:
+        return []
+    for q in quiet:
+        if q[1] < 0:
+            q[1] = total                                                  # quiet until the end
+    pieces, at = [], 0.0
+    for start, end in quiet + [[total, total]]:
+        if start - at >= MIN_PIECE:
+            a, b = max(0.0, at - PAD), min(total, start + PAD)
+            pieces.append({"start": round(a, 2), "end": round(min(b, a + MAX_PIECE), 2)})       # a very long stretch keeps its first MAX_PIECE seconds
+        at = max(at, end)
+    return pieces

@@ -796,3 +796,6 @@ html:not([data-disguise]) .ve-tab.on{background:var(--ink);border-color:var(--in
 html:not([data-disguise]) .ve-tab{border-radius:99px}
 .sfxplay.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .upstatus[hidden]{display:none}
+.splitrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--border)}
+.splitrow input[type=text]{flex:1 1 160px;min-width:120px}
+.splitplay.on{background:var(--accent);border-color:var(--accent);color:#fff}
