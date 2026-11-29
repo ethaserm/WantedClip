@@ -200,3 +200,21 @@ def test_music_is_put_under_the_whole_video_from_the_start():
     from pathlib import Path
     js = (Path(__file__).resolve().parent.parent / "wantedclip" / "gui" / "static" / "videoeditor.js").read_text(encoding="utf-8")
     assert "kind === 'music' ? 0 : st.head" in js and "as_sound: true" in js and "video/*" in js
+
+
+@needs_ffmpeg
+def test_a_sound_whose_settings_change_part_way_does_not_stop_the_export(tmp_path):
+    """Some downloaded songs change their sample rate or channels in the middle: ffmpeg used to stop with "Error reinitializing filters"."""
+    a = tmp_path / "a.wav"
+    b = tmp_path / "b.wav"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=2:sample_rate=44100", "-ac", "2", str(a)], check=True)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=660:duration=2:sample_rate=22050", "-ac", "1", str(b)], check=True)
+    (tmp_path / "list.txt").write_text(f"file '{a}'\nfile '{b}'\n")
+    odd = tmp_path / "odd.ts"                                                                        # a transport stream can carry the two settings one after the other
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(a), "-i", str(b), "-filter_complex", "[0:a]aresample=44100[x];[1:a]aresample=44100[y];[x][y]concat=n=2:v=0:a=1", "-c:a", "mp2", str(odd)], check=True)
+    doc = silent_doc(tmp_path, seconds=4)
+    doc["media"]["m000002"] = editdoc.media_entry("m000002", "odd", odd, owned=True, duration=4, width=0, height=0, fps=0, audio=True, kind="audio")
+    doc["audio"] = [{"id": "a000001", "kind": "music", "media": "m000002", "start": 0, "in": 0, "out": 4, "volume": 1.0, "fade_in": 0, "fade_out": 0, "duck": False}]
+    out = tmp_path / "out.mp4"
+    editrender.export(doc, out, lambda f: None)
+    assert out.is_file() and probe(str(out)).has_audio

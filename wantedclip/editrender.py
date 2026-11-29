@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -267,7 +268,32 @@ def export(doc: dict, out_path, on_progress=lambda f: None, cancel: threading.Ev
             (out_path.parent / name).unlink(missing_ok=True)
 
 
+def _steady_sounds(doc: dict, folder: Path) -> dict:
+    """The doc with each sound it uses made into a plain wav (48 kHz, stereo) first. A song or a music video whose sound changes its settings part of the way through
+    (some downloads do) makes ffmpeg stop with "Error reinitializing filters"; a plain wav never does. A sound that can't be converted is used as it is."""
+    used = {a.get("media") for a in doc.get("audio") or []}
+    media = dict(doc.get("media") or {})
+    for mid in used:
+        m = media.get(mid)
+        if not m or kind_of(m) != "audio" or not Path(m.get("path", "")).is_file():
+            continue
+        dest = folder / f"steady_{mid}.wav"
+        r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-nostdin", "-i", str(Path(m["path"]).resolve()), "-vn", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(dest)],
+                           capture_output=True)
+        if r.returncode == 0 and dest.is_file() and dest.stat().st_size > 0:
+            media[mid] = {**m, "path": str(dest)}
+    return {**doc, "media": media}
+
+
 def _export(doc, out_path, tmp, ass_name, on_progress, cancel) -> Path:
+    steady = Path(tempfile.mkdtemp(prefix="wc_sounds_"))
+    try:
+        return _export_steady(_steady_sounds(doc, steady), out_path, tmp, ass_name, on_progress, cancel)
+    finally:
+        shutil.rmtree(steady, ignore_errors=True)
+
+
+def _export_steady(doc, out_path, tmp, ass_name, on_progress, cancel) -> Path:
     cmd, total, graph = build(doc, tmp, ass_name)
     script = None
     if len(graph) > INLINE_LIMIT:
@@ -303,6 +329,10 @@ def _export(doc, out_path, tmp, ass_name, on_progress, cancel) -> Path:
     if proc.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
         tmp.unlink(missing_ok=True)
         tail = " ".join(("".join(err)).strip().splitlines()[-3:])[:300]
+        which = re.search(r"stream #(\d+):", tail)                                   # say which file ffmpeg means (inputs are numbered from 0)
+        files = [cmd[i + 1] for i, x in enumerate(cmd) if x == "-i" and i + 1 < len(cmd)]
+        if which and int(which.group(1)) < len(files):
+            tail += f" [that is the file {Path(files[int(which.group(1))]).name}]"
         raise ExportError("ffmpeg could not make the video." + (f" ({tail})" if tail else ""))
     tmp.replace(out_path)
     on_progress(1.0)

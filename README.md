@@ -329,3 +329,4 @@ Only clip videos you have the rights to use.
 - If a clip can't be made again for "Make the title changeable", the message now says why (for example the stream's recording was deleted, or the original video was moved).
 - "Make the title changeable" now works even when the original video is gone (for example a deleted stream recording): the old title can't be removed from the picture, so a black bar is laid over the place where it is and the new title is written on the bar as text you can change.
 - Fixed the video editor failing to export on some computers with "Error initializing filter 'apad'": it now uses the sound-padding step that every ffmpeg version knows.
+- The video editor's export is more careful with songs and music videos: each sound is first made into a plain, steady sound file, so a download whose sound changes settings halfway no longer stops the export. If an export still fails, the message now names the file ffmpeg had trouble with.
