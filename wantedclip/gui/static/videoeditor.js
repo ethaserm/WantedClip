@@ -156,7 +156,8 @@ window.WantedVideoEditor = (D) => {
     const ovLayer = h('div', { class: 've-ovlayer' });
     const capv = h('div', { class: 've-capv', hidden: true });
     const fx = h('div', { class: 've-fx', hidden: true });                 // a dip through black or white while a transition plays
-    const stage = h('div', { class: 've-stage' }, bgv, vids[0], vids[1], fx, capv, ovLayer, note);
+    const pcv = h('canvas', { class: 've-pcv', hidden: true });            // the camera and the gameplay put somewhere else (drawn from the playing video)
+    const stage = h('div', { class: 've-stage' }, bgv, vids[0], vids[1], pcv, fx, capv, ovLayer, note);
     const stageBox = h('div', { class: 've-stagebox' }, stage);
     let cur = 0, curIdx = -1;
     const urlFor = (mid) => { const m = st.doc.media[mid]; return !m || m.proxy === 'pending' ? '' : `/media/edit/${eid}/${mid}?` + new URLSearchParams({ t: TOKEN, v: m.proxy || 'o' }); };
@@ -172,6 +173,35 @@ window.WantedVideoEditor = (D) => {
       return true;
     }
     const activeVid = () => vids[cur];
+    /* --- the camera and the gameplay: the same sums as editdoc.panel_layout (Python), so the preview shows what the export makes */
+    const panelsSet = (ps) => !!ps && (!!ps.swap || ['game', 'face'].some((k) => ps[k] && ['x', 'y'].some((a) => (ps[k][a] || 0) !== 0) || ps[k] && ps[k].s != null && ps[k].s !== 100));
+    const sameShape = (m) => { const r = RATIO[st.doc.format] || RATIO.vertical; return !!(m && m.w && m.h && Math.abs((m.w / m.h) / r - 1) < 0.02); };
+    function panelLayout(mp, ps, W, H) {
+      const sx = W / mp.w, sy = H / mp.h, rect = (k) => { const [x0, y0, x1, y1] = mp[k]; return [x0 * sx, y0 * sy, (x1 - x0) * sx, (y1 - y0) * sy]; };
+      const base = { game: rect('game'), face: rect('face') };
+      let order = Object.keys(base).sort((a, b) => base[a][1] - base[b][1]);
+      const top = base[order[0]][1], gap = Math.max(0, base[order[1]][1] - (base[order[0]][1] + base[order[0]][3]));
+      if (ps.swap) { order = order.reverse(); let y = top; order.forEach((k) => { base[k][1] = y; y += base[k][3] + gap; }); }
+      const panels = ['game', 'face'].map((k) => {
+        const [x, y, w, h] = base[k], c = ps[k] || {}, z = (c.s == null ? 100 : c.s) / 100;
+        const cx = x + w / 2 + (c.x || 0) / 100 * W, cy = y + h / 2 + (c.y || 0) / 100 * H;
+        return { name: k, src: rect(k), dst: [cx - w * z / 2, cy - h * z / 2, w * z, h * z] };
+      });
+      return { strip: top, panels };
+    }
+    function paintPanels() {
+      const p = st.doc && st.doc.main[curIdx], v = activeVid(), m = p && st.doc.media[p.media];
+      vids.forEach((x) => { x.style.opacity = ''; });
+      if (!p || !m || !m.panels || !panelsSet(p.panels) || !sameShape(m) || v.readyState < 2 || !v.videoWidth) { pcv.hidden = true; return; }
+      const cw = Math.max(120, Math.round(Math.min(stage.clientWidth * (window.devicePixelRatio || 1), 1080))), ch = Math.round(cw / (RATIO[st.doc.format] || RATIO.vertical));
+      if (pcv.width !== cw || pcv.height !== ch) { pcv.width = cw; pcv.height = ch; }
+      const lay = panelLayout(m.panels, p.panels, cw, ch), kx = v.videoWidth / cw, ky = v.videoHeight / ch, g = pcv.getContext('2d');
+      g.fillStyle = '#000'; g.fillRect(0, 0, cw, ch);
+      g.drawImage(v, 0, 0, v.videoWidth, Math.max(1, lay.strip * ky), 0, 0, cw, Math.max(1, lay.strip));            // the title strip stays where it was
+      lay.panels.forEach((q) => g.drawImage(v, q.src[0] * kx, q.src[1] * ky, q.src[2] * kx, q.src[3] * ky, q.dst[0], q.dst[1], q.dst[2], q.dst[3]));
+      pcv.style.filter = lookCss(p); pcv.hidden = false; v.style.opacity = 0;
+    }
+    vids.forEach((v) => { v.addEventListener('seeked', paintPanels); v.addEventListener('loadeddata', paintPanels); });
     function paintStage() {
       const ratio = RATIO[st.doc.format] || RATIO.vertical, W = stageBox.clientWidth, H = stageBox.clientHeight;      // the biggest picture of that shape that fits the box
       if (W > 20 && H > 20) { const w = Math.min(W - 4, (H - 4) * ratio); stage.style.width = Math.round(w) + 'px'; stage.style.height = Math.round(w / ratio) + 'px'; }
@@ -191,6 +221,7 @@ window.WantedVideoEditor = (D) => {
       curIdx = loc.i;
       syncBg(ok ? urlFor(loc.p.media) : '', loc.p.in + loc.off * spd(loc.p), false, loc.p);
       prepareNext(loc.i);
+      paintPanels();
       paintHead();
     }
     function syncBg(url, at, playing, p) {                                    // the blurred copy behind the picture is a second element playing the same file
@@ -231,6 +262,7 @@ window.WantedVideoEditor = (D) => {
         st.head = o.start + Math.max(0, (v.currentTime - o.p.in) / spd(o.p));
         paintHead(); syncAudio(st.head, true);
       }
+      paintPanels();
       raf = requestAnimationFrame(tick);
     }
     function advance(i) {                                                  // the playhead reaches the next piece: the prepared element takes over
@@ -242,7 +274,7 @@ window.WantedVideoEditor = (D) => {
       v.volume = clamp(p.volume, 0, 1);
       if (Math.abs(v.currentTime - p.in) > 0.3) seekVid(v, p.in);
       v.play().catch(() => {});
-      old.pause(); paintStage(); syncBg(urlFor(p.media), p.in, true, p); prepareNext(i);
+      old.pause(); paintStage(); syncBg(urlFor(p.media), p.in, true, p); prepareNext(i); paintPanels();
     }
     function seek(t) {
       const was = st.playing;
@@ -1159,7 +1191,7 @@ window.WantedVideoEditor = (D) => {
     function pieceInspector(p, m, vol, volNum) {
       const i = st.doc.main.indexOf(p);
       let burst = null;
-      const live = (fn) => { if (!burst) burst = snapshot(); fn(); const v = activeVid(); if (curIdx === i) v.style.filter = lookCss(p); statusEl.textContent = 'Saving...'; };
+      const live = (fn) => { if (!burst) burst = snapshot(); fn(); const v = activeVid(); if (curIdx === i) { v.style.filter = lookCss(p); paintPanels(); } statusEl.textContent = 'Saving...'; };
       const commit = () => { if (burst && snapshot() !== burst) { pushHistory(burst); afterChange(); } burst = null; };
       const slider = (label, key, min, max, step, scale, fmt, dflt) => {
         const inp = h('input', { type: 'range', min, max, step, value: Math.round((p[key] == null ? dflt : p[key]) * scale), 'aria-label': label }), num = h('b', {}, fmt((p[key] == null ? dflt : p[key]) * scale));
@@ -1173,6 +1205,28 @@ window.WantedVideoEditor = (D) => {
       speedIn.addEventListener('change', () => change(() => { p.speed = Number(speedIn.value) / 100; }));
       const look = sel('Colour look', FILTER_NAMES, p.filter || 'none', (v) => change(() => { p.filter = v; }));
       const sameAll = () => change(() => { st.doc.main.forEach((q) => { Object.assign(q, { filter: p.filter, bright: p.bright, contrast: p.contrast, sat: p.sat }); }); });
+      const panelBox = (() => {                                                // where the camera and the gameplay sit: only for a clip that is made of those two panels
+        if (!m || !m.panels) return null;
+        if (!sameShape(m)) return h('div', { class: 've-transbox' }, h('div', { class: 'dhead' }, 'Camera and gameplay'), h('div', { class: 'hint' }, 'To move them, the video must have the shape of the finished video (change the shape back to Tall).'));
+        const get = (name, key, dflt) => ((p.panels || {})[name] || {})[key] ?? dflt;
+        const setP = (fn) => { p.panels = p.panels || {}; fn(p.panels); Object.keys(p.panels).forEach((k) => { if (p.panels[k] === 0 || p.panels[k] === false) delete p.panels[k]; }); if (!panelsSet(p.panels)) delete p.panels; };
+        const pslider = (label, name, key, min, max, dflt, fmt) => {
+          const inp = h('input', { type: 'range', min, max, step: 1, value: get(name, key, dflt), 'aria-label': label }), num = h('b', {}, fmt(get(name, key, dflt)));
+          inp.addEventListener('input', () => live(() => { setP((ps) => { ps[name] = { ...(ps[name] || {}), [key]: Number(inp.value) }; }); num.textContent = fmt(Number(inp.value)); }));
+          inp.addEventListener('change', commit);
+          return h('div', { class: 'dfield' }, h('label', {}, label), h('div', { class: 'rangerow' }, inp, num));
+        };
+        const group = (title, name) => h('div', { class: 've-pgroup' }, h('div', { class: 'dhead' }, title),
+          pslider('Up and down', name, 'y', -50, 50, 0, (v) => (v > 0 ? 'down ' : v < 0 ? 'up ' : '') + Math.abs(v) + '%'),
+          pslider('Left and right', name, 'x', -50, 50, 0, (v) => (v > 0 ? 'right ' : v < 0 ? 'left ' : '') + Math.abs(v) + '%'),
+          pslider('Size', name, 's', 40, 200, 100, (v) => v + '%'));
+        return h('div', { class: 've-transbox' }, h('div', { class: 'dhead' }, 'Camera and gameplay'),
+          h('div', { class: 'wacts' },
+            h('button', { class: 'btn small' + ((p.panels || {}).swap ? ' primary' : ''), title: 'Put the camera where the gameplay is and the gameplay where the camera is', onclick: () => change(() => { setP((ps) => { ps.swap = ps.swap ? 0 : 1; }); }) }, 'Swap camera and gameplay'),
+            h('button', { class: 'btn small ghost', onclick: () => change(() => { delete p.panels; }) }, 'Put them back')),
+          group('Gameplay', 'game'), group('Camera', 'face'),
+          h('div', { class: 'hint' }, 'To change it only for a part of the video, cut the clip with Split where the change should start and end, then pick that part. The camera is drawn on top of the gameplay when they overlap. Captions and titles burned into the clip move with their picture; split off an end card first.'));
+      })();
       const trans = i > 0 ? h('div', { class: 've-transbox' }, h('div', { class: 'dhead' }, 'How this clip starts'),
         (() => { const f = sel('Transition', TRANS_NAMES, p.trans || 'none', (v) => change(() => { p.trans = v; })); f.querySelector('select').classList.add('ve-transsel'); return f; })(),
         (p.trans || 'none') !== 'none' ? slider('How long', 'trans_len', 20, 200, 5, 100, (v) => (v / 100).toFixed(2).replace(/0$/, '') + ' s', 0.6) : null,
@@ -1188,7 +1242,7 @@ window.WantedVideoEditor = (D) => {
         look, slider('Brightness', 'bright', -50, 50, 5, 100, (v) => (v > 0 ? '+' : '') + Math.round(v) + '%', 0), slider('Contrast', 'contrast', 50, 200, 5, 100, (v) => Math.round(v) + '%', 1), slider('Colour strength', 'sat', 0, 200, 5, 100, (v) => Math.round(v) + '%', 1),
         h('div', { class: 'wacts' }, h('button', { class: 'btn small', title: 'Give every clip this colour look and these three sliders', onclick: sameAll }, 'Same look on all clips'),
           h('button', { class: 'btn small ghost', onclick: () => change(() => { Object.assign(p, { filter: 'none', bright: 0, contrast: 1, sat: 1 }); }) }, 'Reset the look')),
-        trans,
+        panelBox, trans,
         h('div', { class: 'dfield' }, h('button', { class: 'btn small', title: 'If this clip has a title burned into the picture, take it off and put the words on the timeline as a text you can change', onclick: async (ev) => {
           const btn = ev.currentTarget; btn.disabled = true; btn.textContent = 'Working...';
           try {

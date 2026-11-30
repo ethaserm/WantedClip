@@ -20,7 +20,7 @@ import threading
 from pathlib import Path
 
 from . import editcaptions, editoverlay
-from .editdoc import kind_of, piece_seconds
+from .editdoc import kind_of, panel_layout, piece_seconds
 from .media import ffmpeg_has_filter
 from .presets import output_size
 
@@ -36,7 +36,21 @@ def canvas(doc: dict) -> tuple[int, int]:
     return output_size(doc.get("res", "1080"), doc.get("format", "vertical"))
 
 
-def _fit_filters(i: int, m: dict, size: tuple[int, int], fit: str, speed: float = 1.0, extra: str = "", out: str | None = None) -> str:
+def _panel_filters(i: int, lay: dict, size: tuple[int, int], pre: str, ex: str, out: str) -> str:
+    """The clip's two panels (the game and the camera) cut out and put somewhere else: on a black picture that keeps the title strip at the top, the game
+    first and the camera on top of it. Only cut, scale and overlay are used, so an old ffmpeg does it too."""
+    w, h = size
+    g, f = lay["panels"]
+    strip = max(2, min(h - 2, lay["strip"]))
+    cut = lambda tag, pn: f"[{tag}{i}]crop={pn['src'][2]}:{pn['src'][3]}:{pn['src'][0]}:{pn['src'][1]},scale={pn['dst'][2]}:{pn['dst'][3]}:flags=bicubic"  # noqa: E731
+    return (f"[{i}:v:0]{pre}fps={FPS},scale={w}:{h}:flags=bicubic,setsar=1,split=3[pa{i}][pg{i}][pf{i}];"
+            f"[pa{i}]crop={w}:{strip}:0:0,pad={w}:{h}:0:0:black[pb{i}];"
+            f"{cut('pg', g)}[ps{i}];{cut('pf', f)}[pc{i}];"
+            f"[pb{i}][ps{i}]overlay={g['dst'][0]}:{g['dst'][1]}[pt{i}];"
+            f"[pt{i}][pc{i}]overlay={f['dst'][0]}:{f['dst'][1]},setsar=1,{ex}format=yuv420p[{out}]")
+
+
+def _fit_filters(i: int, m: dict, size: tuple[int, int], fit: str, speed: float = 1.0, extra: str = "", out: str | None = None, panels: dict | None = None) -> str:
     """The filters that turn input i into a picture of exactly the canvas' size: [v<i>] (or [out]). speed: how fast the piece plays; extra: more filters
     (colour, fades, zoom) that go on after the picture is the right size."""
     w, h = size
@@ -44,6 +58,10 @@ def _fit_filters(i: int, m: dict, size: tuple[int, int], fit: str, speed: float 
     pre = f"setpts=(PTS-STARTPTS)/{speed:g}," if abs(speed - 1.0) > 1e-6 else ""
     ex = extra + "," if extra else ""
     src_ar = (m["w"] / m["h"]) if m.get("w") and m.get("h") else w / h
+    if panels and abs(src_ar / (w / h) - 1) < 0.02:                        # the camera and the gameplay moved (only for a clip that has the shape of the canvas)
+        lay = panel_layout(m.get("panels"), panels, w, h)
+        if lay:
+            return _panel_filters(i, lay, size, pre, ex, out)
     if abs(src_ar / (w / h) - 1) < 0.02:                                   # already the shape of the canvas
         return f"[{i}:v:0]{pre}fps={FPS},scale={w}:{h}:flags=bicubic,setsar=1,{ex}format=yuv420p[{out}]"
     if fit == "fill":
@@ -200,11 +218,11 @@ def build(doc: dict, out_path, ass_name: str | list | None = None) -> tuple[list
         cmd += ["-ss", f"{p['in']:.3f}", "-t", f"{src_secs:.3f}", "-i", str(Path(m["path"]).resolve())]
         fx = _piece_fx(i, p, pieces[i + 1] if i + 1 < len(pieces) else None, secs, size)
         if fx["slide"]:                                                    # slides in from the right over black: the picture is made first, then laid on a black screen that moves it
-            parts += [_fit_filters(i, m, size, doc.get("fit", "blur"), speed, fx["extra"], f"q{i}"),
+            parts += [_fit_filters(i, m, size, doc.get("fit", "blur"), speed, fx["extra"], f"q{i}", p.get("panels")),
                       f"color=c=black:s={size[0]}x{size[1]}:r={FPS}:d={secs:.3f}[bk{i}]",
                       f"[bk{i}][q{i}]overlay=x='if(lt(t,{fx['slide']:.3f}),W*(1-t/{fx['slide']:.3f}),0)':y=0:eval=frame:shortest=1,format=yuv420p[v{i}]"]
         else:
-            parts.append(_fit_filters(i, m, size, doc.get("fit", "blur"), speed, fx["extra"]))
+            parts.append(_fit_filters(i, m, size, doc.get("fit", "blur"), speed, fx["extra"], None, p.get("panels")))
         parts.append(_audio_filters(i, m, src_secs, float(p.get("volume", 1.0)), speed, fx["fade_in"], fx["fade_out"]))
         joined += f"[v{i}][a{i}]"
     pictures = [o for o in doc.get("overlays") or [] if o.get("kind") == "image" and kind_of(doc["media"].get(o.get("media"))) == "image"

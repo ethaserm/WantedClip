@@ -2325,6 +2325,25 @@ class Handler(BaseHTTPRequestHandler):
         effects = self._sfx_public()
         self._json({"clips": clips[:300], "downloads": downloads[:100], "songs": library, "sfx": effects, "translate": bool(store.settings().get("translate", True))})
 
+    def _clip_panels(self, p: dict, c: dict, f: Path) -> dict | None:
+        """Where the camera and the gameplay sit in an exported clip (its two panels), worked out the way the export placed them, so the video editor can move
+        them. None for a clip that is not made of two panels (follow the player, whole screen, a video you made in the editor), or one with the dynamic zoom."""
+        exp = p.get("export") or {}
+        mode = c.get("layout")
+        if mode not in ("facecam", "facecam_up") or exp.get("zoom", "off") != "off":
+            return None
+        try:
+            info = media.probe(str(f))
+            import numpy as np
+            from .. import render as render_mod
+            trace: list = []
+            render_mod._compose_facecam(np.zeros((180, 320, 3), np.uint8), info.width, info.height, (240, 120, 316, 176), mode == "facecam_up", exp.get("backdrop", "black"),
+                                        {**(exp.get("layout") or {}), **(c.get("framing") or {})}, trace)
+        except Exception:  # noqa: BLE001 - no panels: the clip is simply not offered the controls
+            return None
+        rects = {str(name).lower(): [int(x0), int(y0), int(x1), int(y1)] for name, x0, y0, x1, y1 in trace}
+        return {"w": info.width, "h": info.height, "game": rects["game"], "face": rects["face"]} if "game" in rects and "face" in rects else None
+
     def _ve_add_from(self, eid: str, body: dict) -> dict:
         """Add a video to the edit from what the browser asked for: a clip of the app, a finished download, or a file on this computer. Returns the medium."""
         ed, store = self.app.edits, self.app.store
@@ -2361,6 +2380,10 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("as_sound"):
                     return self._ve(ed.add_audio, eid, copy, c.get("title") or f.stem, move=True)
                 medium = self._ve(ed.add_media, eid, copy, c.get("title") or f.stem, owned=True)
+                panels = self._clip_panels(p, c, f)                          # the camera and the gameplay can be moved when the clip is made of two panels
+                if panels:
+                    ed.set_panels(eid, medium["id"], panels)
+                    medium = {**medium, "panels": panels}
                 if title_text:
                     medium = {**medium, "title_text": title_text}
                 return medium
@@ -2535,6 +2558,10 @@ class Handler(BaseHTTPRequestHandler):
         shutil.move(made, copy)
         shutil.rmtree(Path(made).parent, ignore_errors=True)
         new = self._ve(ed.add_media, eid, copy, m["name"], owned=True)
+        panels = m.get("panels") or self._clip_panels(p, c, copy)           # the new copy has the same two panels as the one it replaces
+        if panels:
+            ed.set_panels(eid, new["id"], panels)
+            new = {**new, "panels": panels}
         doc = ed.get(eid)
         main, at, start, end = [], 0.0, None, 0.0
         for piece in doc["main"]:

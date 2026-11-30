@@ -93,6 +93,69 @@ def _num(v, lo: float, hi: float, default: float) -> float:
     return max(lo, min(hi, float(v)))
 
 
+# ----------------------------------------------------------------------------------------------- the camera and the gameplay
+PANEL_LIMITS = {"x": (-50, 50, 0), "y": (-50, 50, 0), "s": (40, 200, 100)}      # sideways and up/down as % of the picture, size as % of the panel
+
+
+def clean_panels(raw) -> dict:
+    """What a piece says about its two panels: {"swap": 1, "game": {"x", "y", "s"}, "face": {...}}. Only what differs from the clip as it was made is kept."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict = {}
+    if raw.get("swap") in (1, True):
+        out["swap"] = 1
+    for name in ("game", "face"):
+        src, one = raw.get(name), {}
+        if isinstance(src, dict):
+            for key, (lo, hi, dflt) in PANEL_LIMITS.items():
+                v = int(round(_num(src.get(key), lo, hi, dflt)))
+                if v != dflt:
+                    one[key] = v
+        if one:
+            out[name] = one
+    return out
+
+
+def panels_changed(ps) -> bool:
+    return bool(clean_panels(ps))
+
+
+def panel_layout(mp: dict | None, ps: dict | None, width: int, height: int) -> dict | None:
+    """Where the two panels of a clip go on the finished picture (width x height): {"strip": height of the title strip that stays where it is,
+    "panels": [{"name", "src": (x, y, w, h), "dst": (x, y, w, h)}]} in whole even pixels, the game first and the camera on top of it. mp says where the panels
+    sit in the clip as it was made (see Handler._clip_panels); None when the clip has none or nothing was changed. The browser's preview does the same sums
+    (videoeditor.js, panelLayout): keep the two the same."""
+    ps = clean_panels(ps)
+    if not mp or not ps or not mp.get("w") or not mp.get("h"):
+        return None
+    sx, sy = width / mp["w"], height / mp["h"]
+
+    def rect(k):
+        x0, y0, x1, y1 = mp[k]
+        return [x0 * sx, y0 * sy, (x1 - x0) * sx, (y1 - y0) * sy]
+    base = {"game": rect("game"), "face": rect("face")}
+    order = sorted(base, key=lambda k: base[k][1])
+    top = base[order[0]][1]
+    gap = max(0.0, base[order[1]][1] - (base[order[0]][1] + base[order[0]][3]))
+    if ps.get("swap"):
+        order.reverse()
+        y = top
+        for k in order:
+            base[k][1] = y
+            y += base[k][3] + gap
+    even = lambda v: max(2, int(round(v)) // 2 * 2)  # noqa: E731
+    panels = []
+    for k in ("game", "face"):
+        x, y, w, h = base[k]
+        cfg = ps.get(k) or {}
+        s = cfg.get("s", 100) / 100.0
+        cx, cy = x + w / 2 + cfg.get("x", 0) / 100.0 * width, y + h / 2 + cfg.get("y", 0) / 100.0 * height
+        nw, nh = even(w * s), even(h * s)
+        sx0, sy0, sw, sh = rect(k)
+        panels.append({"name": k, "src": (even(sx0) if sx0 >= 2 else 0, even(sy0) if sy0 >= 2 else 0, even(sw), even(sh)), "dst": (int(round(cx - nw / 2)), int(round(cy - nh / 2)), nw, nh)})
+    return {"strip": even(top), "panels": panels}
+
+
 def clean_main(raw, media: dict) -> list[dict]:
     """The pieces of the main track from the browser: only real media, times inside the medium, a volume from 0 to 200%."""
     out: list[dict] = []
@@ -110,7 +173,8 @@ def clean_main(raw, media: dict) -> list[dict]:
         out.append({"id": pid, "media": m["id"], "in": round(a, 3), "out": round(b, 3), "volume": round(_num(p.get("volume"), 0.0, 2.0, 1.0), 2),
                     "speed": round(_num(p.get("speed"), *SPEED, 1.0), 2), "filter": p["filter"] if p.get("filter") in FILTERS else "none",
                     "bright": round(_num(p.get("bright"), -0.5, 0.5, 0.0), 2), "contrast": round(_num(p.get("contrast"), 0.5, 2.0, 1.0), 2), "sat": round(_num(p.get("sat"), 0.0, 2.0, 1.0), 2),
-                    "trans": p["trans"] if p.get("trans") in TRANSITIONS else "none", "trans_len": round(_num(p.get("trans_len"), 0.2, 2.0, 0.6), 2)})
+                    "trans": p["trans"] if p.get("trans") in TRANSITIONS else "none", "trans_len": round(_num(p.get("trans_len"), 0.2, 2.0, 0.6), 2),
+                    **({"panels": clean_panels(p.get("panels"))} if clean_panels(p.get("panels")) else {})})
     return out
 
 
@@ -227,7 +291,7 @@ def duration(doc: dict) -> float:
 
 def public_media(m: dict) -> dict:
     """A medium as the browser sees it: no file path on this computer."""
-    return {**{k: m[k] for k in ("id", "name", "owned", "duration", "w", "h", "fps", "audio", "proxy", "strip", "wave") if k in m}, "kind": kind_of(m)}
+    return {**{k: m[k] for k in ("id", "name", "owned", "duration", "w", "h", "fps", "audio", "proxy", "strip", "wave", "panels") if k in m}, "kind": kind_of(m)}
 
 
 def public_doc(doc: dict) -> dict:

@@ -421,6 +421,16 @@ class Edits:
         threading.Thread(target=run, daemon=True).start()
         return self.captions_status(eid)
 
+    def set_panels(self, eid: str, mid: str, panels: dict | None) -> None:
+        """Where the camera and the gameplay sit in this video (see Handler._clip_panels); nothing when it has no two panels."""
+        def put(d):
+            if mid in d["media"]:
+                if panels:
+                    d["media"][mid]["panels"] = panels
+                else:
+                    d["media"][mid].pop("panels", None)
+        self._change(eid, put)
+
     def remember_campaign(self, eid: str, cid: str) -> None:
         """The campaign of the first clip put in this edit ("" = none): what the finished video is posted for. Later clips do not change it."""
         def put(d):
