@@ -914,7 +914,7 @@ function homeView() {
       const newest = g.slice().sort((a, b) => b.created - a.created)[0];
       const clips = g.reduce((n, p) => n + p.clips, 0), done = g.reduce((n, p) => n + p.exported, 0), busy = g.some((p) => ['queued', 'analyzing', 'rendering'].includes(p.status));
       const thumb = newest.thumb_start != null ? h('img', { src: mediaUrl(`/media/${newest.id}/thumb`, { s: newest.thumb_start }), alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null;
-      return h('a', { class: 'pcard', href: '#/clips?s=' + encodeURIComponent(newest.streamer) },
+      const el = h('a', { class: 'pcard', href: '#/clips?s=' + encodeURIComponent(newest.streamer) },
         h('div', { class: 'pthumb' }, icon('film', 34), thumb, h('span', { class: 'badge-best' }, 'Stream')),
         h('div', { class: 'pbody' }, h('div', { class: 'ptitle-s' }, newest.streamer),
           h('div', { class: 'pmeta' }, busy ? h('span', { class: 'spinner', style: { width: '13px', height: '13px', borderWidth: '2px' } }) : h('span', { class: 'dot good' }), `${clips} clip${clips === 1 ? '' : 's'} · ${done} exported` + (g.length > 1 ? ` · ${g.length} recordings` : ''))),
@@ -923,11 +923,12 @@ function homeView() {
           if (!confirm(`Delete "${newest.streamer}" with ${clips} clip${clips === 1 ? '' : 's'}${g.length > 1 ? ' from ' + g.length + ' recordings' : ''}?`)) return;
           try { for (const p of g) await api('DELETE', '/api/projects/' + p.id); refreshProjects(); } catch (err) { toast(err.message, true); }
         } }, icon('trash', 16)));
+      return { el, created: newest.created || 0 };
     });
     const cards = list.filter((p) => !p.stream).map((p) => {
       const thumb = p.thumb_start != null ? h('img', { src: mediaUrl(`/media/${p.id}/thumb`, { s: p.thumb_start }), alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null;
       const active = ['queued', 'analyzing', 'rendering'].includes(p.status);
-      return h('a', { class: 'pcard', href: '#/p/' + p.id },
+      const el = h('a', { class: 'pcard', href: '#/p/' + p.id },
         h('div', { class: 'pthumb' }, icon('film', 34), thumb, p.best != null ? h('span', { class: 'badge-best' }, '★ ' + Math.round(p.best)) : null),
         h('div', { class: 'pbody' },
           h('div', { class: 'ptitle-s' }, p.title),
@@ -938,10 +939,12 @@ function homeView() {
           if (!confirm(`Delete "${p.title}" and its clips?`)) return;
           try { await api('DELETE', '/api/projects/' + p.id); refreshProjects(); } catch (err) { toast(err.message, true); }
         } }, icon('trash', 16)));
+      return { el, created: p.created || 0 };
     });
+    const everything = [...streamCards, ...cards].sort((a, b) => b.created - a.created).map((x) => x.el);       // the newest at the top, whether it is a stream or a video you added
     projSlot.replaceChildren(
       h('div', { class: 'section-title' }, h('h2', {}, 'Your projects')),
-      streamCards.length + cards.length ? h('div', { class: 'projects' }, [...streamCards, ...cards]) : h('div', { class: 'empty' }, 'Nothing here yet. Add your first video above.'));
+      everything.length ? h('div', { class: 'projects' }, everything) : h('div', { class: 'empty' }, 'Nothing here yet. Add your first video above.'));
   }
 
   const onVisible = () => { if (!document.hidden) refreshProjects(); };
