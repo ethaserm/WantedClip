@@ -197,3 +197,19 @@ def test_the_speech_model_is_loaded_once_for_many_clips(tone_video, monkeypatch)
     tr._run(str(tone_video), "small", None, "cpu", "int8", lambda *_: None)
     assert len(loaded) == 2                                              # another size is loaded (and the old one let go)
     tr.forget_model()
+
+
+def test_a_short_clip_is_listened_to_with_the_quick_setting(tmp_path, monkeypatch):
+    from wantedclip.gui import clipasr
+    seen = {}
+    monkeypatch.setattr(clipasr, "extract_audio", lambda *a, **k: (tmp_path / "w.wav").write_bytes(b"x" * 2000))
+
+    def fake(path, model, language, device, log, **kw):
+        seen.update(kw)
+        return {"words": []}
+    clipasr.words_for_range("x.mp4", 1.0, 5.0, tmp_path, transcribe_fn=fake, log=lambda *_: None)
+    assert "beam_size" not in seen                                        # your own function is called as before
+    import wantedclip.transcribe as real
+    monkeypatch.setattr(real, "transcribe", lambda path, model, language, device, log, **kw: seen.update(kw) or {"words": []})
+    clipasr.words_for_range("x.mp4", 1.0, 5.0, tmp_path, log=lambda *_: None)
+    assert seen.get("beam_size") == 1

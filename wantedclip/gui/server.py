@@ -2090,7 +2090,13 @@ class Handler(BaseHTTPRequestHandler):
             streamer = "Video editor" if p.get("edit") else (video_label(p.get("title", "")) or p.get("title", ""))
             for i, c in enumerate(p.get("clips", [])):
                 ready = c.get("render") == "done" and bool(c.get("file"))
-                rows.append({"pid": p["id"], "idx": i, "uid": c.get("uid"), "title": c.get("title", ""), "hook": c.get("hook", ""),
+                say = ""
+                if c.get("render") == "queued":
+                    say = "Waiting its turn" + (": " + p["message"].split(": ", 1)[1] if str(p.get("message", "")).startswith("Waiting to export: ") else "")
+                elif c.get("render") == "rendering":
+                    msg = str(p.get("message") or "")
+                    say = msg if msg.startswith("Listening") else f"Exporting {int(float(c.get('pct') or 0) * 100)}%"
+                rows.append({"pid": p["id"], "idx": i, "uid": c.get("uid"), "say": say, "title": c.get("title", ""), "hook": c.get("hook", ""),
                              "rating": int(round(float(c.get("score") or 0))), "reason": c.get("reason", ""), "streamer": streamer,
                              "made": float(c.get("made") or p.get("created") or 0), "render": c.get("render", "none"), "ready": ready,
                              "error": c.get("error", ""), "youtube": c.get("youtube") if self._on_this_channel(c) else None, "skipped": bool(c.get("skipped")),

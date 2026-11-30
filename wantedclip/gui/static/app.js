@@ -2842,7 +2842,7 @@ function clipsView() {
     const thumb = mediaUrl(`/media/${r.pid}/thumb`, { s: r.start });
     const media = r.ready ? h('video', { controls: true, playsinline: true, preload: 'metadata', poster: mediaUrl(`/media/${r.pid}/clipthumb/${r.idx}`, { v: r.file }), src: mediaUrl(`/media/${r.pid}/clip/${r.idx}`, { v: r.file }) })
       : h('div', { class: 'clipmedia-empty' }, h('img', { src: thumb, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }),
-        h('span', {}, r.render === 'queued' || r.render === 'rendering' ? 'Exporting...' : r.render === 'error' ? 'Export failed' : 'Not exported yet'));
+        h('span', {}, r.render === 'queued' || r.render === 'rendering' ? (r.say || 'Exporting...') : r.render === 'error' ? 'Export failed' : 'Not exported yet'));
     const exportBtn = !r.ready && !['queued', 'rendering'].includes(r.render) ? h('button', { class: 'btn small', onclick: (e) => exportIt(r, e.target) }, 'Export') : null;
     return h('div', { class: 'clipcard' + (r.skipped ? ' skipped' : '') },
       h('div', { class: 'clipmedia' }, media),

@@ -48,9 +48,11 @@ def words_for_range(src: str, start: float, end: float, work: Path, *, model: st
     wav = Path(work) / f"asr_{int(start * 10)}_{int(end * 10)}.wav"
     try:
         extract_audio(src, start, end, wav)
+        quick = {}
         if transcribe_fn is None:
             from ..transcribe import transcribe as transcribe_fn
-        result = transcribe_fn(str(wav), model, language, device, log, hints=hints, **({"translate": True} if translate else {}))
+            quick = {"beam_size": 1}                               # a short clip does not need the slow careful search: about 2 to 3 times faster on a laptop
+        result = transcribe_fn(str(wav), model, language, device, log, hints=hints, **quick, **({"translate": True} if translate else {}))
     finally:
         wav.unlink(missing_ok=True)
     return [{**w, "s": round(w["s"] + start, 3), "e": round(w["e"] + start, 3)} for w in tidy(result.get("words", []), end - start)]

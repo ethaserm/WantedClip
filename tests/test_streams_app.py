@@ -1310,3 +1310,15 @@ def test_phone_messages_need_a_phone_name_and_each_kind_can_be_switched_off(tmp_
     r.save({"alert_problems": False})
     r.alert("problem", "Needs you", "third")
     assert len(got) == 3
+
+
+def test_a_waiting_or_exporting_clip_says_what_it_is_doing(api):
+    store = api.app.store
+    p = store.create(title="TGG", source=None, url=None, settings={}, export={})
+    clips = [{"start": 1.0, "end": 31.0, "score": 50.0, "title": f"c{i}", "hook": "", "render": r, "uid": i + 1, "made": 100.0 - i, "pct": pct}
+             for i, (r, pct) in enumerate([("queued", 0), ("rendering", 0.4), ("rendering", 0)])]
+    store.update(p["id"], lambda q: q.update(stream=True, clips=clips, message="Waiting to export: 2 other jobs first (a watched stream's clips may be exporting)..."))
+    say = {r["title"]: r["say"] for r in api.call("GET", "/api/clips/day")[1]["clips"]}
+    assert say["c0"].startswith("Waiting its turn: 2 other jobs first") and say["c1"] == "Exporting 40%"
+    store.update(p["id"], lambda q: q.update(message="Listening to clip 1 of 3 for captions (first time takes a little longer)..."))
+    assert {r["title"]: r["say"] for r in api.call("GET", "/api/clips/day")[1]["clips"]}["c1"].startswith("Listening to clip 1 of 3")

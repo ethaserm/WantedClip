@@ -102,7 +102,7 @@ def forget_model() -> None:
 
 
 def _run(path: str, model_size: str, language: str | None, device: str, compute_type: str, log,
-         on_progress=None, hints: str = "", translate: bool = False):
+         on_progress=None, hints: str = "", translate: bool = False, beam_size: int = 5):
     audio = decode_audio(path)
     if device == "cuda":
         from .cuda import preload_pip_cuda_libs
@@ -115,7 +115,7 @@ def _run(path: str, model_size: str, language: str | None, device: str, compute_
             task, translated = "translate", True
             log(f"  speech is {spoken or 'not English'}: writing the captions in English")
         language = spoken or language
-    args = dict(word_timestamps=True, vad_filter=True, language=language, beam_size=5)
+    args = dict(word_timestamps=True, vad_filter=True, language=language, beam_size=beam_size)
     if translated:
         args["task"] = task
     if hints:
@@ -153,7 +153,7 @@ def _run(path: str, model_size: str, language: str | None, device: str, compute_
 
 
 def transcribe(path: str, model_size: str = "small", language: str | None = None,
-               device: str = "auto", log=print, on_progress=None, hints: str = "", translate: bool = False) -> dict:
+               device: str = "auto", log=print, on_progress=None, hints: str = "", translate: bool = False, beam_size: int = 5) -> dict:
     """Return {"language", "duration", "model", "words": [{"w","s","e"}, ...]}. translate: write English whatever is spoken (free, on this computer)."""
     try:
         import faster_whisper  # noqa: F401
@@ -170,7 +170,7 @@ def transcribe(path: str, model_size: str = "small", language: str | None = None
     for dev, compute in attempts:
         try:
             log(f"Transcribing with Whisper '{model_size}' on {dev} (first run downloads the model)...")
-            return _run(path, model_size, language, dev, compute, log, on_progress, hints, **({"translate": True} if translate else {}))
+            return _run(path, model_size, language, dev, compute, log, on_progress, hints, **({"translate": True} if translate else {}), **({"beam_size": beam_size} if beam_size != 5 else {}))
         except Exception as e:  # noqa: BLE001
             if dev == "cuda":
                 global _gpu_failed
