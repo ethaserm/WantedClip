@@ -97,7 +97,7 @@ def sample_faces(src: str, info: VideoInfo, start: float, dur: float, detector: 
     sh = max(2, int(round(info.height * sw / info.width / 2)) * 2)
     scale = info.width / sw
     cmd = ["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", src, "-an",
-           "-vf", f"fps={sample_fps},scale={sw}:{sh}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
+           "-vf", f"fps={sample_fps},setpts=PTS-STARTPTS,scale={sw}:{sh}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     nbytes, out, i = sw * sh * 3, [], 0
     try:
@@ -129,7 +129,7 @@ def sample_motion_focus(src: str, info: VideoInfo, start: float, dur: float, axi
     sw = min(width, info.width) // 2 * 2
     sh = max(2, int(round(info.height * sw / info.width / 2)) * 2)
     cmd = ["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", src, "-an",
-           "-vf", f"fps={sample_fps},scale={sw}:{sh},format=gray", "-f", "rawvideo", "-"]
+           "-vf", f"fps={sample_fps},setpts=PTS-STARTPTS,scale={sw}:{sh},format=gray", "-f", "rawvideo", "-"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     nbytes, frames = sw * sh, []
     try:

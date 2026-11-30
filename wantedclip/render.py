@@ -565,7 +565,7 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
             for (first, count), (a, _b) in zip(spans, pieces):
                 decoder = subprocess.Popen(
                     ["ffmpeg", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{count / fps + 0.5 / fps:.3f}", "-i", src,
-                     "-an", "-vf", f"fps={fps},scale={info.width}:{info.height}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],      # always this size, even if the recording changes size inside the clip
+                     "-an", "-vf", f"fps={fps},setpts=PTS-STARTPTS,scale={info.width}:{info.height}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],      # always this size, even if the recording changes size inside the clip. setpts: a live .ts recording has a start time of its own (often 1 to 2 seconds), so the first picture after the seek is not at 0 and the raw output would repeat it to fill the gap (a frozen start)
                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=frame_bytes)
                 ahead = _Prefetch(decoder.stdout, frame_bytes)     # the decoder is read from a thread of its own: the next pictures are ready in time
                 try:
