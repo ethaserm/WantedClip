@@ -2354,6 +2354,9 @@ class Handler(BaseHTTPRequestHandler):
                     shutil.copy2(f, copy)
             else:
                 shutil.copy2(f, copy)                                    # the edit keeps its own copy: re-exporting the clip later must not change it
+            if not body.get("as_sound"):
+                camp = campaigns.effective(c, p["export"], store.campaigns())
+                ed.remember_campaign(eid, camp["id"] if camp else "")        # the finished video is for the campaign of the first clip in it
             try:
                 if body.get("as_sound"):
                     return self._ve(ed.add_audio, eid, copy, c.get("title") or f.stem, move=True)
@@ -2693,8 +2696,12 @@ class Handler(BaseHTTPRequestHandler):
         words = editcaptions.all_words(caps) if caps else []
         (folder / "transcript.json").write_text(json.dumps({"language": "", "duration": seconds, "model": "", "words": words}, ensure_ascii=False), encoding="utf-8")        # what is said, so the post text can be written from it
 
+        camp = campaigns.find(store.campaigns(), doc.get("campaign"))          # still there? (it may have been deleted since)
+
         def apply(q):
             q["title"], q["duration"], q["status"], q["stage"], q["progress"], q["message"], q["edit"] = name, seconds, "ready", "done", 1.0, "", {"id": eid}
+            if camp:                                                          # posted with the campaign's rules (title words, lines, hashtags) like any campaign clip
+                q["export"] = {**(q.get("export") or {}), "campaign": camp["id"]}
             if again:
                 q["clips"][0].update(end=seconds, title=name, render="done", pct=1.0, file="clip_01.mp4", error="", made=time.time())
             else:
@@ -2702,7 +2709,7 @@ class Handler(BaseHTTPRequestHandler):
                                "pct": 1.0, "file": "clip_01.mp4", "layout": None, "error": "", "uid": 1, "made": time.time()}]
         store.update(pid, apply)
         ed.remember_sent(eid, pid)
-        self._json({"pid": pid, "idx": 0, "title": name, "again": again}, 201)
+        self._json({"pid": pid, "idx": 0, "title": name, "again": again, "campaign": (camp or {}).get("name", "")}, 201)
 
     def h_ve_open_folder(self, qs, eid):
         ed = self._edits()

@@ -5,7 +5,7 @@ import time
 
 import pytest
 from test_gui import api  # noqa: F401  (the app fixtures live in test_gui.py)
-from test_youtube import app_api, connect_in_app, google  # noqa: F401  (the app and the pretend Google live in test_youtube.py)
+from test_youtube import app_api, connect_in_app, google, make_project  # noqa: F401  (the app and the pretend Google live in test_youtube.py)
 
 from wantedclip.media import probe
 
@@ -109,3 +109,43 @@ def test_a_sent_clip_has_a_picture_on_the_clips_page_and_the_screen_has_the_butt
     root = Path(__file__).resolve().parent.parent / "wantedclip" / "gui" / "static"
     js, app_js = (root / "videoeditor.js").read_text(encoding="utf-8"), (root / "app.js").read_text(encoding="utf-8")
     assert "/send`" in js and "Add to my Clips" in js and "Post to YouTube (private)" in js and "p.edit ? h('a'" in app_js and "Open the edit" in app_js
+
+
+@needs_ffmpeg
+def test_an_edit_made_from_a_campaign_clip_is_sent_and_posted_in_that_campaign(app_api, google, tmp_path):
+    c = app_api
+    pid = make_project(c, n_ready=1)
+    clip_file = c.store.dir(pid) / "clip_01_x.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=360x640:r=30:d=4", "-f", "lavfi", "-i", "sine=frequency=300:d=4", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", str(clip_file)], check=True)
+    code, made = c.call("POST", "/api/campaigns", {"name": "Foltyn GTA 6", "rules": {"hashtags": ["#foltyn"], "add_text": "Clipped for Foltyn", "title_words": ["GTA 6"]}})
+    cid = made["saved"]
+    assert c.call("POST", f"/api/projects/{pid}/export-settings", {"campaign": cid})[0] == 200
+    eid = c.call("POST", "/api/videoeditor", {"add": {"clip": {"pid": pid, "idx": 0}}})[1]["doc"]["id"]
+    assert c.call("POST", f"/api/videoeditor/{eid}", {"name": "Cop follow"})[0] == 200
+    assert c.call("POST", f"/api/videoeditor/{eid}/export", {})[0] == 202
+    wait_for(lambda: c.call("GET", f"/api/videoeditor/{eid}/export")[1]["state"] == "done")
+    code, r = c.call("POST", f"/api/videoeditor/{eid}/send", {})
+    assert code == 201 and r["campaign"] == "Foltyn GTA 6"                                          # it came from a campaign clip, so it goes out for that campaign
+    sent = c.call("GET", f"/api/projects/{r['pid']}")[1]
+    assert sent["clips"][0]["campaign_id"] == cid
+    connect_in_app(c, google)
+    assert c.call("POST", f"/api/projects/{r['pid']}/youtube", {"items": [{"idx": 0}]})[1]["campaigns"] == ["Foltyn GTA 6"]
+    assert c.app.uploads.wait(30)
+    sn = google.insert_body["snippet"]
+    assert "GTA 6" in sn["title"] and "Clipped for Foltyn" in sn["description"] and "#foltyn" in sn["description"]
+
+
+@needs_ffmpeg
+def test_an_edit_made_from_a_clip_with_no_campaign_stays_without_one(app_api, tmp_path):
+    c = app_api
+    pid = make_project(c, n_ready=1)
+    clip_file = c.store.dir(pid) / "clip_01_x.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=360x640:r=30:d=3", "-f", "lavfi", "-i", "sine=frequency=300:d=3", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", str(clip_file)], check=True)
+    c.call("POST", "/api/campaigns", {"name": "Other", "rules": {"add_text": "Other line"}})
+    eid = c.call("POST", "/api/videoeditor", {"add": {"clip": {"pid": pid, "idx": 0}}})[1]["doc"]["id"]
+    assert c.call("POST", f"/api/videoeditor/{eid}/export", {})[0] == 202
+    wait_for(lambda: c.call("GET", f"/api/videoeditor/{eid}/export")[1]["state"] == "done")
+    r = c.call("POST", f"/api/videoeditor/{eid}/send", {})[1]
+    assert r["campaign"] == "" and c.call("GET", f"/api/projects/{r['pid']}")[1]["clips"][0]["campaign_id"] == ""

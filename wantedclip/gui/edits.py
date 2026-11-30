@@ -421,6 +421,13 @@ class Edits:
         threading.Thread(target=run, daemon=True).start()
         return self.captions_status(eid)
 
+    def remember_campaign(self, eid: str, cid: str) -> None:
+        """The campaign of the first clip put in this edit ("" = none): what the finished video is posted for. Later clips do not change it."""
+        def put(d):
+            if "campaign" not in d:
+                d["campaign"] = cid
+        self._change(eid, put)
+
     def remember_sent(self, eid: str, pid: str) -> None:
         """Note which project got this edit's finished video, so sending again updates it instead of making a second one."""
         self._change(eid, lambda d: d.update(sent={"pid": pid}))

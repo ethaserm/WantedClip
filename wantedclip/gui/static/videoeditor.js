@@ -1411,14 +1411,14 @@ window.WantedVideoEditor = (D) => {
               btn.disabled = true;
               try {
                 const r = await api('POST', `/api/videoeditor/${eid}/send`, {});
-                let line = r.again ? 'Your clips have the newest video now.' : 'It is in your clips now.', queued = false;
+                let line = (r.again ? 'Your clips have the newest video now.' : 'It is in your clips now.') + (r.campaign ? ` It is in the campaign "${r.campaign}", so its rules are added when you post it.` : ''), queued = false;
                 if (post) {
                   const yt = await api('GET', '/api/youtube');
                   if (!yt.connected) line += ' To post it, connect your YouTube channel first (Settings, then YouTube channel).';
                   else {
                     const res = await api('POST', `/api/projects/${r.pid}/youtube`, { items: [{ idx: r.idx }], privacy: 'private' });
                     queued = !!res.queued;
-                    line = queued ? 'Uploading to YouTube as Private. It shows under Posted on the Clips page when it is there.' : ((res.skipped || []).map((x) => x.reason).join(' ') || line);
+                    line = queued ? 'Uploading to YouTube as Private' + ((res.campaigns || []).length ? ` with the rules of "${res.campaigns.join('", "')}"` : '') + '. It shows under Posted on the Clips page when it is there.' : ((res.skipped || []).map((x) => x.reason).join(' ') || line);
                   }
                 }
                 msg.textContent = line;

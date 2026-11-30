@@ -722,13 +722,19 @@ class Manager:
         mode = mine.get("reframe") or exp["reframe"]
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
+        clip_brand, overlay = exp.get("brand") or None, None
+        camp = campaigns.effective(mine, exp, self.store.campaigns())            # a campaign clip keeps its banner (and moving watermark) when it is made again
+        if camp and campaigns.banner_file(camp) and (self.store.brand_dir / campaigns.banner_file(camp)).is_file():
+            clip_brand = {**(exp.get("brand") or {}), **campaigns.banner_brand(camp)}
+            logo = str(self.store.brand_dir / campaigns.banner_file(camp))
+            overlay = campaigns.overlay_for(camp, self.store.brand_dir)
         res = pipeline.render_clips(
             src, probe(src), words, [Clip.from_dict(c) for c in p["clips"]], str(out_dir), [idx], reframe=mode,
             size=output_size(exp.get("res", "1080"), exp.get("format", "vertical")), caption_style=exp["caption_style"], hook=False,
             detector=self._get_detector("auto" if mode in NEEDS_FACES else "center", log), log=log, names=[f"clip_{i + 1:02d}" for i in range(len(p["clips"]))],
             design=exp.get("design") or None, tighten=exp.get("tighten", "off"), normalize=bool(exp.get("normalize")), music=music, music_volume=int(exp.get("music_volume", 20)),
-            brand=exp.get("brand") or None, logo=logo, zoom=exp.get("zoom", "off"), backdrop=exp.get("backdrop", "black"), grade=exp.get("grade", "off"), fade=exp.get("fade", "off"),
-            title_text="", sound=exp.get("sound", "keep"), layout={**(exp.get("layout") or {}), **(mine.get("framing") or {})} or None,
+            brand=clip_brand, logo=logo, zoom=exp.get("zoom", "off"), backdrop=exp.get("backdrop", "black"), grade=exp.get("grade", "off"), fade=exp.get("fade", "off"),
+            title_text="", sound=exp.get("sound", "keep"), overlay=overlay, layout={**(exp.get("layout") or {}), **(mine.get("framing") or {})} or None,
             mark_text=self.store.settings().get("watermark_text") or None, mark_pos=self.store.settings().get("watermark_pos") or "top-right", duck=exp.get("music_duck", "strong"))
         return str(out_dir / res[0]["file"])
 
