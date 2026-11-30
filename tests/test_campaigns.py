@@ -78,10 +78,11 @@ def test_required_hashtags_and_lines_are_added_once_and_the_checklist_says_what_
     assert out["description"] == "Wild.\n\nClipped with ClipUp\n\nclipup.live"
     assert camp_mod.apply_required(out, camp) == out                                        # again: nothing is added twice
     assert camp_mod.apply_required(fields, None) == fields
+    assert out["title"] == "Kai chose violence | GTA 6"                                     # the title must say it: added at the end
     clip = {"start": 0.0, "end": 45.0, "title": "Kai chose violence"}
     got = {c["id"]: c["ok"] for c in camp_mod.checks(out, clip, camp, [], exported_with_banner=False)}
     assert got["tag:#clipup"] is True and got["text:clipup.live"] is True                    # added for you
-    assert got["title:GTA 6"] is False and got["max"] is False and got["min"] is True        # the title does not say it; 45 seconds is too long
+    assert got["title:GTA 6"] is True and got["max"] is False and got["min"] is True         # the title says it now; 45 seconds is too long
     assert got["banner"] is False and got["note:Post before 6pm"] is None                   # not exported yet; a rule only you can check
     ticked = {c["id"]: c["ok"] for c in camp_mod.checks({**out, "title": "GTA 6: Kai chose violence"}, {**clip, "end": 30.0}, camp, ["note:Post before 6pm"], True)}
     assert all(v is True for v in ticked.values())
@@ -309,3 +310,29 @@ def test_a_project_can_be_started_inside_a_campaign_from_the_start_screen(api, v
     assert "campaign" not in api.call("GET", "/api/settings")[1] or not api.call("GET", "/api/settings")[1].get("campaign")   # and it is not remembered for the next project
     js = (__import__("pathlib").Path(__file__).resolve().parent.parent / "wantedclip" / "gui" / "static" / "app.js").read_text(encoding="utf-8")
     assert "Campaign (optional)" in js and "campaign: state.campaign" in js
+
+
+def test_the_title_words_are_added_when_missing_and_the_title_stays_within_what_youtube_allows():
+    camp = {"id": "aaaaaaaa", "name": "A", "rules": {"title_words": ["GTA 6", "Foltyn"]}}
+    got = camp_mod.apply_required({"title": "Foltyn follows a cop to see where it leads #gta #gaming"}, camp)["title"]
+    assert got == "Foltyn follows a cop to see where it leads | GTA 6"                       # "Foltyn" was already there (any case); hashtags are not part of a title
+    assert camp_mod.apply_required({"title": got}, camp)["title"] == got                       # and nothing is added twice
+    long = camp_mod.apply_required({"title": "x" * 120}, camp)["title"]
+    assert len(long) <= 100 and long.endswith("| GTA 6 | Foltyn")                            # the clip's own words give way, the required ones stay
+    assert camp_mod.apply_required({"title": "Anything"}, {"rules": {}})["title"] == "Anything"
+    assert camp_mod.apply_required({}, camp)["title"] == "GTA 6 | Foltyn"
+
+
+def test_the_clips_page_shows_and_sets_the_campaign_of_each_clip(api):
+    a, _ = make(api, "A", rules={"title_words": ["GTA 6"]})
+    pid = stream_project(api, clips=1)
+    row = api.call("GET", "/api/clips/day")[1]["clips"][0]
+    assert row["campaign"] == "" and row["campaign_own"] == ""                              # no campaign yet
+    assert api.call("POST", f"/api/projects/{pid}/clips/0", {"campaign": a})[0] == 200      # chosen on the card
+    row = api.call("GET", "/api/clips/day")[1]["clips"][0]
+    assert row["campaign"] == a and row["campaign_own"] == a
+    api.call("POST", f"/api/projects/{pid}/clips/0", {"campaign": ""})                      # back to following the project
+    api.call("POST", f"/api/projects/{pid}/export-settings", {"campaign": a})
+    row = api.call("GET", "/api/clips/day")[1]["clips"][0]
+    assert row["campaign"] == a and row["campaign_own"] == ""                               # in it through the project
+    assert api.call("POST", f"/api/projects/{pid}/clips/0", {"campaign": "deadbeef"})[0] == 400

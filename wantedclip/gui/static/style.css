@@ -799,3 +799,5 @@ html:not([data-disguise]) .ve-tab{border-radius:99px}
 .splitrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--border)}
 .splitrow input[type=text]{flex:1 1 160px;min-width:120px}
 .splitplay.on{background:var(--accent);border-color:var(--accent);color:#fff}
+
+.clipinfo .wacts select{width:auto;max-width:210px;padding:6px 28px 6px 11px;font-size:.85rem}

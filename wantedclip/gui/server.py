@@ -2100,7 +2100,8 @@ class Handler(BaseHTTPRequestHandler):
                 elif c.get("render") == "rendering":
                     msg = str(p.get("message") or "")
                     say = msg if msg.startswith("Listening") else f"Exporting {int(float(c.get('pct') or 0) * 100)}%"
-                rows.append({"pid": p["id"], "idx": i, "uid": c.get("uid"), "say": say, "title": c.get("title", ""), "hook": c.get("hook", ""),
+                mine = campaigns.effective(c, p.get("export") or {}, self.app.store.campaigns())
+                rows.append({"pid": p["id"], "idx": i, "uid": c.get("uid"), "say": say, "campaign": (mine or {}).get("id", ""), "campaign_own": c.get("campaign") or "", "title": c.get("title", ""), "hook": c.get("hook", ""),
                              "rating": int(round(float(c.get("score") or 0))), "reason": c.get("reason", ""), "streamer": streamer,
                              "made": float(c.get("made") or p.get("created") or 0), "render": c.get("render", "none"), "ready": ready,
                              "error": c.get("error", ""), "youtube": c.get("youtube") if self._on_this_channel(c) else None, "skipped": bool(c.get("skipped")),
@@ -3066,7 +3067,7 @@ class Handler(BaseHTTPRequestHandler):
             posts[i]["platform"] = platform
             camp = campaigns.effective(p["clips"][i], p["export"], self.app.store.campaigns())
             if camp:                                                               # the campaign's required hashtags and lines go in by themselves
-                posts[i].update({k: v for k, v in campaigns.apply_required(posts[i], camp).items() if k in ("description", "hashtags")})
+                posts[i].update({k: v for k, v in campaigns.apply_required(posts[i], camp).items() if k in ("title", "description", "hashtags")})
 
         def apply(q):
             for i, post in posts.items():
@@ -3445,7 +3446,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "Choose at least one clip.")
         acct.save_prefs(privacy, category)
         words, base_tags = self._yt_words(pid), self.app.store.settings().get("base_tags", "")
-        queued, skipped, seen = 0, [], set()
+        queued, skipped, seen, used = 0, [], set(), []
         for it in items[:60]:
             idx = it.get("idx") if isinstance(it, dict) else None
             if not isinstance(idx, int) or isinstance(idx, bool) or not 0 <= idx < len(p["clips"]) or idx in seen:
@@ -3475,9 +3476,11 @@ class Handler(BaseHTTPRequestHandler):
             meta = ytupload.video_metadata(fields, category=category, privacy=privacy, publish_at=when, seconds=float(c["end"]) - float(c["start"]))
             self.app.uploads.submit(pid, c["uid"], f, meta, title=meta["snippet"]["title"])
             queued += 1
+            if camp and camp.get("name") not in used:
+                used.append(camp.get("name"))
         if not queued and not skipped:
             raise ApiError(400, "Choose at least one clip.")
-        self._json({**self._yt_status(), "queued": queued, "skipped": skipped})
+        self._json({**self._yt_status(), "queued": queued, "skipped": skipped, "campaigns": used})
 
     # -- media
     def h_media_source(self, qs, pid):

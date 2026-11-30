@@ -19,6 +19,7 @@ from .brand import LOGO_POSITIONS
 MAX_CAMPAIGNS = 40
 PCT_MIN, PCT_MAX = 8, 60                      # how wide the banner is, as a share of the video's width
 NOTE_LIMIT = 12
+TITLE_MAX = 100                               # what YouTube allows in a title
 ID_RE = re.compile(r"[0-9a-f]{8}")
 
 
@@ -170,6 +171,14 @@ def apply_required(fields: dict, c: dict | None) -> dict:
         have = [t for t in out.get("hashtags") or [] if t not in rules["hashtags"]]
         out["hashtags"] = [*rules["hashtags"], *have]
         out["required_hashtags"] = list(rules["hashtags"])
+    words = rules.get("title_words") or []
+    if words:                                                             # the title must say these: the ones it does not say yet are added at the end, and the clip's own words are cut short to make room
+        title = re.sub(r"\s*#\w+", "", str(out.get("title") or "")).strip()
+        missing = [w for w in words if w.lower() not in title.lower()]
+        if missing:
+            tail = " | " + " | ".join(missing)
+            room = TITLE_MAX - len(tail)
+            out["title"] = (title[:room].rstrip(" -|:,.") + tail) if title and room >= 12 else " | ".join(missing)[:TITLE_MAX]
     if rules.get("add_text"):
         desc = out.get("description") or ""
         for line in rules["add_text"].splitlines():

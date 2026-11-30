@@ -2824,7 +2824,8 @@ function clipsView() {
       const st = await api('GET', '/api/youtube');
       if (!st.connected) { toast('Connect your YouTube channel first: Settings, then YouTube channel.', true); btn.disabled = false; return; }
       const res = await api('POST', `/api/projects/${r.pid}/youtube`, { items: [{ idx: r.idx }], privacy: 'private' });
-      toast(res.queued ? 'Uploading as Private. It shows under Posted when it is on YouTube.' : ((res.skipped || []).map((s) => s.reason).join(' ') || 'Nothing was uploaded.'), !res.queued);
+      const camp = (res.campaigns || []).length ? ` With the rules of "${res.campaigns.join('", "')}" (title words, lines and hashtags).` : (CAMPS.list.length ? ' No campaign is set for this clip, so no campaign rules were added.' : '');
+      toast(res.queued ? 'Uploading as Private. It shows under Posted when it is on YouTube.' + camp : ((res.skipped || []).map((s) => s.reason).join(' ') || 'Nothing was uploaded.'), !res.queued);
     } catch (e) { toast(e.message, true); }
     btn.disabled = false; load();
   }
@@ -2832,6 +2833,20 @@ function clipsView() {
     btn.disabled = true;
     try { await api('POST', `/api/projects/${r.pid}/export`, { indexes: [r.idx] }); toast('Exporting. It appears here when it is ready.'); } catch (e) { toast(e.message, true); btn.disabled = false; }
     load();
+  }
+  function campaignPick(r) {                                                                 // which campaign this clip is for: its banner and its posting rules
+    const sel = h('select', { 'aria-label': 'Campaign of this clip', title: 'The campaign this clip is for. Its posting rules (title words, description lines, hashtags) are added when you post it.',
+      onchange: async () => {
+        sel.disabled = true;
+        try { await api('POST', `/api/projects/${r.pid}/clips/${r.idx}`, { campaign: sel.value }); toast(sel.value === 'none' ? 'No campaign on this clip.' : sel.value === '' ? 'This clip follows its project.' : 'Campaign set. Export the clip again to put its banner on the video.'); }
+        catch (e) { toast(e.message, true); }
+        sel.disabled = false; load();
+      } },
+      h('option', { value: '' }, r.campaign && !r.campaign_own ? 'Campaign: ' + ((CAMPS.list.find((c) => c.id === r.campaign) || {}).name || 'of the project') : 'Campaign: none yet'),
+      h('option', { value: 'none' }, 'No campaign'),
+      ...CAMPS.list.map((c) => h('option', { value: c.id }, c.name)));
+    sel.value = r.campaign_own || '';
+    return sel;
   }
   function editIt(r) {
     const title = h('input', { type: 'text', value: r.title, maxlength: 120, 'aria-label': 'Title' });
@@ -2871,6 +2886,7 @@ function clipsView() {
         r.other_channel ? h('span', { class: 'tag', title: 'It was posted to a different channel than the one connected now, so it can be posted again' }, 'Posted on ' + r.other_channel + ' (old channel)') : null,
         h('div', { class: 'wacts' },
           exportBtn,
+          CAMPS.list.length && !r.youtube ? campaignPick(r) : null,
           r.ready && !r.youtube && !r.skipped ? h('button', { class: 'btn small primary', title: 'Uploads it to your YouTube channel as Private, so you can check it before it goes public', onclick: (e) => post(r, e.target) }, icon('upload', 14), 'Post (private)') : null,
           r.ready && VE ? h('button', { class: 'btn small ghost', title: 'Open it in the video editor to cut, join and change it by hand', onclick: (e) => openInVideoEditor(r.pid, r.idx, e.currentTarget) }, icon('scissors', 14), 'Video editor') : null,
           !r.youtube ? h('button', { class: 'btn small ghost', title: 'Change the title or the line shown on the video', onclick: () => editIt(r) }, 'Edit') : null,
@@ -2918,7 +2934,7 @@ function clipsView() {
     jobbox, tabs, grid);
   return {
     root,
-    async start() { await load(); timer = setInterval(() => { if (!dead && document.hidden === false) load(); }, 5000); },
+    async start() { await loadCampaigns(); await load(); timer = setInterval(() => { if (!dead && document.hidden === false) load(); }, 5000); },
     destroy() { dead = true; clearInterval(timer); },
   };
 }
