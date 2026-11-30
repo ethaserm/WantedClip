@@ -2798,9 +2798,24 @@ function clipsView() {
   const FILTERS = [['todo', 'To post'], ['posted', 'Posted'], ['skipped', 'Skipped'], ['all', 'All']];
   const grid = h('div', { class: 'clipgroups' });
   const tabs = h('div', { class: 'wacts', style: { marginBottom: '12px', alignItems: 'center' } });
+  const jobbox = h('div', { class: 'hint', style: { margin: '0 0 12px', display: 'none' } });         // what the exporter is doing, shown while clips are waiting
+  async function jobs() {
+    if (!rows.some((r) => r.render === 'queued' || r.render === 'rendering')) { jobbox.style.display = 'none'; return; }
+    try {
+      const j = await api('GET', '/api/jobs');
+      const mins = (n) => (n < 90 ? n + ' s' : Math.round(n / 60) + ' min');
+      let t;
+      if (j.current) t = `The exporter is working on "${j.current.title}" (${j.current.kind === 'render' ? 'exporting' : j.current.kind}) for ${mins(j.current.seconds)}.` + (j.waiting ? ` ${j.waiting} more waiting.` : '') + (j.current.seconds > 120 && j.where ? ' It is in: ' + j.where.slice(-3).join(' \u2192 ') : '');
+      else if (j.healed) t = `Nothing was running, so ${j.healed} clip${j.healed === 1 ? '' : 's'} that waited for nothing ${j.healed === 1 ? 'was' : 'were'} put back. Press Export on them again.`;
+      else if (j.restarted) t = 'The exporter had stopped. It has been started again.';
+      else t = j.waiting ? `${j.waiting} job${j.waiting === 1 ? '' : 's'} waiting to start.` : 'Starting...';
+      jobbox.textContent = t; jobbox.style.display = '';
+      if (j.healed || j.restarted) setTimeout(load, 500);
+    } catch (e) { /* the page looks again in a few seconds */ }
+  }
   const inList = (r, f) => (f === 'all' ? true : f === 'posted' ? !!r.youtube : f === 'skipped' ? r.skipped : !r.youtube && !r.skipped);
   async function load() {
-    try { rows = (await api('GET', '/api/clips/day')).clips; paint(); }
+    try { rows = (await api('GET', '/api/clips/day')).clips; paint(); jobs(); }
     catch (e) { painted = ''; if (!/fetch|network|load failed/i.test(e.message)) fill(grid, h('div', { class: 'err' }, icon('alert', 22), h('div', {}, e.message))); }
   }
   async function post(r, btn) {
@@ -2900,7 +2915,7 @@ function clipsView() {
   }
   root.append(h('div', { class: 'section-title', style: { marginTop: '8px' } }, h('h2', {}, 'Clips from streams')),
     h('p', { class: 'hint', style: { margin: '0 0 12px' } }, 'Every clip the streams have made, newest first, from all of them in one list. Post sends a clip to your channel as Private so you can check it first; Skip puts it aside.'),
-    tabs, grid);
+    jobbox, tabs, grid);
   return {
     root,
     async start() { await load(); timer = setInterval(() => { if (!dead && document.hidden === false) load(); }, 5000); },

@@ -2080,6 +2080,10 @@ class Handler(BaseHTTPRequestHandler):
                     queued += len(todo)
         self._json({"projects": len(pids), "queued": queued})
 
+    def h_jobs(self, qs):
+        """What the exporter is doing right now (the Clips page shows it while clips are waiting)."""
+        self._json(self.app.manager.snapshot())
+
     def h_clips_day(self, qs):
         """Every clip the streams have made, newest first, from all projects: one list to look through, post or skip."""
         from ..titles import video_label
@@ -3628,6 +3632,7 @@ ROUTES = [
     ("GET", re.compile(r"/media/music/([A-Za-z0-9_-]{1,40})"), Handler.h_media_music),
     ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)/sfx"), Handler.h_clip_sfx),
     ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)/skip"), Handler.h_clip_skip),
+    ("GET", re.compile(r"/api/jobs"), Handler.h_jobs),
     ("GET", re.compile(r"/api/clips/day"), Handler.h_clips_day),
     ("GET", re.compile(r"/api/editor"), Handler.h_editor_state),
     ("POST", re.compile(r"/api/editor/sample-preview"), Handler.h_editor_sample_preview),

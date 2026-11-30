@@ -7,6 +7,7 @@ import os
 import queue
 import shutil
 import re
+import sys
 import threading
 import time
 import traceback
@@ -54,12 +55,62 @@ class Manager:
         self._lock = threading.Lock()
         self._detector = None
         self._detector_kind: str | None = None
+        self.current: dict | None = None                           # what the worker is doing right now: {pid, kind, since}
+        self._idle_since: float | None = None
         self._recover()
-        threading.Thread(target=self._loop, daemon=True, name="jobs").start()
+        self._thread = None
+        self._start_worker()
+
+    def _start_worker(self) -> None:
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="jobs")
+        self._thread.start()
+
+    def _ensure_worker(self) -> bool:
+        """The worker that does the jobs one by one is started again if it ever stopped (nothing would be made again until the app was restarted). True if it had to be."""
+        t = getattr(self, "_thread", False)
+        if t is False or (t is not None and t.is_alive()):
+            return False
+        self._start_worker()
+        return True
+
+    def snapshot(self) -> dict:
+        """For the Clips page: is the worker alive, what is it busy with and for how long, and where in the code it is right now (so a stuck job can be named).
+        Clips that say they are waiting when nothing is running and nothing is queued are put back to "not exported" (a job that was lost)."""
+        restarted = self._ensure_worker()
+        t, cur, now = getattr(self, "_thread", None), self.current, time.time()
+        out: dict = {"alive": bool(t and t.is_alive()), "restarted": restarted, "waiting": self.q.qsize(), "current": None, "healed": 0}
+        if cur:
+            self._idle_since = None
+            title = (self.store.get(cur["pid"]) or {}).get("title", "")
+            out["current"] = {"title": title, "kind": cur["kind"], "seconds": int(now - cur["since"])}
+            frame = sys._current_frames().get(t.ident) if t is not None else None
+            if frame is not None:
+                out["where"] = [f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in traceback.extract_stack(frame)[-5:]]
+        elif not out["waiting"]:
+            self._idle_since = self._idle_since or now
+            if now - self._idle_since > 8:                          # idle for a while, yet clips still say they wait: that work was lost
+                def fix(q):
+                    n = 0
+                    for c in q.get("clips", []):
+                        if c.get("render") in ("queued", "rendering"):
+                            c.update(render="none", pct=0)
+                            n += 1
+                    if n and q.get("status") in ("queued", "rendering"):
+                        q.update(status="ready", stage="done", progress=1.0, message="")
+                    return n
+                for q in self.store.all():
+                    if any(c.get("render") in ("queued", "rendering") for c in q.get("clips", [])):
+                        got = [0]
+                        self.store.update(q["id"], lambda x, got=got: got.__setitem__(0, fix(x)))
+                        out["healed"] += got[0]
+        else:
+            self._idle_since = None
+        return out
 
     # ------------------------------------------------------------------ public
     def _put(self, background: bool, item: tuple) -> None:
         self.q.put((1 if background else 0, next(self._seq), *item))
+        self._ensure_worker()
 
     def _wait_text(self, what: str, background: bool = False) -> str:
         """"Waiting to start..." with how many jobs are in front, so a project that waits behind a stream's clips does not look stuck."""
@@ -148,6 +199,7 @@ class Manager:
             ev = threading.Event()
             with self._lock:
                 self._events[pid] = ev
+                self.current = {"pid": pid, "kind": kind, "since": time.time()}
                 if pid in self._pending_cancel:
                     self._pending_cancel.discard(pid)
                     ev.set()
@@ -161,13 +213,21 @@ class Manager:
                 else:
                     self._render(pid, arg, ev, background=prio == 1)
             except Cancelled:
-                self._on_cancel(pid)
+                self._safely(self._on_cancel, pid)
             except (Exception, SystemExit) as e:  # noqa: BLE001
                 self._log(pid, traceback.format_exc())
-                self._on_error(pid, friendly(e))
+                self._safely(self._on_error, pid, friendly(e))
             finally:
                 with self._lock:
                     self._events.pop(pid, None)
+                    self.current = None
+
+    def _safely(self, fn, *args) -> None:
+        """Tidying up after a job must never stop the worker."""
+        try:
+            fn(*args)
+        except Exception:  # noqa: BLE001
+            self._log(args[0], traceback.format_exc())
 
     def _log(self, pid: str, text: str) -> None:
         try:
