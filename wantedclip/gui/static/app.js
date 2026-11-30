@@ -255,7 +255,11 @@ async function openUpdate() {
   };
   const go = h('button', { class: 'btn primary', onclick: async () => {
     go.disabled = true;
-    try { await api('POST', '/api/update/install', {}); showProgress(); } catch (e) { toast(e.message, true); go.disabled = false; }
+    try {
+      const list = await api('GET', '/api/projects').catch(() => []);
+      if (list.some((p) => ['queued', 'analyzing', 'rendering'].includes(p.status) && !p.stream) && !confirm('A project is still being made. Updating restarts the app; the project carries on by itself afterwards. Update now?')) { go.disabled = false; return; }
+      await api('POST', '/api/update/install', {}); showProgress();
+    } catch (e) { toast(e.message, true); go.disabled = false; }
   } }, icon('download', 16), 'Update now');
   fill(body, head(`Version ${u.version} is ready (you have ${u.current})`),
     u.notes ? h('p', { class: 'hint', style: { whiteSpace: 'pre-wrap' } }, u.notes.slice(0, 600)) : null,

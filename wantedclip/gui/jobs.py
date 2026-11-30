@@ -106,10 +106,30 @@ class Manager:
             return pid in self._events
 
     # ------------------------------------------------------------------ internals
+    MAX_RESUMES = 2                      # a project that was in the middle of something when the app closed carries on by itself this many times an hour
+
+    def _may_resume(self, p: dict) -> bool:
+        now = time.time()
+        return len([t for t in (p.get("resumed") or []) if isinstance(t, (int, float)) and now - t < 3600]) < self.MAX_RESUMES
+
     def _recover(self) -> None:
-        """Jobs can't survive a restart: tidy anything that was in flight."""
+        """A job cannot survive the app closing (an update, a restart, a crash), but the project can carry on: what was in flight is started again by itself
+        (at most twice an hour, so something that crashes the app cannot loop); anything else is tidied up."""
         for p in self.store.all():
             if p["status"] not in ("queued", "analyzing", "rendering"):
+                continue
+            pid, clips = p["id"], p.get("clips") or []
+            source = p.get("source")
+            can_analyze = not clips and p["status"] in ("queued", "analyzing") and (p.get("source_url") or (source and Path(source).is_file()))
+            todo = [i for i, c in enumerate(clips) if c.get("render") in ("queued", "rendering")]
+            if not p.get("stream") and self._may_resume(p) and (can_analyze or (clips and todo and source and Path(source).is_file())):
+                stamp = [t for t in (p.get("resumed") or []) if isinstance(t, (int, float)) and time.time() - t < 3600] + [time.time()]
+                self.store.update(pid, lambda q, stamp=stamp: q.update(resumed=stamp))
+                if can_analyze:
+                    self.submit_analyze(pid)
+                else:
+                    self.submit_render(pid, todo)
+                self.store.update(pid, lambda q: q.update(message="The app was restarted, so this carries on by itself..."))
                 continue
 
             def fix(q):
@@ -120,7 +140,7 @@ class Manager:
                     q.update(status="ready", stage="done", progress=1.0)
                 else:
                     q.update(status="error", error="This was interrupted when the app closed. Click Try again.")
-            self.store.update(p["id"], fix)
+            self.store.update(pid, fix)
 
     def _loop(self) -> None:
         while True:
