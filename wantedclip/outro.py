@@ -6,9 +6,11 @@ It is added at the end, so nothing in the clip is covered. It is made to match t
 without touching the clip's own picture; if the two cannot be joined that way they are joined by making the video again. Never on a campaign clip."""
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import cv2
@@ -195,6 +197,52 @@ def join(clip: Path, card: Path, out: Path, work: Path) -> None:
           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out)], "the end card could not be joined")
 
 
+CACHE_KEEP = 8                                                   # cards kept ready (different sizes, sounds and wordings)
+
+
+def cache_dir() -> Path:
+    return Path(tempfile.gettempdir()) / "wantedclip-endcards"
+
+
+def card_key(cfg: dict, size: tuple[int, int], fps: float, rate: int, channels: int) -> str:
+    """What makes one card different from another: the card chosen in Settings and the picture and sound it has to match."""
+    parts = [cfg["mode"], size[0], size[1], f"{fps:g}", rate, channels]
+    if cfg["mode"] == "custom":
+        f = Path(cfg["file"])
+        parts += [str(f), f.stat().st_size, int(f.stat().st_mtime)]
+    else:
+        parts += [cfg["title"], cfg["name"], cfg["line"], cfg["seconds"]]
+    return hashlib.sha1("|".join(map(str, parts)).encode("utf-8")).hexdigest()[:20]
+
+
+def ready_card(cfg: dict, work: Path, size: tuple[int, int], fps: float, rate: int, channels: int) -> Path:
+    """The card for these clips: made once, then reused for every clip that needs the same one (making it takes longer than joining it)."""
+    try:
+        cache = cache_dir()
+        cache.mkdir(parents=True, exist_ok=True)
+        kept = cache / f"{card_key(cfg, size, fps, rate, channels)}.mp4"
+    except OSError:
+        kept = None
+    if kept is not None and kept.is_file() and kept.stat().st_size > 1000:
+        return kept
+    card = work / "card.mp4"
+    if cfg["mode"] == "custom":
+        fit_custom(cfg["file"], card, size, fps, rate, channels)
+    else:
+        build_card(card, work, size, fps, cfg, rate, channels)
+    if kept is not None:
+        try:
+            tmp = kept.with_suffix(".part")
+            shutil.copyfile(card, tmp)
+            tmp.replace(kept)                                     # appears whole or not at all
+            for old in sorted(cache.glob("*.mp4"), key=lambda f: f.stat().st_mtime, reverse=True)[CACHE_KEEP:]:
+                old.unlink(missing_ok=True)
+            return kept
+        except OSError:
+            pass
+    return card
+
+
 def attach(file, cfg: dict, work, log=print) -> bool:
     """Put the end card at the end of the finished clip `file` (replaced in place). True when it was added; the clip is left as it was when anything goes wrong."""
     clip, work = Path(file), Path(work) / "outro"
@@ -206,11 +254,7 @@ def attach(file, cfg: dict, work, log=print) -> bool:
             return False
         rate, channels = _audio_of(clip)
         work.mkdir(parents=True, exist_ok=True)
-        card = work / "card.mp4"
-        if cfg["mode"] == "custom":
-            fit_custom(cfg["file"], card, (info.width, info.height), info.fps, rate, channels)
-        else:
-            build_card(card, work, (info.width, info.height), info.fps, cfg, rate, channels)
+        card = ready_card(cfg, work, (info.width, info.height), info.fps, rate, channels)
         joined = work / "joined.mp4"
         join(clip, card, joined, work)
         joined.replace(clip)

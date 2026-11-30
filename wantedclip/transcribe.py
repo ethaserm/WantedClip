@@ -4,6 +4,7 @@ from __future__ import annotations
 import gc
 import re
 import sys
+import threading
 
 
 def _cuda_available() -> bool:
@@ -77,15 +78,36 @@ def _spoken_language(model, audio) -> str | None:
     return lang if lang and prob >= 0.5 else None
 
 
+_loaded: dict = {"key": None, "model": None}     # the speech model stays loaded between clips: loading it takes many seconds on a laptop, and a stream project asks for it once per clip
+_load_lock = threading.Lock()
+
+
+def _get_model(size: str, device: str, compute_type: str):
+    from faster_whisper import WhisperModel
+    key = (WhisperModel, size, device, compute_type)
+    with _load_lock:
+        if _loaded["key"] == key:
+            return _loaded["model"]
+        _loaded.update(key=None, model=None)                       # only one model is kept, so a bigger one never sits next to the old one in memory
+        gc.collect()
+        model = WhisperModel(size, device=device, compute_type=compute_type)
+        _loaded.update(key=key, model=model)
+        return model
+
+
+def forget_model() -> None:
+    with _load_lock:
+        _loaded.update(key=None, model=None)
+    gc.collect()
+
+
 def _run(path: str, model_size: str, language: str | None, device: str, compute_type: str, log,
          on_progress=None, hints: str = "", translate: bool = False):
-    from faster_whisper import WhisperModel
-
     audio = decode_audio(path)
     if device == "cuda":
         from .cuda import preload_pip_cuda_libs
         preload_pip_cuda_libs()
-    model = WhisperModel(model_size, device=device, compute_type=compute_type)
+    model = _get_model(model_size, device, compute_type)
     task, translated = "transcribe", False
     if translate:                                                      # captions in English, whatever is spoken
         spoken = language or _spoken_language(model, audio)
@@ -153,7 +175,7 @@ def transcribe(path: str, model_size: str = "small", language: str | None = None
             if dev == "cuda":
                 global _gpu_failed
                 _gpu_failed = True
-                gc.collect()
+                forget_model()
                 log(f"  GPU transcription failed ({e}); falling back to CPU. Use --device cpu to skip this.")
                 continue
             text = f"{type(e).__name__}: {e}"

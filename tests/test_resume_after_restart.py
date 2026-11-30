@@ -12,7 +12,7 @@ def queued(monkeypatch):
     """Manager with its work replaced by a note of what it was asked to do (nothing heavy runs)."""
     seen = []
     monkeypatch.setattr(jobs_mod.Manager, "_analyze", lambda self, pid, ev: seen.append(("analyze", pid)))
-    monkeypatch.setattr(jobs_mod.Manager, "_render", lambda self, pid, idx, ev: seen.append(("render", pid, list(idx))))
+    monkeypatch.setattr(jobs_mod.Manager, "_render", lambda self, pid, idx, ev, **kw: seen.append(("render", pid, list(idx))))
     return seen
 
 

@@ -144,7 +144,7 @@ class Manager:
 
     def _loop(self) -> None:
         while True:
-            _prio, _n, kind, pid, arg = self.q.get()
+            prio, _n, kind, pid, arg = self.q.get()
             ev = threading.Event()
             with self._lock:
                 self._events[pid] = ev
@@ -159,7 +159,7 @@ class Manager:
                 elif kind == "more":
                     self._more(pid, arg, ev)
                 else:
-                    self._render(pid, arg, ev)
+                    self._render(pid, arg, ev, background=prio == 1)
             except Cancelled:
                 self._on_cancel(pid)
             except (Exception, SystemExit) as e:  # noqa: BLE001
@@ -672,7 +672,11 @@ class Manager:
             mark_text=self.store.settings().get("watermark_text") or None, mark_pos=self.store.settings().get("watermark_pos") or "top-right", duck=exp.get("music_duck", "strong"))
         return str(out_dir / res[0]["file"])
 
-    def _render(self, pid: str, indexes: list[int], ev: threading.Event) -> None:
+    def _user_waiting(self) -> bool:
+        """True when something you started yourself is waiting for the worker."""
+        return any(e[0] == 0 for e in list(self.q.queue))
+
+    def _render(self, pid: str, indexes: list[int], ev: threading.Event, background: bool = False) -> None:
         def log(text: str) -> None:
             self._log(pid, text)
 
@@ -729,6 +733,10 @@ class Manager:
         for k, idx in enumerate(indexes):
             if ev.is_set():
                 raise Cancelled()
+            if background and k > 0 and self._user_waiting():             # the clips of a watched stream step aside between two clips: what you started goes first, the rest follow after it
+                self._put(True, ("render", pid, list(indexes[k:])))
+                self.store.update(pid, lambda q: q.update(message="Waiting to export: your own jobs go first..."))
+                return
             from .. import licence
             if not licence.allowed():                                   # this month's exports of the plan are used up (see licence.py)
                 msg = licence.limit_message()

@@ -179,3 +179,21 @@ def test_other_languages_are_written_in_english_and_english_is_left_alone(tone_v
 
     out = run(translate=False)                                                         # off: as spoken, exactly as before
     assert "task" not in TranslatingModel.asked[-1] and out["language"] == "pt" and "spoken" not in out
+
+
+def test_the_speech_model_is_loaded_once_for_many_clips(tone_video, monkeypatch):
+    import faster_whisper
+    loaded = []
+
+    class Counting(FakeModel):
+        def __init__(self, *a, **k):
+            loaded.append(a)
+
+    monkeypatch.setattr(faster_whisper, "WhisperModel", Counting)
+    tr.forget_model()
+    for _ in range(3):
+        tr._run(str(tone_video), "base", None, "cpu", "int8", lambda *_: None)
+    assert len(loaded) == 1                                              # three clips, one load
+    tr._run(str(tone_video), "small", None, "cpu", "int8", lambda *_: None)
+    assert len(loaded) == 2                                              # another size is loaded (and the old one let go)
+    tr.forget_model()

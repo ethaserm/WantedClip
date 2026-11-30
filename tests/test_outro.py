@@ -11,6 +11,11 @@ from wantedclip.media import probe
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 
 
+@pytest.fixture(autouse=True)
+def own_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(outro, "cache_dir", lambda: tmp_path / "card-cache")             # every test makes its own cards
+
+
 def make_clip(path, seconds=3, size="360x640", hz=300, audio=True):
     cmd = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s={size}:r=30:d={seconds}"]
     if audio:
@@ -104,3 +109,22 @@ def test_an_export_ends_with_the_card_and_changing_it_means_export_again(api, vi
     api.call("POST", f"/api/projects/{pid}/export", {"indexes": [0]})
     p = api.wait(pid, lambda p: p["clips"][0]["render"] == "done" and not p["clips"][0].get("stale"))
     assert abs(probe(str(api.app.store.dir(pid) / p["clips"][0]["file"])).duration - (first + 3)) < 0.6
+
+
+@needs_ffmpeg
+def test_the_card_is_made_once_and_reused_for_every_clip_of_the_same_kind(tmp_path, monkeypatch):
+    made = []
+    real = outro.build_card
+    monkeypatch.setattr(outro, "build_card", lambda *a, **k: (made.append(a[1:3]) or real(*a, **k)))
+    cfg = {"mode": "builtin", "title": "Want to make clips like this?", "name": "WantedClip", "line": "Link in bio", "seconds": 2.0}
+    for i in range(3):
+        clip = make_clip(tmp_path / f"c{i}.mp4", seconds=2)
+        assert outro.attach(clip, cfg, tmp_path / f"w{i}") is True
+        assert abs(probe(str(clip)).duration - 4.0) < 0.5
+    assert len(made) == 1                                                                 # one card for three clips
+    other = make_clip(tmp_path / "x.mp4", seconds=2)
+    assert outro.attach(other, {**cfg, "name": "Other"}, tmp_path / "wx") is True        # another wording is another card
+    assert len(made) == 2
+    big = make_clip(tmp_path / "big.mp4", seconds=2, size="480x854")
+    assert outro.attach(big, cfg, tmp_path / "wb") is True                                # another size is another card
+    assert len(made) == 3
