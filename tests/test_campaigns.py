@@ -320,7 +320,8 @@ def test_the_title_words_are_added_when_missing_and_the_title_stays_within_what_
     long = camp_mod.apply_required({"title": "x" * 120}, camp)["title"]
     assert len(long) <= 100 and long.endswith("| GTA 6 | Foltyn")                            # the clip's own words give way, the required ones stay
     assert camp_mod.apply_required({"title": "Anything"}, {"rules": {}})["title"] == "Anything"
-    assert camp_mod.apply_required({}, camp)["title"] == "GTA 6 | Foltyn"
+    assert "title" not in camp_mod.apply_required({}, camp)                                    # text without a title is left without one
+    assert camp_mod.apply_required({"title": ""}, camp)["title"] == "GTA 6 | Foltyn"
 
 
 def test_the_clips_page_shows_and_sets_the_campaign_of_each_clip(api):
@@ -336,3 +337,14 @@ def test_the_clips_page_shows_and_sets_the_campaign_of_each_clip(api):
     row = api.call("GET", "/api/clips/day")[1]["clips"][0]
     assert row["campaign"] == a and row["campaign_own"] == ""                               # in it through the project
     assert api.call("POST", f"/api/projects/{pid}/clips/0", {"campaign": "deadbeef"})[0] == 400
+
+
+def test_post_text_written_before_the_campaign_was_chosen_shows_with_the_rules(api):
+    a, _ = make(api, "A", rules={"hashtags": ["clipup"], "add_text": "Clipped with ClipUp", "title_words": ["GTA 6"]})
+    pid = stream_project(api, clips=1)
+    api.app.store.update(pid, lambda q: q["clips"][0].update(post={"title": "Kai chose violence", "description": "A wild moment.", "hashtags": ["#gta6"]}))
+    shown = api.call("GET", f"/api/projects/{pid}")[1]["clips"][0]["post"]
+    assert shown["title"] == "Kai chose violence" and "Clipped with ClipUp" not in shown["description"]          # no campaign yet: as written
+    api.call("POST", f"/api/projects/{pid}/export-settings", {"campaign": a})
+    shown = api.call("GET", f"/api/projects/{pid}")[1]["clips"][0]["post"]
+    assert shown["title"] == "Kai chose violence | GTA 6" and shown["description"].endswith("Clipped with ClipUp") and shown["hashtags"][0] == "#clipup"

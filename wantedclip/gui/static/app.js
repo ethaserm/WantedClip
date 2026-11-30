@@ -2883,6 +2883,8 @@ function clipsView() {
         r.reason ? h('div', { class: 'hint', style: { margin: 0 } }, r.reason) : null,
         r.similar ? h('div', { class: 'tag warn', title: r.similar.title }, `Maybe the same moment as ${r.similar.streamer}'s clip (made ${r.similar.seconds} s apart)`) : null,
         r.youtube ? h('a', { class: 'tag good', href: r.youtube.url, target: '_blank', rel: 'noopener' }, icon('check', 13), 'Posted · ' + ytWhenAny(r.youtube)) : null,
+        r.youtube && r.youtube.sent && r.youtube.sent.title ? h('details', { class: 'more' }, h('summary', {}, 'What the app sent to YouTube'),
+          h('div', { class: 'hint' }, h('b', {}, 'Title: '), r.youtube.sent.title), h('div', { class: 'hint', style: { whiteSpace: 'pre-wrap' } }, h('b', {}, 'Description: '), '\n' + (r.youtube.sent.description || ''))) : null,
         r.other_channel ? h('span', { class: 'tag', title: 'It was posted to a different channel than the one connected now, so it can be posted again' }, 'Posted on ' + r.other_channel + ' (old channel)') : null,
         h('div', { class: 'wacts' },
           exportBtn,

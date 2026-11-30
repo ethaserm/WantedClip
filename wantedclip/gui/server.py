@@ -242,7 +242,7 @@ class App:
                 if c.get("uid") == job["uid"]:
                     c["youtube"] = {"id": vid, "url": f"https://www.youtube.com/shorts/{vid}", "studio": f"https://studio.youtube.com/video/{vid}/edit",
                                     "privacy": job["privacy"], "asked": job["asked"], "restricted": job["restricted"],
-                                    "publish_at": job["publish_at"], "uploaded": time.time(), "channel": channel}
+                                    "publish_at": job["publish_at"], "uploaded": time.time(), "channel": channel, "sent": job.get("sent_text") or {}}
         self.store.update(job["pid"], apply)
 
     def writing_llm(self):
@@ -276,6 +276,9 @@ class App:
             c["campaign_id"] = camp["id"] if camp else ""                  # the campaign it is really in ("" = not a campaign clip)
             if camp:
                 c["checks"] = self.campaign_checks(p, c, camp)
+                if isinstance(c.get("post"), dict) and c["post"]:           # text written before the campaign was chosen still shows (and copies) with its title words, lines and hashtags
+                    shown = campaigns.apply_required(c["post"], camp)
+                    c["post"] = {**c["post"], **{k: v for k, v in shown.items() if k in ("title", "description", "hashtags")}}
             c["captions_edited"] = c.pop("words_override", None) is not None
             c.pop("override_range", None)
             clips.append(c)

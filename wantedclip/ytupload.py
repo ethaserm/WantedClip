@@ -640,6 +640,7 @@ class UploadQueue:
         job = {"pid": pid, "uid": int(uid), "title": title or meta["snippet"]["title"], "state": "queued", "sent": 0, "total": 0,
                "error": "", "error_code": "", "video_id": "", "restricted": False, "asked": meta["status"]["privacyStatus"],
                "privacy": "", "publish_at": meta["status"].get("publishAt", ""), "updated": time.time(),
+               "sent_text": {"title": meta["snippet"]["title"], "description": meta["snippet"].get("description", "")[:1200]},         # exactly what was sent, so it can be compared with what YouTube shows
                "_path": str(path), "_meta": meta, "_cancel": False}
         with self.lock:
             self.jobs[key] = job

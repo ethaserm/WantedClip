@@ -778,3 +778,25 @@ def test_a_sign_in_can_be_finished_from_the_pasted_address_when_the_browser_is_o
     code, st = c.call("POST", "/api/youtube/finish", {"url": f"  {mine}  "})
     assert code == 200 and st["connected"] is True and st["channel"]["title"] == "WantedNews" and not st["connecting"]
     assert c.call("POST", "/api/youtube/finish", {"url": mine})[0] == 400                                           # it can only be used once
+
+
+def test_a_campaign_projects_upload_carries_every_rule(app_api, google):
+    c = app_api
+    pid = make_project(c, n_ready=1)
+    connect_in_app(c, google)
+    code, made = c.call("POST", "/api/campaigns", {"name": "Foltyn GTA 6", "rules": {"hashtags": ["#foltyn"], "add_text": "Clipped for Foltyn\nfoltyn.example/clips", "title_words": ["Foltyn", "GTA 6"]}})
+    assert code in (200, 201), made
+    cid = made["saved"]
+    code, _ = c.call("POST", f"/api/projects/{pid}/export-settings", {"campaign": cid})
+    assert code == 200
+    c.store.update(pid, lambda q: q["clips"][0].update(post={"title": "Cop follow #gta #gaming", "description": "Cops join forces.", "hashtags": ["#gta6"],
+                                                             "tags": ["gta 6"], "platform": "shorts", "ai": True, "for_title": "Moment 1"}))
+    code, r = c.call("POST", f"/api/projects/{pid}/youtube", {"items": [{"idx": 0}]})
+    assert code == 200 and r["queued"] == 1 and r["campaigns"] == ["Foltyn GTA 6"]
+    assert c.app.uploads.wait(30)
+    sn = google.insert_body["snippet"]
+    assert sn["title"] == "Cop follow | Foltyn | GTA 6" or ("Foltyn" in sn["title"] and "GTA 6" in sn["title"])
+    assert "Clipped for Foltyn" in sn["description"] and "foltyn.example/clips" in sn["description"] and "#foltyn" in sn["description"]
+    assert promo.CREDIT_LINE not in sn["description"]                                  # a campaign clip carries the campaign's lines, not the app's credit
+    saved = c.call("GET", f"/api/projects/{pid}")[1]["clips"][0]["youtube"]["sent"]       # what was sent is kept on the clip, to compare with YouTube Studio
+    assert saved["title"] == sn["title"] and saved["description"] == sn["description"]

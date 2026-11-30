@@ -172,7 +172,7 @@ def apply_required(fields: dict, c: dict | None) -> dict:
         out["hashtags"] = [*rules["hashtags"], *have]
         out["required_hashtags"] = list(rules["hashtags"])
     words = rules.get("title_words") or []
-    if words:                                                             # the title must say these: the ones it does not say yet are added at the end, and the clip's own words are cut short to make room
+    if words and "title" in out:                                                             # the title must say these: the ones it does not say yet are added at the end, and the clip's own words are cut short to make room
         title = re.sub(r"\s*#\w+", "", str(out.get("title") or "")).strip()
         missing = [w for w in words if w.lower() not in title.lower()]
         if missing:
