@@ -1805,7 +1805,7 @@ class Handler(BaseHTTPRequestHandler):
             for f in files:
                 f.unlink(missing_ok=True)
         else:
-            if not wm._is_the_code(code, wm.KEY_SALT, wm.KEY_ROUNDS, wm.KEY_HASH):
+            if not wm.matches(code):
                 raise ApiError(400, "That code is not right. Check it and try again (capitals and dashes do not matter).")
             files[0].parent.mkdir(parents=True, exist_ok=True)
             files[0].write_text(code + "\n", encoding="utf-8")

@@ -26,6 +26,11 @@ KEY_FILE = "watermark.key"
 KEY_SALT = "111afb9baa2fc828d0be4fc7e976e036"
 KEY_ROUNDS = 200_000
 KEY_HASH = "313fc65bcab52fa179bc5e6d88dfe7e3279bcd2b235908d901274c9e670e2597"
+# Codes for other people, one each, so one of them can be switched off without touching the others: (who it is for, fingerprint). A code is made with
+#   python -m wantedclip.watermark --new-code "Tom"
+# which prints the code to give to that person and the line to add here; delete that line and release a new version to switch the person's watermark back on
+# (it comes back as soon as they update: an old copy that is never updated keeps working).
+GUEST_CODES: tuple = ()
 
 POSITIONS = {"top-right": 9, "top-left": 7, "bottom-right": 3, "bottom-left": 1}      # where the mark sits: the ASS alignment number of each corner
 MAX_TEXT = 24
@@ -107,6 +112,24 @@ def _is_the_code(word: str, salt: str, rounds: int, expected: str) -> bool:
     return bool(normalise(word)) and hmac.compare_digest(fingerprint(word, salt, rounds), expected)
 
 
+def code_hashes() -> list[str]:
+    return [KEY_HASH, *[str(h) for _who, h in GUEST_CODES]]
+
+
+def matches(word: str) -> bool:
+    """True if `word` is the owner's code or one of the codes made for other people."""
+    return any(_is_the_code(word, KEY_SALT, KEY_ROUNDS, h) for h in code_hashes())
+
+
+def new_code(who: str = "") -> tuple[str, str]:
+    """A fresh code for one person: (the code to give them, the line to add to GUEST_CODES). Easy to read out loud: no 0/O or 1/I."""
+    import secrets
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    code = "WC-" + "-".join("".join(secrets.choice(alphabet) for _ in range(4)) for _ in range(3))
+    who = re.sub(r"[^A-Za-z0-9 ._-]", "", who).strip()[:40] or "someone"
+    return code, f'    ("{who}", "{fingerprint(code)}"),'
+
+
 def has_friend_code() -> bool:
     """True when the owner's free code is in (the "friend pass")."""
     for f in key_files():
@@ -114,7 +137,7 @@ def has_friend_code() -> bool:
             word = f.read_text(encoding="utf-8", errors="replace").strip()
         except OSError:
             continue
-        if word and _is_the_code(word, KEY_SALT, KEY_ROUNDS, KEY_HASH):
+        if word and matches(word):
             return True
     return False
 
@@ -247,4 +270,9 @@ def _ts(seconds: float) -> str:
 
 
 if __name__ == "__main__":      # `python -m wantedclip.watermark`: used by Licence.bat to tell you whether the code was right
-    print("The watermark is ON." if active() else "The watermark is OFF.")
+    import sys
+    if len(sys.argv) >= 2 and sys.argv[1] == "--new-code":
+        made, line = new_code(" ".join(sys.argv[2:]))
+        print(f"Give this code to the person:   {made}\n\nAdd this line inside GUEST_CODES in wantedclip/watermark.py (and release a new version):\n{line}")
+    else:
+        print("The watermark is ON." if active() else "The watermark is OFF.")

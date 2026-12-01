@@ -221,3 +221,30 @@ def test_a_mark_placed_anywhere_is_saved_and_makes_exported_clips_out_of_date(ap
     clip, export = {"start": 1.0, "end": 20.0, "hook": "x"}, {"caption_style": "pop", "reframe": "facecam", "res": "1080", "hook": True}
     a, b = render_signature(clip, export, None, "", ("@Me", "top-right")), render_signature(clip, export, None, "", ("@Me", "25,60"))
     assert a != b != render_signature(clip, export, None, "", ("@Me", "26,60"))
+
+
+def test_a_code_made_for_one_person_turns_their_watermark_off_and_removing_it_turns_it_back_on(real_check, monkeypatch):
+    monkeypatch.setattr(wm, "KEY_HASH", wm.fingerprint("owner-word"))
+    code, line = wm.new_code("Tom")
+    assert re.fullmatch(r"WC-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}", code) and line.strip().startswith('("Tom", "') and wm.fingerprint(code) in line
+    other_code, _ = wm.new_code("Ann")
+    assert code != other_code
+    monkeypatch.setattr(wm, "GUEST_CODES", (("Tom", wm.fingerprint(code)), ("Ann", wm.fingerprint(other_code))))
+    (real_check / wm.KEY_FILE).write_text(code.lower().replace("-", " ") + "\n")             # typed by hand: capitals, dashes and spaces do not matter
+    assert wm.has_friend_code() is True and wm.active() is False
+    (real_check / wm.KEY_FILE).write_text("owner-word\n")                                      # the owner's own code still works
+    assert wm.active() is False
+    (real_check / wm.KEY_FILE).write_text(code)
+    monkeypatch.setattr(wm, "GUEST_CODES", (("Ann", wm.fingerprint(other_code)),))            # Tom's line is taken out and a new version is released
+    assert wm.has_friend_code() is False and wm.active() is True                              # his watermark is back on; Ann's code still works
+    (real_check / wm.KEY_FILE).write_text(other_code)
+    assert wm.active() is False
+
+
+def test_the_command_that_makes_a_code_prints_it_and_the_line_to_add(tmp_path):
+    import subprocess
+    import sys
+    root = Path(__file__).resolve().parent.parent
+    out = subprocess.run([sys.executable, "-m", "wantedclip.watermark", "--new-code", "Tom"], capture_output=True, text=True, cwd=str(root)).stdout
+    code = re.search(r"WC-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}", out)[0]
+    assert "GUEST_CODES" in out and wm.fingerprint(code) in out and wm.KEY_HASH not in out           # the fingerprint is printed, never the owner's
