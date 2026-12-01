@@ -2533,8 +2533,48 @@ class Handler(BaseHTTPRequestHandler):
                 raise
         self._json({"doc": editdoc.public_doc(doc)}, 201)
 
+    def _find_origins(self, eid: str, doc: dict) -> dict:
+        """Videos that were put in the edit before the editor remembered where they came from: find the clip each one is a copy of (the same file size and time),
+        so its camera and gameplay can be moved and framed again too. Looked at once for each video."""
+        ed = self._edits()
+        todo = [m for m in doc["media"].values() if editdoc.kind_of(m) == "video" and m.get("owned") and not m.get("origin") and not m.get("origin_checked")]
+        if not todo:
+            return doc
+        store = self.app.store
+        clips = [(p, i, c) for p in store.all() for i, c in enumerate(p.get("clips") or []) if c.get("file")]
+        for m in todo:
+            found = None
+            try:
+                want = Path(m["path"]).stat()
+            except OSError:
+                want = None
+            for p, i, c in clips if want else []:
+                try:
+                    have = (store.dir(p["id"]) / c["file"]).stat()
+                except OSError:
+                    continue
+                if have.st_size == want.st_size and abs(have.st_mtime - want.st_mtime) < 2:
+                    found = (p, i, c)
+                    break
+            panels = origin = None
+            if found:
+                p, i, c = found
+                panels = m.get("panels") or self._clip_panels(p, c, store.dir(p["id"]) / c["file"])
+                origin = self._clip_origin(p, i, titled=True)                  # the clip is as it was exported, with its title on the picture
+
+            def put(d, mid=m["id"], panels=panels, origin=origin):
+                if mid in d["media"]:
+                    d["media"][mid]["origin_checked"] = True
+                    if panels:
+                        d["media"][mid]["panels"] = panels
+                    if origin:
+                        d["media"][mid]["origin"] = origin
+            ed._change(eid, put)
+        return ed.get(eid)
+
     def h_ve_get(self, qs, eid):
-        self._json({"doc": editdoc.public_doc(self._ve(self._edits().get, eid))})
+        doc = self._ve(self._edits().get, eid)
+        self._json({"doc": editdoc.public_doc(self._find_origins(eid, doc))})
 
     def h_ve_save(self, qs, eid):
         self._json({"doc": editdoc.public_doc(self._ve(self._edits().save, eid, self._body()))})

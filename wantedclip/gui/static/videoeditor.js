@@ -1229,6 +1229,8 @@ window.WantedVideoEditor = (D) => {
       })();
       const frameBox = (() => {                                                // the camera and the gameplay framed again from the original recording
         const o = m && m.origin;
+        if (!o && m && m.panels) return h('div', { class: 've-transbox' }, h('div', { class: 'dhead' }, 'Frame them again'),
+          h('div', { class: 'hint' }, 'This video is no longer a copy of one of your clips, so the app cannot find the original recording for it. Take it out of the edit (the x next to it under "In this edit") and add the clip again from the Clips tab, and this box will show the sliders.'));
         if (!o) return null;
         const DEF = { game_zoom: 100, game_x: 0, game_y: 0, face_zoom: 100, face_pan_x: 0, face_pan_y: 0 };
         const key = p.id + ':' + p.media;

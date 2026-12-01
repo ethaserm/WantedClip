@@ -202,3 +202,17 @@ def test_framing_again_says_so_when_the_recording_is_gone(api, video):
     api.app.store.update(pid, lambda q: q.update(source=None, footage_deleted=True))
     code, r, _ = api.call("POST", f"/api/videoeditor/{eid}/media/{mid}/reframe-preview", {"t": 1})
     assert code == 404 and "recording is gone" in r["error"]
+
+
+@needs_ffmpeg
+def test_a_video_put_in_the_edit_before_the_editor_remembered_its_clip_is_found_again(api, video):
+    pid = two_panel_project(api, video)
+    eid = api.call("POST", "/api/videoeditor", {"add": {"clip": {"pid": pid, "idx": 0}}})[1]["doc"]["id"]
+    mid = api.call("GET", f"/api/videoeditor/{eid}")[1]["doc"]["main"][0]["media"]
+    api.app.edits._change(eid, lambda d: [d["media"][mid].pop(k, None) for k in ("origin", "origin_checked", "panels")])             # as it was in an older version
+    got = api.call("GET", f"/api/videoeditor/{eid}")[1]["doc"]["media"][mid]
+    assert got["origin"]["pid"] == pid and got["origin"]["idx"] == 0 and got["panels"]["game"][2] == got["w"]       # found by the copy of the exported clip, with its panels
+    api.app.edits._change(eid, lambda d: [d["media"][mid].pop(k, None) for k in ("origin", "origin_checked")])
+    api.app.store.update(pid, lambda q: q["clips"][0].update(file="gone.mp4"))                                       # the clip it was copied from is gone: nothing is found, and it is not looked for again
+    got = api.call("GET", f"/api/videoeditor/{eid}")[1]["doc"]["media"][mid]
+    assert "origin" not in got
