@@ -1,7 +1,7 @@
 """WantedClip: finds the best moments in long videos and live streams and turns them into Shorts."""
 import os as _os
 
-__version__ = "0.19.15"
+__version__ = "0.19.16"
 APP_NAME = "WantedClip"
 
 # Everything was called FreeOpusClip before. Old settings keep working: FREEOPUSCLIP_* variables are read as WANTEDCLIP_*,

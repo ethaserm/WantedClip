@@ -64,10 +64,10 @@ goto detect
 :try_download
 set "T_DL=1"
 echo.
-echo  Downloading Python 3.12 from python.org (about 25 MB)...
+echo  Downloading Python 3.12 from python.org (about 25 MB, one or two minutes - please wait)...
 set "PYURL=https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe"
 set "PYEXE=%TEMP%\wantedclip-python-3.12.exe"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri '%PYURL%' -OutFile '%PYEXE%' } catch { exit 1 }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri '%PYURL%' -OutFile '%PYEXE%' } catch { exit 1 }"
 if errorlevel 1 goto detect
 if not exist "%PYEXE%" goto detect
 echo  Installing it for you only (no admin needed; your other Python is not touched)...
