@@ -2344,6 +2344,84 @@ class Handler(BaseHTTPRequestHandler):
         rects = {str(name).lower(): [int(x0), int(y0), int(x1), int(y1)] for name, x0, y0, x1, y1 in trace}
         return {"w": info.width, "h": info.height, "game": rects["game"], "face": rects["face"]} if "game" in rects and "face" in rects else None
 
+    FRAMING_KEYS = ("game_zoom", "game_x", "game_y", "face_zoom", "face_pan_x", "face_pan_y")        # what the video editor can frame again from the recording
+
+    def _clip_origin(self, p: dict, idx: int, titled: bool) -> dict | None:
+        """Where a video of the editor came from, so its picture can be made again from the original recording: only for a clip made of two panels whose cut is the
+        recording's own time (not tightened)."""
+        exp, c = p.get("export") or {}, p["clips"][idx]
+        if c.get("layout") not in ("facecam", "facecam_up") or exp.get("tighten", "off") != "off" or not c.get("uid"):
+            return None
+        return {"pid": p["id"], "idx": idx, "uid": c["uid"], "start": round(float(c["start"]), 3), "titled": bool(titled),
+                "layout": clean_layout({**(exp.get("layout") or {}), **(c.get("framing") or {})})}
+
+    def _origin_of(self, eid: str, mid: str):
+        ed = self._edits()
+        doc = self._ve(ed.get, eid)
+        m = doc["media"].get(mid)
+        o = (m or {}).get("origin")
+        if not o:
+            raise ApiError(400, "This video doesn't come from one of your clips with the camera and the gameplay, so it can't be framed again.")
+        p = self.app.store.get(o["pid"])
+        if not p or not 0 <= o["idx"] < len(p["clips"]) or p["clips"][o["idx"]].get("uid") != o.get("uid"):
+            raise ApiError(404, "The clip this video came from is gone.")
+        src = p.get("source")
+        if not (src and Path(src).is_file()):
+            raise ApiError(404, "The original recording is gone (it was deleted), so the picture can't be framed again from it.")
+        return ed, doc, m, o, p
+
+    def _framing_layout(self, o: dict, wanted) -> dict:
+        """The layout of the clip with what you chose for the six framing numbers (every one of them, so a slider back at its start really goes back)."""
+        from .. import layout as lay
+        wanted = wanted if isinstance(wanted, dict) else {}
+        base = {k: v for k, v in (o.get("layout") or {}).items() if k not in self.FRAMING_KEYS}
+        return clean_layout({**base, **{k: wanted.get(k, lay.default(k)) for k in self.FRAMING_KEYS}})
+
+    def h_ve_reframe_preview(self, qs, eid, mid):
+        """A picture from the original recording with the camera and the gameplay framed the way the sliders say, at second t of this video (nothing is saved)."""
+        ed, doc, m, o, p = self._origin_of(eid, mid)
+        body = self._body()
+        try:
+            t = max(0.0, min(float(m["duration"]), float(body.get("t") or 0.0)))
+        except (TypeError, ValueError):
+            t = 0.0
+        jpg = self._preview_for(p, {"clip": o["idx"], "t": round(o["start"] + t, 3), "layout": self._framing_layout(o, body.get("layout")), "hook": bool(o.get("titled")), "size": "small"})
+        self._send(200, jpg, "image/jpeg")
+
+    def h_ve_reframe(self, qs, eid, mid):
+        """Make one part of the timeline again from the original recording with the camera and the gameplay framed the way you chose. The sound of the video stays as it is."""
+        ed, doc, m, o, p = self._origin_of(eid, mid)
+        body = self._body()
+        piece = next((x for x in doc["main"] if x["id"] == body.get("piece") and x["media"] == mid), None)
+        if not piece:
+            raise ApiError(404, "That part is not on the timeline any more.")
+        a, b = float(piece["in"]), float(piece["out"])
+        mix = self._framing_layout(o, body.get("layout"))
+        folder = ed.dir(eid) / "media"
+        tmp = folder / f"again_{secrets.token_hex(3)}"
+        try:
+            made = self.app.manager.render_range(o["pid"], o["idx"], tmp, o["start"] + a, o["start"] + b, mix, bool(o.get("titled")))
+        except ValueError as e:
+            raise ApiError(400, f"The part couldn't be made again: {e}")
+        except Exception as e:  # noqa: BLE001 - shown to you, with the real reason
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise ApiError(500, f"The part couldn't be made again: {_jobs_friendly(e)}")
+        copy = folder / f"clip_{int(time.time() * 1000)}_{secrets.token_hex(2)}.mp4"
+        r = subprocess.run(["ffmpeg", "-y", "-v", "error", "-nostdin", "-i", made, "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(m["path"]), "-map", "0:v:0", "-map", "1:a:0?",
+                            "-c", "copy", "-shortest", "-movflags", "+faststart", str(copy)], capture_output=True, text=True, errors="replace")
+        if r.returncode != 0 or not copy.is_file():                    # the sound could not be put under it: the new part keeps the sound it was made with
+            shutil.move(made, copy)
+        shutil.rmtree(tmp, ignore_errors=True)
+        new = self._ve(ed.add_media, eid, copy, m["name"], owned=True)
+        if m.get("panels"):
+            ed.set_panels(eid, new["id"], m["panels"])
+        ed.set_origin(eid, new["id"], {**o, "start": round(o["start"] + a, 3), "layout": mix})
+        doc = ed.get(eid)
+        length = round(min(float(doc["media"][new["id"]]["duration"]), b - a), 3)
+        main = [{**x, "media": new["id"], "in": 0.0, "out": length} if x["id"] == piece["id"] else x for x in doc["main"]]
+        ed.save(eid, {"main": main})
+        self._json({"doc": editdoc.public_doc(ed.get(eid)), "media": editdoc.public_media(ed.get(eid)["media"][new["id"]])})
+
     def _ve_add_from(self, eid: str, body: dict) -> dict:
         """Add a video to the edit from what the browser asked for: a clip of the app, a finished download, or a file on this computer. Returns the medium."""
         ed, store = self.app.edits, self.app.store
@@ -2384,6 +2462,10 @@ class Handler(BaseHTTPRequestHandler):
                 if panels:
                     ed.set_panels(eid, medium["id"], panels)
                     medium = {**medium, "panels": panels}
+                origin = self._clip_origin(p, self._clip_index(p, str(body["clip"].get("idx"))), titled=not title_text)      # and framed again from the recording while it is still there
+                if origin:
+                    ed.set_origin(eid, medium["id"], origin)
+                    medium = {**medium, "origin": origin}
                 if title_text:
                     medium = {**medium, "title_text": title_text}
                 return medium
@@ -2562,6 +2644,10 @@ class Handler(BaseHTTPRequestHandler):
         if panels:
             ed.set_panels(eid, new["id"], panels)
             new = {**new, "panels": panels}
+        origin = self._clip_origin(p, i, titled=False)
+        if origin:
+            ed.set_origin(eid, new["id"], origin)
+            new = {**new, "origin": origin}
         doc = ed.get(eid)
         main, at, start, end = [], 0.0, None, 0.0
         for piece in doc["main"]:
@@ -3298,8 +3384,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def h_preview(self, qs, pid):
         """A picture of a clip with the captions and hook as they'd really look (nothing is saved)."""
-        p = self._project(pid)
-        body = self._body()
+        self._send(200, self._preview_for(self._project(pid), self._body()), "image/jpeg")
+
+    def _preview_for(self, p: dict, body: dict) -> bytes:
+        pid = p["id"]
         try:
             i = int(body.get("clip", 0))
         except (TypeError, ValueError):
@@ -3347,7 +3435,7 @@ class Handler(BaseHTTPRequestHandler):
                                      mark=mark, guides=bool(body.get("guides")))
         except RuntimeError as e:
             raise ApiError(501, str(e))
-        self._send(200, jpg, "image/jpeg")
+        return jpg
 
     def h_export(self, qs, pid):
         p = self._project(pid)
@@ -3635,6 +3723,8 @@ ROUTES = [
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/upload"), Handler.h_ve_upload),
     ("DELETE", re.compile(r"/api/videoeditor/([0-9a-f]{8})/media/(m[0-9a-f]{6})"), Handler.h_ve_media_remove),
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/media/(m[0-9a-f]{6})/untitle"), Handler.h_ve_untitle),
+    ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/media/(m[0-9a-f]{6})/reframe-preview"), Handler.h_ve_reframe_preview),
+    ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/media/(m[0-9a-f]{6})/reframe"), Handler.h_ve_reframe),
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/ask"), Handler.h_ve_ask),
     ("POST", re.compile(r"/api/videoeditor/([0-9a-f]{8})/captions"), Handler.h_ve_captions_start),
     ("GET", re.compile(r"/api/videoeditor/([0-9a-f]{8})/captions"), Handler.h_ve_captions_status),

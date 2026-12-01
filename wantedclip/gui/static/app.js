@@ -3184,6 +3184,8 @@ function editorView() {
         layoutRow('face_x', 'Move the face panel left or right'),
         layoutRow('face_zoom', 'Zoom into the face'),
         layoutRow('face_focus', 'Show more of the top or the bottom of the face', '0 = the top of the webcam picture, 100 = the bottom. It only matters when the panel is wider than the webcam picture, so a little has to be cut off.'),
+        layoutRow('face_pan_x', 'Move what the camera shows left or right', 'Brings a face that is half out of the camera panel back to the middle. 0 = as the app found it; the sign says which way.'),
+        layoutRow('face_pan_y', 'Move what the camera shows up or down', 'The same, up or down.'),
         faceBoxRow()),
       section('Watermark (on every clip)',
         (() => {

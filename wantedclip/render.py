@@ -327,6 +327,12 @@ def _compose_facecam(frame: np.ndarray, out_w: int, out_h: int, box: tuple, face
     ry0 = max(region[1], min(region[3] - crop_h, ry0 + int(round(lay.get(L, "game_y") / 50.0 * ((gh - crop_h) / 2)))))
     seen = _grow_box((x0, y0, x1, y1), 1.0 / face_zoom, w, h) if face_zoom < 1.0 else (x0, y0, x1, y1)        # zoomed out: more of the picture around the webcam is shown
     fx0, fy0, fx1, fy1 = _cover(seen, face_w / face_h, max(1.0, face_zoom), 0.5, lay.get(L, "face_focus") / 100.0)
+    pan_x, pan_y = lay.get(L, "face_pan_x"), lay.get(L, "face_pan_y")
+    if pan_x or pan_y:                                                  # re-centre the face: the window over the picture moves (a share of its own size), inside the picture
+        ww, wh = fx1 - fx0, fy1 - fy0
+        fx0 = max(0, min(w - ww, fx0 + int(round(pan_x / 100.0 * ww))))
+        fy0 = max(0, min(h - wh, fy0 + int(round(pan_y / 100.0 * wh))))
+        fx1, fy1 = fx0 + ww, fy0 + wh
     canvas = _blurred_backdrop(frame, out_w, out_h) if backdrop == "blur" else np.zeros((out_h, out_w, 3), np.uint8)       # blurred: no black bars at all
     game_src = frame[ry0:ry0 + crop_h, rx0:rx0 + crop_w]
     game = cv2.resize(game_src, (out_w, game_h), interpolation=cv2.INTER_AREA if out_w < crop_w else cv2.INTER_LINEAR)

@@ -291,7 +291,7 @@ def duration(doc: dict) -> float:
 
 def public_media(m: dict) -> dict:
     """A medium as the browser sees it: no file path on this computer."""
-    return {**{k: m[k] for k in ("id", "name", "owned", "duration", "w", "h", "fps", "audio", "proxy", "strip", "wave", "panels") if k in m}, "kind": kind_of(m)}
+    return {**{k: m[k] for k in ("id", "name", "owned", "duration", "w", "h", "fps", "audio", "proxy", "strip", "wave", "panels", "origin") if k in m}, "kind": kind_of(m)}
 
 
 def public_doc(doc: dict) -> dict:

@@ -431,6 +431,16 @@ class Edits:
                     d["media"][mid].pop("panels", None)
         self._change(eid, put)
 
+    def set_origin(self, eid: str, mid: str, origin: dict | None) -> None:
+        """Which clip of the app (and which part of its recording) this video was made from, so its camera and gameplay can be framed again from the recording."""
+        def put(d):
+            if mid in d["media"]:
+                if origin:
+                    d["media"][mid]["origin"] = origin
+                else:
+                    d["media"][mid].pop("origin", None)
+        self._change(eid, put)
+
     def remember_campaign(self, eid: str, cid: str) -> None:
         """The campaign of the first clip put in this edit ("" = none): what the finished video is posted for. Later clips do not change it."""
         def put(d):

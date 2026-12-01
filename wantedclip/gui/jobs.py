@@ -694,9 +694,21 @@ class Manager:
         p = self.store.get(pid)
         if not p:
             return None
-        exp, src, mine = p["export"], p.get("source"), p["clips"][idx]
+        exp, mine = p["export"], p["clips"][idx]
         if not exp.get("hook") or not (screen_title(exp, p.get("title", ""), mine) or mine.get("hook")):
             return None
+        return self._make_again(pid, idx, out_dir)
+
+    def render_range(self, pid: str, idx: int, out_dir: Path, start: float, end: float, layout: dict | None = None, titled: bool = False) -> str:
+        """Part of a clip (start to end, seconds of the original recording) made again from the original with a layout of its own, for the video editor (a face moved to
+        the middle, the gameplay moved down). `layout` is the whole layout to use; `titled` keeps the title on the picture. Returns the file's path."""
+        return self._make_again(pid, idx, out_dir, start=start, end=end, layout=layout, titled=titled)
+
+    def _make_again(self, pid: str, idx: int, out_dir: Path, *, start: float | None = None, end: float | None = None, layout: dict | None = None, titled: bool = False) -> str:
+        p = self.store.get(pid)
+        if not p:
+            raise ValueError("this project is gone")
+        exp, src, mine = p["export"], p.get("source"), p["clips"][idx]
         if not (src and Path(src).is_file()):                          # said out loud: the caller shows this to you
             raise ValueError("the recording of this stream was deleted when it ended, so the clip can't be made again" if p.get("footage_deleted")
                              else "the original video file isn't there any more (it was moved or deleted)")
@@ -728,13 +740,18 @@ class Manager:
             clip_brand = {**(exp.get("brand") or {}), **campaigns.banner_brand(camp)}
             logo = str(self.store.brand_dir / campaigns.banner_file(camp))
             overlay = campaigns.overlay_for(camp, self.store.brand_dir)
+        clips = [Clip.from_dict(c) for c in p["clips"]]
+        if start is not None and end is not None:
+            clips[idx] = Clip.from_dict({**mine, "start": float(start), "end": float(end)})
+        from ..layout import clean_layout
+        use_layout = (clean_layout(layout) if layout is not None else {**(exp.get("layout") or {}), **(mine.get("framing") or {})}) or None
         res = pipeline.render_clips(
-            src, probe(src), words, [Clip.from_dict(c) for c in p["clips"]], str(out_dir), [idx], reframe=mode,
-            size=output_size(exp.get("res", "1080"), exp.get("format", "vertical")), caption_style=exp["caption_style"], hook=False,
+            src, probe(src), words, clips, str(out_dir), [idx], reframe=mode,
+            size=output_size(exp.get("res", "1080"), exp.get("format", "vertical")), caption_style=exp["caption_style"], hook=bool(titled and exp.get("hook")),
             detector=self._get_detector("auto" if mode in NEEDS_FACES else "center", log), log=log, names=[f"clip_{i + 1:02d}" for i in range(len(p["clips"]))],
-            design=exp.get("design") or None, tighten=exp.get("tighten", "off"), normalize=bool(exp.get("normalize")), music=music, music_volume=int(exp.get("music_volume", 20)),
+            design=exp.get("design") or None, tighten="off" if start is not None else exp.get("tighten", "off"), normalize=bool(exp.get("normalize")), music=music, music_volume=int(exp.get("music_volume", 20)),
             brand=clip_brand, logo=logo, zoom=exp.get("zoom", "off"), backdrop=exp.get("backdrop", "black"), grade=exp.get("grade", "off"), fade=exp.get("fade", "off"),
-            title_text="", sound=exp.get("sound", "keep"), overlay=overlay, layout={**(exp.get("layout") or {}), **(mine.get("framing") or {})} or None,
+            title_text=screen_title(exp, p.get("title", ""), mine) if titled else "", sound=exp.get("sound", "keep"), overlay=overlay, layout=use_layout,
             mark_text=self.store.settings().get("watermark_text") or None, mark_pos=self.store.settings().get("watermark_pos") or "top-right", duck=exp.get("music_duck", "strong"))
         return str(out_dir / res[0]["file"])
 

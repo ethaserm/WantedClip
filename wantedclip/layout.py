@@ -19,6 +19,8 @@ LIMITS = {
     "face_zoom": (50, 250, 100, "zoom into the face, %: below 100 zooms out (shows more around the webcam), above 100 zooms in"),
     "game_whole": (0, 1, 0, "1 = show the whole game picture, even the corner where the facecam is (0 = that corner is cut out, so the streamer is not seen twice)"),
     "face_focus": (0, 100, 40, "which part of the face box shows when it has to be cut: 0 = the top, 100 = the bottom"),
+    "face_pan_x": (-100, 100, 0, "move what the face panel shows sideways over the picture, % of the shown part's width (to bring a face that is half out of the panel back to the middle)"),
+    "face_pan_y": (-100, 100, 0, "move what the face panel shows up or down over the picture, % of the shown part's height"),
     # the cropped layouts (follow the player / action / face / centre)
     "crop_zoom": (100, 250, 100, "zoom into the picture, %"),
     "crop_x": (-50, 50, 0, "move the crop window sideways, % of its width"),

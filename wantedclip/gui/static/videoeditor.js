@@ -1227,6 +1227,65 @@ window.WantedVideoEditor = (D) => {
           group('Gameplay', 'game'), group('Camera', 'face'),
           h('div', { class: 'hint' }, 'To change it only for a part of the video, cut the clip with Split where the change should start and end, then pick that part. The camera is drawn on top of the gameplay when they overlap. Captions and titles burned into the clip move with their picture; split off an end card first.'));
       })();
+      const frameBox = (() => {                                                // the camera and the gameplay framed again from the original recording
+        const o = m && m.origin;
+        if (!o) return null;
+        const DEF = { game_zoom: 100, game_x: 0, game_y: 0, face_zoom: 100, face_pan_x: 0, face_pan_y: 0 };
+        const key = p.id + ':' + p.media;
+        const fr = (st.framing = st.framing || {})[key] = (st.framing || {})[key] || Object.fromEntries(Object.keys(DEF).map((k) => [k, (o.layout || {})[k] ?? DEF[k]]));
+        const pic = h('img', { class: 've-refpic', alt: 'How it will look', hidden: true }), msg = h('div', { class: 'hint' }, 'Move a slider to see the picture from the original recording.');
+        const nums = {};
+        let timer = null, seq = 0;
+        const atT = () => { const L = layout().find((x) => x.p.id === p.id); if (L && st.head >= L.start && st.head < L.start + L.len) return p.in + (st.head - L.start) * spd(p); return p.in + Math.min(0.4, (p.out - p.in) / 2); };
+        async function refresh() {
+          const mine = ++seq;
+          try {
+            const r = await fetch(`/api/videoeditor/${eid}/media/${m.id}/reframe-preview`, { method: 'POST', headers: { 'X-Token': TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify({ t: atT(), layout: fr }) });
+            if (mine !== seq) return;
+            if (!r.ok) { const e = await r.json().catch(() => ({})); pic.hidden = true; msg.textContent = e.error || 'The picture could not be made.'; return; }
+            const blob = await r.blob();
+            if (pic.dataset.url) URL.revokeObjectURL(pic.dataset.url);
+            pic.dataset.url = URL.createObjectURL(blob); pic.src = pic.dataset.url; pic.hidden = false; msg.textContent = 'This is how this part will look (from the original recording). Press Apply to make it.';
+          } catch (e) { /* the next move tries again */ }
+        }
+        const later = () => { clearTimeout(timer); timer = setTimeout(refresh, 350); };
+        const fslider = (label, k, min, max, fmt) => {
+          const inp = h('input', { type: 'range', min, max, step: 1, value: fr[k], 'aria-label': label }), num = h('b', {}, fmt(fr[k]));
+          nums[k] = { inp, num, fmt };
+          inp.addEventListener('input', () => {
+            fr[k] = Number(inp.value); num.textContent = fmt(fr[k]);
+            if ((k === 'game_x' || k === 'game_y') && fr.game_zoom === 100 && fr[k] !== 0) { fr.game_zoom = 125; nums.game_zoom.inp.value = 125; nums.game_zoom.num.textContent = nums.game_zoom.fmt(125); }   // it can only move when it is zoomed in a little
+            later();
+          });
+          return h('div', { class: 'dfield' }, h('label', {}, label), h('div', { class: 'rangerow' }, inp, num));
+        };
+        const dir = (neg, pos) => (v) => (v === 0 ? 'as it is' : (v > 0 ? pos : neg) + ' ' + Math.abs(v));
+        const applyBtn = h('button', { class: 'btn small primary', title: 'Makes this part again from the original recording with this framing. The sound stays.', onclick: async () => {
+          applyBtn.disabled = true; applyBtn.textContent = 'Making it...';
+          try {
+            await save();
+            const r = await api('POST', `/api/videoeditor/${eid}/media/${m.id}/reframe`, { piece: p.id, layout: fr });
+            mergeMedia(r.doc.media);
+            change(() => { st.doc.main = r.doc.main; });
+            toast('Done. This part now has the new framing.');
+          } catch (e) { toast(e.message, true); applyBtn.disabled = false; applyBtn.textContent = 'Apply to this part'; }
+        } }, 'Apply to this part');
+        const resetBtn = h('button', { class: 'btn small ghost', onclick: () => { Object.assign(fr, Object.fromEntries(Object.keys(DEF).map((k) => [k, (o.layout || {})[k] ?? DEF[k]]))); Object.entries(nums).forEach(([k, n]) => { n.inp.value = fr[k]; n.num.textContent = n.fmt(fr[k]); }); later(); } }, 'Back to how it was');
+        setTimeout(refresh, 0);
+        return h('div', { class: 've-transbox' }, h('div', { class: 'dhead' }, 'Frame them again'),
+          h('div', { class: 'hint' }, 'Uses the original recording, so you can bring a face that is half out of the picture back to the middle, or show a lower part of the gameplay. The camera and the gameplay stay where they are.'),
+          pic, msg,
+          h('div', { class: 've-pgroup' }, h('div', { class: 'dhead' }, 'Gameplay'),
+            fslider('Zoom in', 'game_zoom', 100, 250, (v) => v + '%'),
+            fslider('Show a higher or lower part', 'game_y', -50, 50, dir('higher', 'lower')),
+            fslider('Show more to the left or right', 'game_x', -50, 50, dir('left', 'right'))),
+          h('div', { class: 've-pgroup' }, h('div', { class: 'dhead' }, 'Camera'),
+            fslider('Zoom (below 100% shows more around it)', 'face_zoom', 50, 250, (v) => v + '%'),
+            fslider('Move it left or right', 'face_pan_x', -100, 100, dir('left', 'right')),
+            fslider('Move it up or down', 'face_pan_y', -100, 100, dir('up', 'down'))),
+          h('div', { class: 'wacts' }, applyBtn, resetBtn),
+          h('div', { class: 'hint' }, 'To change only a moment of the video, cut it with Split first, then pick that part. Making a part again takes about as long as exporting a clip.'));
+      })();
       const trans = i > 0 ? h('div', { class: 've-transbox' }, h('div', { class: 'dhead' }, 'How this clip starts'),
         (() => { const f = sel('Transition', TRANS_NAMES, p.trans || 'none', (v) => change(() => { p.trans = v; })); f.querySelector('select').classList.add('ve-transsel'); return f; })(),
         (p.trans || 'none') !== 'none' ? slider('How long', 'trans_len', 20, 200, 5, 100, (v) => (v / 100).toFixed(2).replace(/0$/, '') + ' s', 0.6) : null,
@@ -1242,7 +1301,7 @@ window.WantedVideoEditor = (D) => {
         look, slider('Brightness', 'bright', -50, 50, 5, 100, (v) => (v > 0 ? '+' : '') + Math.round(v) + '%', 0), slider('Contrast', 'contrast', 50, 200, 5, 100, (v) => Math.round(v) + '%', 1), slider('Colour strength', 'sat', 0, 200, 5, 100, (v) => Math.round(v) + '%', 1),
         h('div', { class: 'wacts' }, h('button', { class: 'btn small', title: 'Give every clip this colour look and these three sliders', onclick: sameAll }, 'Same look on all clips'),
           h('button', { class: 'btn small ghost', onclick: () => change(() => { Object.assign(p, { filter: 'none', bright: 0, contrast: 1, sat: 1 }); }) }, 'Reset the look')),
-        panelBox, trans,
+        frameBox, panelBox, trans,
         h('div', { class: 'dfield' }, h('button', { class: 'btn small', title: 'If this clip has a title burned into the picture, take it off and put the words on the timeline as a text you can change', onclick: async (ev) => {
           const btn = ev.currentTarget; btn.disabled = true; btn.textContent = 'Working...';
           try {
