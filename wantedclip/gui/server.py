@@ -2731,6 +2731,7 @@ class Handler(BaseHTTPRequestHandler):
                 q["export"] = {**(q.get("export") or {}), "campaign": camp["id"]}
             if again:
                 q["clips"][0].update(end=seconds, title=name, render="done", pct=1.0, file="clip_01.mp4", error="", made=time.time())
+                q["created"] = time.time()                                    # the newest video is at the top of the Projects list again
             else:
                 q["clips"] = [{"start": 0.0, "end": seconds, "score": 100.0, "title": name, "hook": "", "reason": "Made by you in the video editor", "scores": {}, "scorer": "edit", "render": "done",
                                "pct": 1.0, "file": "clip_01.mp4", "layout": None, "error": "", "uid": 1, "made": time.time()}]

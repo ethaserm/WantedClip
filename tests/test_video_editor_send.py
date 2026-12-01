@@ -149,3 +149,25 @@ def test_an_edit_made_from_a_clip_with_no_campaign_stays_without_one(app_api, tm
     wait_for(lambda: c.call("GET", f"/api/videoeditor/{eid}/export")[1]["state"] == "done")
     r = c.call("POST", f"/api/videoeditor/{eid}/send", {})[1]
     assert r["campaign"] == "" and c.call("GET", f"/api/projects/{r['pid']}")[1]["clips"][0]["campaign_id"] == ""
+
+
+@needs_ffmpeg
+def test_sending_an_edit_again_brings_its_project_to_the_top_of_the_projects_list(app_api, tmp_path):
+    c = app_api
+    eid = exported_edit(c, tmp_path)
+    first = c.call("POST", f"/api/videoeditor/{eid}/send", {})[1]
+    other = c.store.create(title="Another video", source=None, url=None, settings={}, export={})              # a project made after it
+    c.store.update(other["id"], lambda q: q.update(created=time.time() + 5))
+    assert [p["id"] for p in c.call("GET", "/api/projects")[1]][0] == other["id"]
+    c.call("POST", f"/api/videoeditor/{eid}/export", {})
+    wait_for(lambda: c.call("GET", f"/api/videoeditor/{eid}/export")[1]["state"] == "done")
+    time.sleep(0.5)
+    again = c.call("POST", f"/api/videoeditor/{eid}/send", {"again": True})[1]
+    assert again["pid"] == first["pid"] and again["again"] is True
+    assert c.store.get(first["pid"])["created"] > other_created(c, other["id"]) - 6                           # moved up to now
+    c.store.update(other["id"], lambda q: q.update(created=time.time() - 100))
+    assert [p["id"] for p in c.call("GET", "/api/projects")[1]][0] == first["pid"]
+
+
+def other_created(c, pid):
+    return c.store.get(pid)["created"]
