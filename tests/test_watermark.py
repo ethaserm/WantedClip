@@ -248,3 +248,46 @@ def test_the_command_that_makes_a_code_prints_it_and_the_line_to_add(tmp_path):
     out = subprocess.run([sys.executable, "-m", "wantedclip.watermark", "--new-code", "Tom"], capture_output=True, text=True, cwd=str(root)).stdout
     code = re.search(r"WC-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}", out)[0]
     assert "GUEST_CODES" in out and wm.fingerprint(code) in out and wm.KEY_HASH not in out           # the fingerprint is printed, never the owner's
+
+
+def test_a_switched_off_code_stops_working_and_the_owners_new_code_still_does(real_check, monkeypatch, tmp_path):
+    from wantedclip import revoked
+    shared, shared_fp = "the-shared-word", wm.fingerprint("the-shared-word")
+    monkeypatch.setattr(wm, "KEY_HASH", wm.fingerprint("owner-new-code"))
+    monkeypatch.setattr(wm, "GUEST_CODES", (("Tom", shared_fp),))
+    (real_check / wm.KEY_FILE).write_text(shared)
+    assert wm.active() is False                                                           # it works while it is a code
+    monkeypatch.setattr(wm, "REVOKED", (shared_fp,))                                      # the owner switches it off in a new version
+    assert wm.active() is True and wm.code_was_switched_off() is True                     # the mark is back, and the page can say why
+    (real_check / wm.KEY_FILE).write_text("owner-new-code")
+    assert wm.active() is False and wm.code_was_switched_off() is False                   # the owner's own code is not touched
+
+
+def test_a_code_can_be_switched_off_from_the_internet_list_without_a_new_version(real_check, monkeypatch, tmp_path):
+    from wantedclip import revoked
+    monkeypatch.setattr(wm, "KEY_HASH", wm.fingerprint("shared-word"))
+    (real_check / wm.KEY_FILE).write_text("shared-word")
+    monkeypatch.setattr(revoked, "cache_file", lambda: tmp_path / "revoked.json")
+    revoked._cache.update(at=0.0, hashes=frozenset())
+    assert wm.active() is False
+    body = ('{"revoked": ["%s", "not a hash", 5]}' % wm.fingerprint("shared-word")).encode()
+
+    class Reply:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, n=-1): return body
+    assert revoked.fetch(opener=lambda req, timeout=0: Reply()) is True
+    revoked._cache.update(at=0.0)
+    assert wm.active() is True and wm.code_was_switched_off() is True                     # cut off at once, and kept for when there is no internet
+    assert revoked.parse('{"revoked": ["%s", "x"]}' % ("a" * 64)) == frozenset(["a" * 64]) and revoked.parse("nonsense") == frozenset()
+    assert revoked.fetch(opener=lambda req, timeout=0: (_ for _ in ()).throw(OSError("offline"))) is False       # no internet: the copy on this computer stays
+    revoked._cache.update(at=0.0)
+    assert wm.active() is True
+
+
+def test_the_real_old_shared_code_is_on_the_switched_off_list_in_the_code_and_on_the_website():
+    import json
+    root = Path(__file__).resolve().parent.parent
+    old = "313fc65bcab52fa179bc5e6d88dfe7e3279bcd2b235908d901274c9e670e2597"
+    assert old in wm.REVOKED and wm.KEY_HASH != old                                        # the first shared code is off, and the owner has a different one
+    assert old in json.loads((root / "docs" / "revoked.json").read_text(encoding="utf-8"))["revoked"]

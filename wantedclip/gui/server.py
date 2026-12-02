@@ -36,7 +36,7 @@ from .. import __version__, media
 from ..highlights import Clip, build_units, fmt_ts
 from ..llm import LLMError, OllamaLLM, make_llm
 from ..brand import clean_brand
-from .. import campaigns, editdoc, hwenc, overlay, promo
+from .. import campaigns, editdoc, hwenc, overlay, promo, revoked as revoked_codes
 from .. import stats as stats_mod
 from ..captions import CAPTION_FONTS, DEFAULT_HOOK_STYLE, HOOK_STYLES, SIZE_SCALE, STYLES, clean_design
 from ..layout import LIMITS as LAYOUT_LIMITS, clean_layout
@@ -116,6 +116,7 @@ class App:
         self.manager = jobs.Manager(self.store)
         hwenc.set_mode("auto" if self.store.settings().get("hw_encode", True) else "off")
         if not public:
+            revoked_codes.run_forever()                                                          # the list of codes the owner switched off (see revoked.py)
             threading.Thread(target=hwenc.detect, daemon=True, name="video-chip").start()      # looked for once, in the background, so the first export does not wait for it
         self.clip_preview_lock = threading.Lock()
         self.fetcher = Fetcher(self.store)
@@ -208,6 +209,7 @@ class App:
             "home": "" if self.public else str(self.store.root), "public": self.public, "tools": self.tools, "streams": self.streams is not None,
             "chat_helper": importlib.util.find_spec("chat_downloader") is not None,
             "promo": promo.public(self.store.settings()), "mark_removed": False if self.public else not self._mark_on(),
+            "code_switched_off": False if self.public else __import__("wantedclip.watermark", fromlist=["x"]).code_was_switched_off(),
             "plan": None if self.public else licence_mod.plan(),
             "outro": None if self.public else self.outro_public(),
             "stats": self.stats.state() if self.stats is not None else {"configured": False, "choice": None, "name": "", "ask": False},

@@ -25,7 +25,12 @@ KEY_FILE = "watermark.key"
 # The owner's licence code is NOT in the code, only a slow, salted fingerprint of it (PBKDF2, 200,000 rounds): it cannot be worked out from here.
 KEY_SALT = "111afb9baa2fc828d0be4fc7e976e036"
 KEY_ROUNDS = 200_000
-KEY_HASH = "313fc65bcab52fa179bc5e6d88dfe7e3279bcd2b235908d901274c9e670e2597"
+KEY_HASH = "ad2f5bccc841559a1ebe97adbf04c9e825a2f756f44bb7aa23be0d3000812a82"
+# Codes that were shared around and are switched off for good (see revoked.py for switching one off without a new version). A code on this list, or on the list the
+# app reads from the internet, never works, even if it is also in KEY_HASH or GUEST_CODES.
+REVOKED = (
+    "313fc65bcab52fa179bc5e6d88dfe7e3279bcd2b235908d901274c9e670e2597",           # the first shared "free code": it was passed on to people who had not done what was asked for it
+)
 # Codes for other people, one each, so one of them can be switched off without touching the others: (who it is for, fingerprint). A code is made with
 #   python -m wantedclip.watermark --new-code "Tom"
 # which prints the code to give to that person and the line to add here; delete that line and release a new version to switch the person's watermark back on
@@ -112,13 +117,33 @@ def _is_the_code(word: str, salt: str, rounds: int, expected: str) -> bool:
     return bool(normalise(word)) and hmac.compare_digest(fingerprint(word, salt, rounds), expected)
 
 
+def switched_off() -> set[str]:
+    """The fingerprints that do not work any more: the ones in this file and the list from the internet."""
+    from . import revoked
+    return {*REVOKED, *revoked.load()}
+
+
 def code_hashes() -> list[str]:
-    return [KEY_HASH, *[str(h) for _who, h in GUEST_CODES]]
+    off = switched_off()
+    return [h for h in (KEY_HASH, *[str(h) for _who, h in GUEST_CODES]) if h not in off]
 
 
 def matches(word: str) -> bool:
-    """True if `word` is the owner's code or one of the codes made for other people."""
+    """True if `word` is the owner's code or one of the codes made for other people (and has not been switched off)."""
     return any(_is_the_code(word, KEY_SALT, KEY_ROUNDS, h) for h in code_hashes())
+
+
+def code_was_switched_off() -> bool:
+    """True when the code typed on this computer is one that was switched off (so the page can say why the mark is back)."""
+    off = switched_off()
+    for f in key_files():
+        try:
+            word = f.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        if word and any(_is_the_code(word, KEY_SALT, KEY_ROUNDS, h) for h in off):
+            return True
+    return False
 
 
 def new_code(who: str = "") -> tuple[str, str]:
