@@ -19,9 +19,6 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="grain" aria-hidden="true"></div>
-<div class="orb orb-a" aria-hidden="true"></div>
-<div class="orb orb-b" aria-hidden="true"></div>
 
 <!-- NAV -->
 <header class="nav-wrap">
@@ -69,7 +66,7 @@
         </a>
         <a class="btn-ghost" href="#how">See how it works</a>
       </div>
-      <p class="fine reveal" style="--d:300ms"><span data-size>182 MB</span> installer · Windows 10 and 11 · Free, no account</p>
+      <p class="fine reveal" style="--d:300ms"><span data-size>182 MB</span> installer · Windows 10 and 11 · Free, no account · <a href="#zip">No installer? Get the zip</a></p>
     </div>
 
     <!-- App mockup -->
@@ -421,7 +418,7 @@
         <div class="install-main">
           <span class="eyebrow">Get it</span>
           <h2>Install WantedClip</h2>
-          <p class="sub">Free for now. One installer, no commands.</p>
+          <p class="sub">Free for now. Use the installer, or the zip if your computer does not let you run installers.</p>
           <a class="btn btn-lg" href="https://github.com/ethaserm/WantedClip/releases/latest/download/WantedClip-Setup.exe" data-download>
             <span>Download WantedClip-Setup.exe</span>
             <span class="btn-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg></span>
@@ -434,6 +431,28 @@
           <li><b>Open WantedClip.</b> It starts in your browser, nothing to configure.</li>
           <li><b>Paste a link, press Get clips.</b> Download your Shorts when the bar finishes.</li>
           <li class="note"><b>Windows warning?</b> If SmartScreen appears, click <em>More info</em>, then <em>Run anyway</em>.</li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="install bezel reveal" id="zip">
+      <div class="core install-core">
+        <div class="install-main">
+          <h2>No installer? Use the zip</h2>
+          <p class="sub">For school and work computers that block installers. Nothing is installed: it runs from a folder you unzip.</p>
+          <a class="btn btn-lg" href="https://github.com/ethaserm/WantedClip/releases/latest/download/WantedClip.zip">
+            <span>Download WantedClip.zip</span>
+            <span class="btn-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg></span>
+          </a>
+          <p class="fine"><span data-zip-size>small</span> · version <span data-version>0.16.0</span> · Windows 10 and 11, 64-bit</p>
+          <p class="fine">Needs internet the first time, to fetch Python and the app's parts. Free, no account.</p>
+        </div>
+        <ol class="install-steps">
+          <li><b>Unzip it.</b> Right-click the zip, choose <em>Extract All</em>, and pick a folder you will keep, such as Documents. Do not start it from inside the zip.</li>
+          <li><b>Double-click Start WantedClip.bat</b> in the unzipped folder. If Windows says it protected your PC, click <em>More info</em>, then <em>Run anyway</em>.</li>
+          <li><b>The first time, wait.</b> If it says Python 3.12 is needed, type <em>y</em> and press Enter: it installs Python for you only. Then it fetches the app's parts, which takes a few minutes. Keep the black window open and do not click inside it.</li>
+          <li><b>Your browser opens WantedClip.</b> Next time, double-click the same file. Close the black window to stop it.</li>
+          <li class="note"><b>Updating:</b> in the app press <em>Settings</em>, <em>Check now</em>, then <em>Update now</em>. Your projects are kept in your own WantedClip folder, not in the unzipped one.</li>
         </ol>
       </div>
     </div>
@@ -453,6 +472,8 @@
       <details><summary>Do my videos get uploaded anywhere?</summary><p>Only if you choose to. Transcription, scoring, reframing and rendering all run on your own computer. A clip goes to YouTube only when you connect your channel and press Post. If you add the optional free AI key, the text of your video, not the video, is sent to that AI service to help pick moments and write titles.</p></details>
       <details><summary>Do I need a powerful PC?</summary><p>No, it works on an ordinary laptop. A graphics card with CUDA speeds up transcription and rendering, and there is an Enable GPU option for it.</p></details>
       <details><summary>Does it need an AI key?</summary><p>No. You can connect an AI for catchier titles, hooks and post text, but there is a built-in version that works without one.</p></details>
+      <details><summary>My computer will not let me run installers. What do I do?</summary><p>Use the zip. Download it, extract it, and double-click <em>Start WantedClip.bat</em>. The steps are in the <a href="#zip">zip guide</a> above. Nothing needs to be installed by an administrator.</p></details>
+      <details><summary>It says WantedClip needs Python 3.12 and the install failed</summary><p>Type <em>y</em> when it offers to install Python. If Windows' installer tool (winget) shows an error, it tries two other ways by itself. If it still fails, download Python 3.12 from <a href="https://www.python.org/downloads/release/python-3128/">python.org</a>, tick <em>Add python.exe to PATH</em> on the first screen, and double-click <em>Start WantedClip.bat</em> again. Your newer Python is not touched.</p></details>
       <details><summary>Is there a Mac or Linux version?</summary><p>The installer is for Windows. Mac and Linux can run it from the source on GitHub with <code>./start.sh</code>.</p></details>
       <details><summary>How does it update?</summary><p>It checks for a newer version about every six hours and shows an Update now button when there is one.</p></details>
     </div>

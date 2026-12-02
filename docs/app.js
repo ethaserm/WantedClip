@@ -57,6 +57,8 @@
       const a = (rel.assets || []).find((x) => /Setup\.exe$/i.test(x.name));
       if (v) $$('[data-version]').forEach((n) => (n.textContent = v));
       if (a) $$('[data-size]').forEach((n) => (n.textContent = Math.round(a.size / 1048576) + ' MB'));
+      const z = (rel.assets || []).find((x) => /\.zip$/i.test(x.name) && !/update/i.test(x.name));
+      if (z) $$('[data-zip-size]').forEach((n) => (n.textContent = Math.max(1, Math.round(z.size / 1048576)) + ' MB'));
     })
     .catch(() => {});
 })();
@@ -114,15 +116,4 @@
     requestAnimationFrame(tick);
   }), { threshold: 0.6 });
   if (!reduce) $$('[data-count]').forEach((el) => { el.textContent = '0'; cio.observe(el); });
-
-  // card spotlight, desktop only
-  if (matchMedia('(hover:hover) and (pointer:fine)').matches && !reduce) {
-    document.addEventListener('pointermove', (e) => {
-      const b = e.target.closest && e.target.closest('.bezel');
-      if (!b) return;
-      const r = b.getBoundingClientRect();
-      b.style.setProperty('--mx', e.clientX - r.left + 'px');
-      b.style.setProperty('--my', e.clientY - r.top + 'px');
-    }, { passive: true });
-  }
 })();
