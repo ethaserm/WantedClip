@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import os
 
-SUPABASE_URL = ""
-SUPABASE_ANON_KEY = ""
+SUPABASE_URL = "https://xcomlosjtstejvfsbdrn.supabase.co"
+SUPABASE_ANON_KEY = "sb_publishable_0GghbVdviFvUvZ21JFI3LA_aGJiyvtt"
 
 
 def config() -> tuple[str, str]:
