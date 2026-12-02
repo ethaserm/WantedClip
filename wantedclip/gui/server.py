@@ -36,7 +36,7 @@ from .. import __version__, media
 from ..highlights import Clip, build_units, fmt_ts
 from ..llm import LLMError, OllamaLLM, make_llm
 from ..brand import clean_brand
-from .. import campaigns, editdoc, overlay, promo
+from .. import campaigns, editdoc, hwenc, overlay, promo
 from .. import stats as stats_mod
 from ..captions import CAPTION_FONTS, DEFAULT_HOOK_STYLE, HOOK_STYLES, SIZE_SCALE, STYLES, clean_design
 from ..layout import LIMITS as LAYOUT_LIMITS, clean_layout
@@ -114,6 +114,9 @@ class App:
                  max_upload_mb: int | None = None, tools: bool = False, remote: bool = False):
         self.store = store or Store()
         self.manager = jobs.Manager(self.store)
+        hwenc.set_mode("auto" if self.store.settings().get("hw_encode", True) else "off")
+        if not public:
+            threading.Thread(target=hwenc.detect, daemon=True, name="video-chip").start()      # looked for once, in the background, so the first export does not wait for it
         self.clip_preview_lock = threading.Lock()
         self.fetcher = Fetcher(self.store)
         self.edits = Edits(self.store.root)                  # the video editor's edits (your own computer only)
@@ -196,6 +199,7 @@ class App:
             "export_day_start": self.store.settings().get("export_day_start", ""),
             "autoclip_folder": self.store.settings().get("autoclip_folder", ""), "autoclip_keep": self.store.settings().get("autoclip_keep", 8),
             "ignore_certs": bool(self.store.settings().get("ignore_certs")),
+            "hw_encode": bool(self.store.settings().get("hw_encode", True)), "video_chip": hwenc.status(),
             "stream_format": clean_stream_format(self.store.settings().get("stream_format")),
             "translate": bool(self.store.settings().get("translate", True)),
             "update": {"available": bool(self.updater and self.updater.available()), "version": (self.updater.public()["version"] if self.updater else ""),
@@ -800,6 +804,9 @@ class Handler(BaseHTTPRequestHandler):
             patch["ignore_certs"] = body["ignore_certs"]
         if isinstance(body.get("credit_line"), bool):               # the line about the channel at the end of YouTube descriptions (see promo.py)
             patch["credit_line"] = body["credit_line"]
+        if isinstance(body.get("hw_encode"), bool):                 # make videos with the video chip when there is one (see hwenc.py)
+            patch["hw_encode"] = body["hw_encode"]
+            hwenc.set_mode("auto" if body["hw_encode"] else "off")
         if "watermark_text" in body or "watermark_pos" in body:        # the animated mark on every clip: type what it should say
             from .. import watermark
             if "watermark_text" in body:

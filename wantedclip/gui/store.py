@@ -23,7 +23,7 @@ DEFAULTS = {
     "whisper": "base", "llm": "auto", "language": "", "translate": True, "vocabulary": "", "base_tags": "gta 6, gta vi, grand theft auto 6, rockstar games, gta 6 trailer", "length": "medium", "n": 5,
     "caption_style": "pop", "reframe": "auto", "hook": True, "auto_render": True, "res": "1080",
     "format": "vertical", "tighten": "off", "zoom": "off", "backdrop": "black", "grade": "off", "fade": "off", "ending": "loop", "sound": "keep", "auto_music": "auto", "title_mode": "video", "end_text": "", "normalize": False, "music": False, "music_track": "", "music_volume": 20, "cookies_browser": "", "export_folder": "", "export_subfolder": "", "export_day_start": "", "pick": "auto",
-    "autoclip_folder": "", "autoclip_keep": 8, "ignore_certs": False, "credit_line": True, "music_duck": "strong",
+    "autoclip_folder": "", "autoclip_keep": 8, "ignore_certs": False, "credit_line": True, "hw_encode": True, "music_duck": "strong",
     "remote_access": False, "remote_pw": "", "watermark_text": "", "watermark_pos": "top-right",
     "outro": "off", "outro_title": "", "outro_name": "", "outro_line": "", "outro_seconds": 3.0, "outro_file": "", "outro_rev": 0, "outro_file_name": "",
     "stream_format": {"reframe": "facecam", "title_mode": "hook", "backdrop": "blur"},

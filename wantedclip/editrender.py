@@ -19,7 +19,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from . import editcaptions, editoverlay
+from . import editcaptions, editoverlay, hwenc
 from .editdoc import kind_of, panel_layout, piece_seconds
 from .media import ffmpeg_has_filter
 from .presets import output_size
@@ -266,7 +266,7 @@ def build(doc: dict, out_path, ass_name: str | list | None = None) -> tuple[list
         parts.append(f"{mix}amix=inputs={n}:duration=first:dropout_transition=0,volume={n},alimiter=limit=0.95[aout]")
         audio_out = "aout"
     graph = ";".join(parts)
-    tail = ["-map", "[v]", "-map", f"[{audio_out}]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", str(FPS),
+    tail = ["-map", "[v]", "-map", f"[{audio_out}]", *hwenc.video_args(canvas(doc))[0], "-r", str(FPS),
             "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", str(out_path)]
     return cmd + ["-filter_complex", graph] + tail, total, graph
 
@@ -285,7 +285,20 @@ def export(doc: dict, out_path, on_progress=lambda f: None, cancel: threading.Ev
     for name, body in texts:
         (out_path.parent / name).write_text(body, encoding="utf-8")
     try:
-        return _export(doc, out_path, tmp, [name for name, _ in texts], on_progress, cancel, notes)
+        chip = hwenc.active()
+        try:
+            return _export(doc, out_path, tmp, [name for name, _ in texts], on_progress, cancel, notes)
+        except ExportError as e:
+            if chip is None or (cancel is not None and cancel.is_set()):
+                raise
+            hwenc.mark_failed(str(e))                                    # it may have been the video chip: once more with the processor
+            if notes is not None:
+                notes.append("The video chip could not make this video, so the processor did (slower).")
+            try:
+                return _export(doc, out_path, tmp, [name for name, _ in texts], on_progress, cancel, notes)
+            except ExportError:
+                hwenc.clear_failed()                                     # it was something else: the chip may be used again
+                raise
     finally:
         for name in ("captions.ass", "overlay.ass"):
             (out_path.parent / name).unlink(missing_ok=True)

@@ -415,6 +415,10 @@ async function openSettings() {
             h('li', {}, 'Press Generate token, copy it (you only see it once) and paste it below. For a friend, make another token the same way (name it after them) and give them that one, never yours: you can cancel it on GitHub any time.')),
           h('div', { class: 'linkrow' }, token, saveTok)));
     })(),
+    s.public ? null : row('Make clips faster with my video chip', (() => {
+      const c = s.video_chip || {};
+      return 'Most computers have a chip made for making videos (NVIDIA, Intel or AMD), several times faster than the processor. ' + (!s.hw_encode ? 'It is off, so the processor does the work.' : c.failed ? 'It did not work on this computer, so the processor does the work (the switch off and on tries it again).' : !c.checked ? 'Looking for it...' : c.using ? 'Found: ' + c.using + '. Clips and edits are made with it.' : 'None was found here, so the processor does the work.') + ' Files can be a little bigger. If a clip ever looks wrong, switch this off and export it again.';
+    })(), toggle('', !!s.hw_encode, async (v) => { try { await api('POST', '/api/settings', { hw_encode: v }); toast(v ? 'On.' : 'Off. The processor makes the videos.'); await refreshStatus(); } catch (e) { toast(e.message, true); } })),
     s.public ? null : row('Network certificate problem?', 'If YouTube fails with "CERTIFICATE_VERIFY_FAILED" (some school, work and antivirus networks do this), turn this on: the app then allows YouTube even if this network\'s security certificate can\'t be checked. Only on a network you trust. Restart the app after changing it.',
       toggle('', !!s.ignore_certs, async (v) => { try { await api('POST', '/api/settings', { ignore_certs: v }); toast(v ? 'On. Close the app and start it again.' : 'Off. Close the app and start it again.'); } catch (e) { toast(e.message, true); } })),
     s.public ? null : (() => {
@@ -3831,9 +3835,9 @@ function dashboardView() {
 /* ------------------------------------------------------------------ router */
 let view = null;
 const VE = window.WantedVideoEditor ? window.WantedVideoEditor({ h, fill, api, icon, toast, openModal, TOKEN, mediaUrl }) : null;      // the video editor lives in videoeditor.js
-const openInVideoEditor = async (pid, idx, btn) => {                                   // "Video editor" button on an exported clip: a new edit that starts with it
+const openInVideoEditor = async (pid, idx, btn) => {                                   // "Video editor" button on an exported clip: a new edit that starts with it, opened at once (making the title changeable is a button in the clip's panel, it needs the clip made again)
   if (btn) btn.disabled = true;
-  try { await VE.newEdit({ clip: { pid, idx }, untitled: true }); } catch (e) { toast(e.message, true); if (btn) btn.disabled = false; }
+  try { await VE.newEdit({ clip: { pid, idx } }); } catch (e) { toast(e.message, true); if (btn) btn.disabled = false; }
 };
 const videoPage = () => { const m = location.hash.match(/^#\/video\/([0-9a-f]{8})/); return m ? VE.editView(m[1]) : VE.listView(); };
 const TOOL_PAGES = [['#/video', videoPage], ['#/download', downloadView], ['#/streams', streamsView], ['#/clips', clipsView], ['#/editor', editorView], ['#/campaigns', campaignsView], ['#/music', musicView], ['#/sounds', soundsView]];

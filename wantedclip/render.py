@@ -1,8 +1,11 @@
 """Cut, reframe and caption one clip in a single pass (one ffmpeg decode -> Python -> one encode)."""
 from __future__ import annotations
 
+import os
 import queue
 import subprocess
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,7 +14,7 @@ import cv2
 import numpy as np
 
 from .brand import apply_logo, prepare_logo, resolve_brand
-from . import watermark
+from . import hwenc, watermark
 from .captions import DEFAULT_HOOK_STYLE, build_ass
 from .highlights import Clip
 from .media import VideoInfo, grab_frame
@@ -272,7 +275,7 @@ def _enlarge(img: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     zoom = w / max(1, img.shape[1])
     if zoom <= 1.0:
         return cv2.resize(img, size, interpolation=cv2.INTER_AREA)
-    big = cv2.resize(img, size, interpolation=cv2.INTER_LANCZOS4)
+    big = cv2.resize(img, size, interpolation=cv2.INTER_CUBIC)                 # about a third of the time of Lanczos, and the sharpening below makes up the difference
     amount = min(0.9, 0.25 * zoom)
     return cv2.addWeighted(big, 1.0 + amount, cv2.GaussianBlur(big, (0, 0), 1.4), -amount, 0)
 
@@ -296,6 +299,15 @@ def _grow_box(box: tuple, grow: float, w: int, h: int) -> tuple:
     nx0 = max(0.0, min(w - bw, (x0 + x1) / 2 - bw / 2))
     ny0 = max(0.0, min(h - bh, (y0 + y1) / 2 - bh / 2))
     return int(nx0), int(ny0), int(nx0 + bw), int(ny0 + bh)
+
+
+def _compose_workers() -> int:
+    """How many pictures are made at the same time: the picture work is the slow part, the encoder and the decoder are programs of their own, so one core is left
+    for them. WANTEDCLIP_THREADS sets it by hand (1 = one at a time, as before)."""
+    chosen = os.environ.get("WANTEDCLIP_THREADS", "")
+    if chosen.isdigit():
+        return max(1, min(8, int(chosen)))
+    return max(1, min(4, (os.cpu_count() or 2) - 1))
 
 
 def _compose_facecam(frame: np.ndarray, out_w: int, out_h: int, box: tuple, face_first: bool = False, backdrop: str = "black",
@@ -478,9 +490,23 @@ class _AsyncWriter:
             raise self.error
 
 
-def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_path: Path,
-                work: Path, opts: RenderOptions, detector: FaceDetector | None, name: str,
-                log=print, on_progress=None) -> Rendered:
+def render_clip(*args, **kwargs) -> Rendered:
+    """Render one clip to out_path (see _render_clip). With the video chip it is tried once; if the chip fails the clip is made again with the processor."""
+    log = kwargs.get("log") or (args[9] if len(args) > 9 else print)
+    try:
+        return _render_clip(*args, **kwargs)
+    except hwenc.HardwareEncodeFailed as e:
+        log("! The video chip could not make this clip, so the processor does it (slower). " + str(e).splitlines()[0])
+        try:
+            return _render_clip(*args, **kwargs)
+        except Exception:
+            hwenc.clear_failed()                                       # it was not the chip's fault
+            raise
+
+
+def _render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_path: Path,
+                 work: Path, opts: RenderOptions, detector: FaceDetector | None, name: str,
+                 log=print, on_progress=None) -> Rendered:
     """Render one clip to out_path. Returns the layout that was used and how much tightening removed."""
     out_w, out_h = opts.size
     src = str(Path(src).resolve())   # the encoder runs inside the work folder, so a relative path would break
@@ -551,7 +577,8 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
     vf = _finish_filters(opts.grade, opts.fade == "on", dur, vf, fade_out=not use_loop)
     if vf:
         enc_cmd += ["-vf", vf]
-    enc_cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+    video_args, used_chip = hwenc.video_args((out_w, out_h))           # the video chip when this computer has one that works, else the processor as always
+    enc_cmd += [*video_args,
                 "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-shortest",
                 "-t", f"{dur:.3f}", str(out_path.resolve())]
     animated = None           # a campaign's moving watermark: it replaces the still logo, one frame of it on every frame of the clip
@@ -560,13 +587,81 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
         animated = AnimatedLogo(opts.overlay["file"], opts.overlay.get("key") or "", opts.logo, opts.size, brand, fps)
         if animated.proc is None:
             animated = None
+    def compose(frame, i, z):
+        """The finished picture of one frame (i: its place on the clip's own time line, z: the dynamic zoom of that moment). It only reads its arguments, so
+        several frames can be made at the same time."""
+        if plan.mode == "letterbox":
+            out = _compose_letterbox(frame, out_w, out_h, opts.backdrop, opts.layout)
+            if z > 1.001:
+                zw, zh = int(out_w / z), int(out_h / z)
+                zx, zy = (out_w - zw) // 2, (out_h - zh) // 2
+                out = cv2.resize(out[zy:zy + zh, zx:zx + zw], (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+        elif plan.mode in ("facecam", "facecam_up") and plan.box:
+            out = _compose_facecam(frame, out_w, out_h, plan.box, plan.mode == "facecam_up", opts.backdrop, opts.layout)
+            if z > 1.001:
+                zw, zh = int(out_w / z), int(out_h / z)
+                zx, zy = (out_w - zw) // 2, (out_h - zh) // 2
+                out = cv2.resize(out[zy:zy + zh, zx:zx + zw], (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+        elif plan.mode == "squash":
+            out = _compose_squash(frame, out_w, out_h)
+            if z > 1.001:
+                zw, zh = int(out_w / z), int(out_h / z)
+                zx, zy = (out_w - zw) // 2, (out_h - zh) // 2
+                out = cv2.resize(out[zy:zy + zh, zx:zx + zw], (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+        elif plan.mode == "fit":
+            out = _compose_fit(frame, out_w, out_h)
+            if z > 1.001:        # zoom the finished picture (the blurred layout has no crop to shrink)
+                zw, zh = int(out_w / z), int(out_h / z)
+                zx, zy = (out_w - zw) // 2, (out_h - zh) // 2
+                out = cv2.resize(out[zy:zy + zh, zx:zx + zw], (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+        else:
+            x, y = int(plan.x0[min(i, len(plan.x0) - 1)]), int(plan.y0[min(i, len(plan.y0) - 1)])
+            x = max(0, min(info.width - plan.cw, x))
+            y = max(0, min(info.height - plan.ch, y))
+            cw_, ch_ = plan.cw, plan.ch
+            z = z * crop_zoom
+            if z > 1.001:        # a smaller window around the same centre = closer camera
+                cw_, ch_ = max(8, int(round(plan.cw / z))), max(8, int(round(plan.ch / z)))
+                x = max(0, min(info.width - cw_, int(round(x + plan.cw / 2 - cw_ / 2))))
+                y = max(0, min(info.height - ch_, int(round(y + plan.ch / 2 - ch_ / 2))))
+            if crop_dx or crop_dy:                       # the window moved by hand (Editor tab)
+                x = max(0, min(info.width - cw_, x + int(round(crop_dx * cw_))))
+                y = max(0, min(info.height - ch_, y + int(round(crop_dy * ch_))))
+            crop = frame[y:y + ch_, x:x + cw_]
+            up = out_w > cw_
+            out = cv2.resize(crop, (out_w, out_h),
+                             interpolation=cv2.INTER_CUBIC if up else cv2.INTER_AREA)
+        return out
+
+
     err_path = work / f"{name}.ffmpeg.log"
     with open(err_path, "wb") as err:
         encoder = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stderr=err, cwd=str(work))
         sink = _AsyncWriter(encoder.stdin)                 # the encoder is fed from a thread of its own: the next picture is made meanwhile
         last = None
-        written = 0
+        written = 0                                        # pictures sent to the encoder
+        made = 0                                           # pictures handed out to be made (the dynamic zoom follows this number)
         first_out = None
+        workers = _compose_workers()
+        pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="compose") if workers > 1 else None
+        if pool is not None:
+            cv2.setNumThreads(1)                           # the pictures are made side by side already; OpenCV's own helper threads would only fight with them and the video programs
+        waiting: deque = deque()
+
+        def finish(out):                                   # what must happen in order: the logo, the loop at the end, sending it to the encoder
+            nonlocal written, first_out
+            if animated is not None:
+                apply_logo(out, animated.next() or logo)
+            elif logo is not None:
+                apply_logo(out, logo)
+            if written == 0 and use_loop:
+                first_out = out.copy()
+            if use_card or use_loop:
+                out = end_effects(out, written, n_frames, fps, use_card, use_loop, first_out)
+            sink.write(np.ascontiguousarray(out).data)
+            written += 1
+            if on_progress and written % 8 == 0:
+                on_progress(written / n_frames)            # may raise to cancel; the finally below cleans up
         try:
             for (first, count), (a, _b) in zip(spans, pieces):
                 decoder = subprocess.Popen(
@@ -583,60 +678,14 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
                             break  # decoder produced nothing
                         frame = last  # on early EOF repeat the final frame
                         i = first + j  # position on the original clip timeline, which the crop path follows
-                        z = float(zooms[min(written, len(zooms) - 1)]) if len(zooms) else 1.0
-                        if plan.mode == "letterbox":
-                            out = _compose_letterbox(frame, out_w, out_h, opts.backdrop, opts.layout)
-                            if z > 1.001:
-                                zw, zh = int(out_w / z), int(out_h / z)
-                                zx, zy = (out_w - zw) // 2, (out_h - zh) // 2
-                                out = cv2.resize(out[zy:zy + zh, zx:zx + zw], (out_w, out_h), interpolation=cv2.INTER_LINEAR)
-                        elif plan.mode in ("facecam", "facecam_up") and plan.box:
-                            out = _compose_facecam(frame, out_w, out_h, plan.box, plan.mode == "facecam_up", opts.backdrop, opts.layout)
-                            if z > 1.001:
-                                zw, zh = int(out_w / z), int(out_h / z)
-                                zx, zy = (out_w - zw) // 2, (out_h - zh) // 2
-                                out = cv2.resize(out[zy:zy + zh, zx:zx + zw], (out_w, out_h), interpolation=cv2.INTER_LINEAR)
-                        elif plan.mode == "squash":
-                            out = _compose_squash(frame, out_w, out_h)
-                            if z > 1.001:
-                                zw, zh = int(out_w / z), int(out_h / z)
-                                zx, zy = (out_w - zw) // 2, (out_h - zh) // 2
-                                out = cv2.resize(out[zy:zy + zh, zx:zx + zw], (out_w, out_h), interpolation=cv2.INTER_LINEAR)
-                        elif plan.mode == "fit":
-                            out = _compose_fit(frame, out_w, out_h)
-                            if z > 1.001:        # zoom the finished picture (the blurred layout has no crop to shrink)
-                                zw, zh = int(out_w / z), int(out_h / z)
-                                zx, zy = (out_w - zw) // 2, (out_h - zh) // 2
-                                out = cv2.resize(out[zy:zy + zh, zx:zx + zw], (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+                        z = float(zooms[min(made, len(zooms) - 1)]) if len(zooms) else 1.0
+                        made += 1
+                        if pool is None:
+                            finish(compose(frame, i, z))
                         else:
-                            x, y = int(plan.x0[min(i, len(plan.x0) - 1)]), int(plan.y0[min(i, len(plan.y0) - 1)])
-                            x = max(0, min(info.width - plan.cw, x))
-                            y = max(0, min(info.height - plan.ch, y))
-                            cw_, ch_ = plan.cw, plan.ch
-                            z = z * crop_zoom
-                            if z > 1.001:        # a smaller window around the same centre = closer camera
-                                cw_, ch_ = max(8, int(round(plan.cw / z))), max(8, int(round(plan.ch / z)))
-                                x = max(0, min(info.width - cw_, int(round(x + plan.cw / 2 - cw_ / 2))))
-                                y = max(0, min(info.height - ch_, int(round(y + plan.ch / 2 - ch_ / 2))))
-                            if crop_dx or crop_dy:                       # the window moved by hand (Editor tab)
-                                x = max(0, min(info.width - cw_, x + int(round(crop_dx * cw_))))
-                                y = max(0, min(info.height - ch_, y + int(round(crop_dy * ch_))))
-                            crop = frame[y:y + ch_, x:x + cw_]
-                            up = out_w > cw_
-                            out = cv2.resize(crop, (out_w, out_h),
-                                             interpolation=cv2.INTER_CUBIC if up else cv2.INTER_AREA)
-                        if animated is not None:
-                            apply_logo(out, animated.next() or logo)
-                        elif logo is not None:
-                            apply_logo(out, logo)
-                        if written == 0 and use_loop:
-                            first_out = out.copy()
-                        if use_card or use_loop:
-                            out = end_effects(out, written, n_frames, fps, use_card, use_loop, first_out)
-                        sink.write(np.ascontiguousarray(out).data)
-                        written += 1
-                        if on_progress and written % 8 == 0:
-                            on_progress(written / n_frames)  # may raise to cancel; the finally below cleans up
+                            waiting.append(pool.submit(compose, frame, i, z))        # the next pictures are made while the ones before are being finished and sent
+                            if len(waiting) > workers * 2:
+                                finish(waiting.popleft().result())
                 finally:
                     ahead.close()
                     decoder.kill()                                # not terminate(): with its output pipe full a politely stopped ffmpeg waits for room and never exits (it only reads, there is no file to finish)
@@ -645,9 +694,13 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
                     decoder.stdout.close()
                 if last is None:
                     break
+            while waiting:
+                finish(waiting.popleft().result())
         except BrokenPipeError:
             pass
         finally:
+            if pool is not None:
+                pool.shutdown(wait=True, cancel_futures=True)
             if animated is not None:
                 animated.close()
             try:
@@ -657,6 +710,10 @@ def render_clip(src: str, info: VideoInfo, clip: Clip, words: list[dict], out_pa
             encoder.wait()
     if encoder.returncode != 0 or not out_path.exists():
         tail = err_path.read_text(errors="replace")[-800:]
+        if used_chip:                                                  # the chip did not manage it: it is done again with the processor
+            hwenc.mark_failed(tail)
+            out_path.unlink(missing_ok=True)
+            raise hwenc.HardwareEncodeFailed(f"the video chip did not finish {out_path.name}:\n{tail}")
         raise RuntimeError(f"ffmpeg failed while rendering {out_path.name}:\n{tail}")
     if on_progress:
         on_progress(1.0)
