@@ -36,7 +36,7 @@ from .. import __version__, media
 from ..highlights import Clip, build_units, fmt_ts
 from ..llm import LLMError, OllamaLLM, make_llm
 from ..brand import clean_brand
-from .. import campaigns, editdoc, hwenc, overlay, promo, revoked as revoked_codes
+from .. import account as account_mod, campaigns, editdoc, hwenc, overlay, promo, revoked as revoked_codes
 from .. import stats as stats_mod
 from ..captions import CAPTION_FONTS, DEFAULT_HOOK_STYLE, HOOK_STYLES, SIZE_SCALE, STYLES, clean_design
 from ..layout import LIMITS as LAYOUT_LIMITS, clean_layout
@@ -97,9 +97,10 @@ def _gpu_found() -> bool:
 
 
 class ApiError(Exception):
-    def __init__(self, code: int, message: str):
+    def __init__(self, code: int, message: str, extra: dict | None = None):
         super().__init__(message)
         self.code = code
+        self.extra = extra or {}
 
 
 # ---------------------------------------------------------------------------- app state
@@ -114,6 +115,10 @@ class App:
                  max_upload_mb: int | None = None, tools: bool = False, remote: bool = False):
         self.store = store or Store()
         self.manager = jobs.Manager(self.store)
+        self.account = account_mod.Account(self.store.root, url="", key="") if public else account_mod.Account(self.store.root, version=__version__, status=self._account_facts)
+        account_mod.set_current(self.account)
+        if self.account.configured:
+            self.account.run_forever()                                                           # checks the account when the app starts and every 20 minutes
         hwenc.set_mode("auto" if self.store.settings().get("hw_encode", True) else "off")
         if not public:
             revoked_codes.run_forever()                                                          # the list of codes the owner switched off (see revoked.py)
@@ -212,10 +217,24 @@ class App:
             "code_switched_off": False if self.public else __import__("wantedclip.watermark", fromlist=["x"]).code_was_switched_off(),
             "plan": None if self.public else licence_mod.plan(),
             "outro": None if self.public else self.outro_public(),
-            "stats": self.stats.state() if self.stats is not None else {"configured": False, "choice": None, "name": "", "ask": False},
+            "account": self.account.state(),
+            "stats": self.stats.state() if self.stats is not None and not self.account.configured else {"configured": False, "choice": None, "name": "", "ask": False},       # with accounts, the usage counts come from them
         }
         self._status = (time.time(), data)
         return data
+
+    def _account_facts(self) -> dict:
+        """What the owner's rule checks need, and nothing else: is the credit line on, is the watermark on, is a code in, which channel is connected."""
+        from .. import watermark
+        facts = {"credit_line": self.store.settings().get("credit_line", True) is not False, "mark_on": bool(watermark.active()),
+                 "code": "friend" if watermark.has_friend_code() else "none", "os": "win" if sys.platform.startswith("win") else "mac" if sys.platform == "darwin" else "linux"}
+        try:
+            st = self.youtube.status()
+            if st.get("connected"):
+                facts["channel"] = str((st.get("channel") or {}).get("title") or "connected")
+        except Exception:  # noqa: BLE001 - a fact that cannot be read is left out
+            pass
+        return facts
 
     def outro_public(self) -> dict:
         s = self.store.settings()
@@ -632,6 +651,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorized(qs):
                 self.close_connection = True
                 raise ApiError(403, "This page is out of date. Reload it.")
+            self._account_gate(path)
             for m, rx, fn in (*ROUTES, *self.app.addon_routes):
                 if (m == method or (m == "GET" and method == "HEAD")) and (hit := rx.fullmatch(path)):
                     if self.app.stats is not None:
@@ -641,13 +661,24 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
         except ApiError as e:
-            self._json({"error": str(e)}, e.code)
+            self._json({"error": str(e), **e.extra}, e.code)
         except Exception:  # noqa: BLE001
             traceback.print_exc()
             try:
                 self._json({"error": "Something went wrong inside the app. Check the black window for details."}, 500)
             except OSError:
                 pass
+
+    OPEN_WITHOUT_ACCOUNT = ("/api/account", "/api/status", "/api/update")             # what still works when there is no signed-in account: signing in, the page's status, updating the app
+
+    def _account_gate(self, path: str) -> None:
+        """When accounts are set up, nothing else works until a good account is signed in (see account.py)."""
+        a = self.app.account
+        if not a.configured or path.startswith(self.OPEN_WITHOUT_ACCOUNT):
+            return
+        st = a.state()
+        if not st["ok"]:
+            raise ApiError(403, st["message"] or "Sign in to use WantedClip.", {"code": "account_required", "account": st})
 
     # -- pages
     def _index(self) -> None:
@@ -2092,6 +2123,86 @@ class Handler(BaseHTTPRequestHandler):
                     queued += len(todo)
         self._json({"projects": len(pids), "queued": queued})
 
+    # -- accounts (see account.py) and the owner's dashboard
+    def _acct(self, fn):
+        try:
+            out = fn()
+        except account_mod.AccountError as e:
+            raise ApiError(400, str(e))
+        self.app._status = None
+        return out
+
+    def h_account_get(self, qs):
+        self._json(self.app.account.state())
+
+    def h_account_sign_up(self, qs):
+        b = self._body()
+        self._json(self._acct(lambda: self.app.account.sign_up(str(b.get("email") or ""), str(b.get("password") or ""), bool(b.get("consent")))))
+
+    def h_account_sign_in(self, qs):
+        b = self._body()
+        self._json(self._acct(lambda: self.app.account.sign_in(str(b.get("email") or ""), str(b.get("password") or ""))))
+
+    def h_account_sign_out(self, qs):
+        self._json(self._acct(self.app.account.sign_out))
+
+    def h_account_check(self, qs):
+        self._json(self._acct(self.app.account.check_in))
+
+    def h_account_delete(self, qs):
+        if self._body().get("confirm") is not True:
+            raise ApiError(400, "Confirm that you want your account and its data deleted.")
+        self._json(self._acct(self.app.account.delete_account))
+
+    def _owner_only(self) -> None:
+        if not self.app.account.state().get("is_admin"):
+            raise ApiError(403, "Only the owner can open this.")
+
+    def h_admin_users(self, qs):
+        self._owner_only()
+        self._json({"users": self._acct(lambda: self.app.account.admin_users((qs.get("search") or [""])[0])), "summary": self._acct(self.app.account.admin_summary)})
+
+    def h_admin_disable(self, qs):
+        self._owner_only()
+        b = self._body()
+        self._acct(lambda: self.app.account.admin_disable(str(b.get("user") or ""), bool(b.get("disabled")), str(b.get("reason") or "")))
+        self._json({"ok": True})
+
+    def h_admin_limit(self, qs):
+        self._owner_only()
+        b = self._body()
+        try:
+            self._acct(lambda: self.app.account.admin_limit(str(b.get("user") or ""), b.get("limit")))
+        except (TypeError, ValueError):
+            raise ApiError(400, "The limit must be a whole number of clips a month, or empty for none.")
+        self._json({"ok": True})
+
+    def h_admin_reset_device(self, qs):
+        self._owner_only()
+        self._acct(lambda: self.app.account.admin_reset_device(str(self._body().get("user") or "")))
+        self._json({"ok": True})
+
+    def h_admin_downloads(self, qs):
+        """How many times each release file was downloaded (GitHub counts it, nothing about who)."""
+        self._owner_only()
+        now = time.time()
+        cached = getattr(self.app, "_downloads", None)
+        if cached and now - cached[0] < 600:
+            return self._json({"releases": cached[1]})
+        from .. import updater
+        try:
+            from ..net import relaxed_context
+            req = urllib.request.Request(f"{updater.API}/repos/{updater.REPO}/releases?per_page=12", headers={"User-Agent": "WantedClip", "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(req, timeout=15, context=relaxed_context()) as r:
+                data = json.loads(r.read(2_000_000).decode("utf-8", "replace"))
+        except Exception:  # noqa: BLE001 - GitHub did not answer: the numbers are simply not there this time
+            raise ApiError(502, "GitHub did not answer. Try again in a minute.")
+        rel = [{"tag": x.get("tag_name", ""), "published": (x.get("published_at") or "")[:10],
+                "files": [{"name": a.get("name", ""), "downloads": int(a.get("download_count") or 0)} for a in (x.get("assets") or []) if a.get("name", "").lower().endswith((".zip", ".exe"))]}
+               for x in data if isinstance(x, dict)]
+        self.app._downloads = (now, rel)
+        self._json({"releases": rel})
+
     def h_jobs(self, qs):
         """What the exporter is doing right now (the Clips page shows it while clips are waiting)."""
         self._json(self.app.manager.snapshot())
@@ -2914,6 +3025,7 @@ class Handler(BaseHTTPRequestHandler):
             export = export_with_look(look, s, store.brand())
         p = store.create(title=title[:120], source=source, url=url or None, settings=s, export=export)
         self.app.manager.submit_analyze(p["id"])
+        self.app.account.note("projects")                                            # counted for the owner's dashboard (only the number)
         self._json(self.app.serialize(store.get(p["id"])), 201)
 
     def h_project_get(self, qs, pid):
@@ -3813,6 +3925,17 @@ ROUTES = [
     ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)/sfx"), Handler.h_clip_sfx),
     ("POST", re.compile(rf"/api/projects/{PID}/clips/(\d+)/skip"), Handler.h_clip_skip),
     ("GET", re.compile(r"/api/jobs"), Handler.h_jobs),
+    ("GET", re.compile(r"/api/account"), Handler.h_account_get),
+    ("POST", re.compile(r"/api/account/sign-up"), Handler.h_account_sign_up),
+    ("POST", re.compile(r"/api/account/sign-in"), Handler.h_account_sign_in),
+    ("POST", re.compile(r"/api/account/sign-out"), Handler.h_account_sign_out),
+    ("POST", re.compile(r"/api/account/check"), Handler.h_account_check),
+    ("POST", re.compile(r"/api/account/delete"), Handler.h_account_delete),
+    ("GET", re.compile(r"/api/admin/users"), Handler.h_admin_users),
+    ("POST", re.compile(r"/api/admin/disable"), Handler.h_admin_disable),
+    ("POST", re.compile(r"/api/admin/limit"), Handler.h_admin_limit),
+    ("POST", re.compile(r"/api/admin/reset-device"), Handler.h_admin_reset_device),
+    ("GET", re.compile(r"/api/admin/downloads"), Handler.h_admin_downloads),
     ("GET", re.compile(r"/api/clips/day"), Handler.h_clips_day),
     ("GET", re.compile(r"/api/editor"), Handler.h_editor_state),
     ("POST", re.compile(r"/api/editor/sample-preview"), Handler.h_editor_sample_preview),

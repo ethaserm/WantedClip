@@ -10,6 +10,7 @@ const ICONS = {
   radio: '<circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/>',
   layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
   tag: '<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/>',
+  user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
   plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
   play: '<polygon points="6 3 20 12 6 21 6 3"/>',
@@ -78,6 +79,7 @@ function autosize(el) {
   if (el.scrollHeight) el.style.height = el.scrollHeight + 'px';
 }
 
+let WA = null;                                                  // the accounts screens (accounts.js)
 async function api(method, url, body) {
   const r = await fetch(url, {
     method, headers: { 'X-Token': TOKEN, 'Content-Type': 'application/json' },
@@ -86,6 +88,7 @@ async function api(method, url, body) {
   let data = null;
   try { data = await r.json(); } catch (e) { /* not json */ }
   if (r.status === 401 && !window.__signingIn) { window.__signingIn = true; location.reload(); }  // login expired
+  if (data && data.code === 'account_required' && WA) { if (lastStatus) lastStatus.account = data.account; WA.gate(data.account); }     // no good account is signed in: the sign-in screen opens
   if (!r.ok) throw new Error((data && data.error) || `Something went wrong (${r.status})`);
   return data;
 }
@@ -217,6 +220,7 @@ async function refreshStatus() {
   statusChip.replaceChildren(h('span', { class: 'dot ' + dot }), text);
   statusChip.style.cursor = 'pointer';
   paintUpdate();
+  if (WA) WA.gate(s.account);
 }
 const updateCard = document.getElementById('update-card');
 function paintUpdate() {
@@ -280,7 +284,7 @@ document.getElementById('scrim').addEventListener('click', () => setMenu(false))
 window.addEventListener('hashchange', () => setMenu(false));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setMenu(false); });
 document.getElementById('verline').textContent = 'WantedClip ' + (document.body.dataset.version || '');
-const NAV = { home: ['Dashboard', 'home'], projects: ['Projects', 'film'], download: ['Downloader', 'download'], video: ['Video editor', 'scissors'], streams: ['Streams', 'radio'], clips: ['Clips', 'layers'], editor: ['Editor', 'edit'], campaigns: ['Campaigns', 'tag'], music: ['Music', 'music'], sounds: ['Sound effects', 'volume'] };
+const NAV = { home: ['Dashboard', 'home'], projects: ['Projects', 'film'], download: ['Downloader', 'download'], video: ['Video editor', 'scissors'], streams: ['Streams', 'radio'], clips: ['Clips', 'layers'], editor: ['Editor', 'edit'], campaigns: ['Campaigns', 'tag'], music: ['Music', 'music'], sounds: ['Sound effects', 'volume'], admin: ['Accounts', 'user'] };
 for (const [key, [, ic]] of Object.entries(NAV)) document.getElementById('nav-' + key).prepend(icon(ic, 18));
 
 const USAGE_TEXT = 'Once a day the app sends a small note to the person who made it: a random number (not linked to you), the app version, your Windows version, a name only if you type one, and how many times you started a project, exported a clip, watched a stream, edited a video or looked a streamer up. Never your videos, links, channels, file names or anything you typed. Off sends nothing.';
@@ -314,6 +318,7 @@ async function openSettings() {
   const m = openModal(h('div', {},
     h('div', { class: 'mhead' }, h('div', {}, h('h2', {}, 'Settings'), h('div', { class: 'hint' }, `WantedClip v${s.version || ''}`)),
       h('button', { class: 'btn icon ghost', onclick: () => m.close(), 'aria-label': 'Close' }, icon('x'))),
+    s.public || !WA || !s.account || !s.account.configured || !s.account.signed_in ? null : WA.settingsRow(s.account),
     s.public ? null : row('Local AI (Ollama)', s.ollama.ok ? `Using ${s.ollama.model}` : 'Free and private. Install Ollama from ollama.com and download a model, then reopen this.', tag(s.ollama.ok, 'Ready', 'Not found')),
     s.public ? row('Video tools (ffmpeg)', 'Needed to cut and export clips.', tag(s.ffmpeg, 'Ready', 'Missing')) : null,
     s.public ? null : (() => {
@@ -3834,13 +3839,15 @@ function dashboardView() {
 
 /* ------------------------------------------------------------------ router */
 let view = null;
+WA = window.WantedAccounts ? window.WantedAccounts({ h, fill, api, icon, toast, openModal }) : null;
 const VE = window.WantedVideoEditor ? window.WantedVideoEditor({ h, fill, api, icon, toast, openModal, TOKEN, mediaUrl }) : null;      // the video editor lives in videoeditor.js
 const openInVideoEditor = async (pid, idx, btn) => {                                   // "Video editor" button on an exported clip: a new edit that starts with it, opened at once (making the title changeable is a button in the clip's panel, it needs the clip made again)
   if (btn) btn.disabled = true;
   try { await VE.newEdit({ clip: { pid, idx } }); } catch (e) { toast(e.message, true); if (btn) btn.disabled = false; }
 };
 const videoPage = () => { const m = location.hash.match(/^#\/video\/([0-9a-f]{8})/); return m ? VE.editView(m[1]) : VE.listView(); };
-const TOOL_PAGES = [['#/video', videoPage], ['#/download', downloadView], ['#/streams', streamsView], ['#/clips', clipsView], ['#/editor', editorView], ['#/campaigns', campaignsView], ['#/music', musicView], ['#/sounds', soundsView]];
+const adminPage = () => WA.adminView();
+const TOOL_PAGES = [['#/admin', adminPage], ['#/video', videoPage], ['#/download', downloadView], ['#/streams', streamsView], ['#/clips', clipsView], ['#/editor', editorView], ['#/campaigns', campaignsView], ['#/music', musicView], ['#/sounds', soundsView]];
 function pickView() {
   const hash = location.hash;
   if (!hideTools()) for (const [prefix, make] of TOOL_PAGES) if (hash.startsWith(prefix)) return make();
@@ -3851,18 +3858,20 @@ function currentSection() {
   const hash = location.hash;
   if (/^#\/p\//.test(hash) || hash.startsWith('#/projects')) return 'projects';
   if (/^#\/x\//.test(hash)) return 'x';
-  for (const key of ['download', 'video', 'streams', 'clips', 'editor', 'campaigns', 'music', 'sounds']) if (hash.startsWith('#/' + key)) return hideTools() ? 'projects' : key;
+  for (const key of ['download', 'video', 'streams', 'clips', 'editor', 'campaigns', 'music', 'sounds', 'admin']) if (hash.startsWith('#/' + key)) return hideTools() ? 'projects' : key;
   return hideTools() ? 'projects' : 'home';
 }
 function syncNav() {
   const section = currentSection(), tools = !hideTools();
   for (const key of Object.keys(NAV)) {
     const a = document.getElementById('nav-' + key);
-    a.style.display = key === 'projects' || tools ? '' : 'none';
+    a.style.display = key === 'admin' ? '' : key === 'projects' || tools ? '' : 'none';
     a.classList.toggle('on', section === key);
     if (section === key) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
   document.querySelectorAll('.navgroup[data-tool]').forEach((g) => { g.style.display = tools ? '' : 'none'; });
+  const ownerGroup = document.getElementById('nav-owner');
+  if (ownerGroup) ownerGroup.hidden = !(lastStatus && lastStatus.account && lastStatus.account.is_admin);                  // only the owner sees the page of accounts
   const extra = document.getElementById('nav-extra');
   if (extra) extra.style.visibility = tools ? '' : 'hidden';
   const hereX = document.querySelector('#nav-extra a.on');

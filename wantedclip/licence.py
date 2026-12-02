@@ -191,10 +191,18 @@ def used(now: float | None = None) -> int:
 def add_export(n: int = 1, now: float | None = None) -> None:
     with _lock:
         _write("quota.json", {"month": _month(now), "used": used(now) + max(0, int(n))})
+    from . import account
+    a = account.current()
+    if a is not None:
+        a.note("clips", n)                                          # counted for the owner's dashboard (only the number, see account.py)
 
 
 def allowed(now: float | None = None) -> bool:
     """May one more clip be exported this month?"""
+    from . import account
+    a = account.current()
+    if a is not None and a.export_block():                          # an account that is switched off, not checked for days, or over the limit the owner set
+        return False
     if not ENFORCE:
         return True
     limit = limit_for(current(now))
@@ -209,6 +217,10 @@ def limit_for(name: str) -> int | None:
 
 
 def limit_message(now: float | None = None) -> str:
+    from . import account
+    a = account.current()
+    if a is not None and (why := a.export_block()):
+        return why
     plan_ = current(now)
     return (f"You have used all {limit_for(plan_)} clip exports of this month on the {NAMES[plan_]} plan. "
             "Open Settings, then Plan, to subscribe or move up. The clips you already made stay yours, and the count starts again next month.")
