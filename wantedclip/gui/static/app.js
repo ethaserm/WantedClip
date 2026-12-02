@@ -859,7 +859,7 @@ function homeView() {
     });
     urlIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!goBtn.disabled) go(); } });
     const goLabel = document.createTextNode('Get clips');
-    const goBtn = h('button', { class: 'btn primary big', onclick: go }, icon('sparkle', 19), goLabel);
+    const goBtn = h('button', { class: 'btn primary big', onclick: go }, goLabel);
     const syncGo = () => {
       const n = parseLinks(state.url).length;
       goBtn.disabled = !(state.picked || n);
@@ -1427,9 +1427,9 @@ function projectView(pid) {
         })()),
         h('div', { class: 'trow end' },
           h('button', { class: 'btn', id: 'find-moment', title: 'Search what was said and make a clip from it', onclick: findMomentDialog }, icon('search', 16), 'Find a moment'),
-          h('button', { class: 'btn', id: 'find-more', title: 'Look for more clips in this video', onclick: findMoreDialog }, icon('sparkle', 16), 'Find more clips'),
+          h('button', { class: 'btn', id: 'find-more', title: 'Look for more clips in this video', onclick: findMoreDialog }, 'Find more clips'),
           h('button', { class: 'btn', title: 'Add a clip from any moment you choose', onclick: addClipDialog }, icon('scissors', 16), 'Add a clip'),
-          h('button', { class: 'btn', id: 'write-text', title: 'Keep the same moments, but have the AI write catchier titles and hook lines', onclick: () => writeText(null) }, icon('sparkle', 16), 'Titles & hooks with AI'),
+          h('button', { class: 'btn', id: 'write-text', title: 'Keep the same moments, but have the AI write catchier titles and hook lines', onclick: () => writeText(null) }, 'Titles & hooks with AI'),
           h('button', { class: 'btn', id: 'post-all', title: 'Write a description and hashtags for every clip, ready to paste into TikTok, Reels or Shorts', onclick: postAllDialog }, icon('copy', 16), 'Post text'),
           isPublic() ? null : h('button', { class: 'btn', id: 'yt-upload', title: 'Upload the exported clips to your YouTube channel with their titles, descriptions and tags', onclick: () => youtubeDialog(null) }, icon('upload', 16), 'Upload to YouTube'),
           h('a', { class: 'btn', id: 'zip-all', href: mediaUrl(`/media/${pid}/zip`), download: '', title: 'All exported clips in one zip, with a list of titles and hooks' }, icon('download', 16), 'Download all (.zip)'),
@@ -3142,7 +3142,7 @@ function editorView() {
       const v = undo.pop(); if (!v) return;
       restore(v); reply.textContent = 'Put it back the way it was.'; undoBtn.style.display = undo.length ? '' : 'none';
     } }, 'Undo');
-    const go = h('button', { class: 'btn primary', type: 'button' }, icon('sparkle', 15), 'Change it');
+    const go = h('button', { class: 'btn primary', type: 'button' }, 'Change it');
     async function send() {
       const text = input.value.trim();
       if (!text) { input.focus(); return; }
@@ -3814,7 +3814,7 @@ function dashboardView() {
   const head = (title, href, more) => h('div', { class: 'dcard-h' }, h('h2', {}, title), href ? h('a', { class: 'btn small ghost', href }, more || 'Open') : null);
   const WATCH_TEXT = { waiting: 'Waiting for it to go live', recording: 'Recording', retrying: 'Trying again', stopping: 'Stopping' };
   root.append(
-    h('div', { class: 'dash-head' }, h('div', {}, h('h1', {}, 'Dashboard'), h('p', { class: 'hint' }, 'Your streams, clips and campaigns in one place.'))),
+    h('div', { class: 'dash-head' }, h('div', {}, h('h1', {}, 'Dashboard'))),
     h('div', { class: 'tiles' },
       tile('#/projects', 'film', 'Clip a video', 'Paste a link or add a file'), tile('#/streams', 'radio', 'Watch a stream', 'Record it and clip it live'),
       tile('#/campaigns', 'tag', 'Campaigns', 'Banners and posting rules'), tile('#/editor', 'edit', 'Editor', 'Change how clips look')),
