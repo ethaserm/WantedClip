@@ -36,7 +36,7 @@ ASSET = "WantedClip-Setup.exe"
 ZIP_ASSET = "WantedClip.zip"
 KEEP_AS_IS = {"Start WantedClip.bat"}         # a batch file that is running must not be overwritten: the black window would read the new text at the old place
 API = "https://api.github.com"
-CHECK_EVERY = 6 * 3600.0                      # how often the app looks for a newer version by itself
+CHECK_EVERY = 30 * 60.0                      # how often the app looks for a newer version by itself
 MAX_SIZE = 1_500_000_000                      # an installer bigger than this is not ours
 
 
@@ -399,8 +399,8 @@ class Updater:
                     "token_set": bool(self._token()),
                     "auto": self.auto(), "checked": self.state["checked"], "error": self.state["error"], "phase": self.state["phase"], "pct": self.state["pct"], "repo": REPO}
 
-    def run_forever(self, first_delay: float = 90.0) -> None:
-        """The background look: soon after the app starts, then every few hours (only when "look for updates by itself" is on)."""
+    def run_forever(self, first_delay: float = 20.0) -> None:
+        """The background look: soon after the app starts, then every half hour (only when "look for updates by itself" is on)."""
         def loop():
             self.sleep(first_delay)
             while True:

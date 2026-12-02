@@ -223,12 +223,31 @@ async function refreshStatus() {
   if (WA) WA.gate(s.account);
 }
 const updateCard = document.getElementById('update-card');
+const updateBar = document.getElementById('update-bar');
+let lookedAt = 0;
+async function lookForUpdate(say) {                                              // asks GitHub now; "say" shows the answer
+  lookedAt = Date.now();
+  try {
+    const u = await api('POST', '/api/update/check', {});
+    await refreshStatus();
+    if (say) toast(u.error ? u.error : u.available ? `Version ${u.version} is ready: press Update now.` : `You have the newest version (${u.current}).`, !!u.error);
+  } catch (e) { if (say) toast(e.message, true); }
+}
 function paintUpdate() {
   const u = lastStatus && lastStatus.update;
-  if (!u || !u.available) { updateCard.hidden = true; return; }
+  if (!u || !u.available) {
+    updateBar.hidden = true;
+    updateCard.hidden = false;                                                   // always there, so people can look for themselves
+    fill(updateCard, h('button', { class: 'uplink', type: 'button', onclick: () => lookForUpdate(true) }, 'Check for updates'));
+    return;
+  }
   updateCard.hidden = false;
   fill(updateCard, h('b', {}, `Version ${u.version} is ready`), h('button', { class: 'btn small primary', onclick: openUpdate }, icon('download', 15), 'Update now'));
+  fill(updateBar, h('span', {}, `A new version of WantedClip is ready (${u.version}).`), h('button', { class: 'btn small', onclick: openUpdate }, icon('download', 15), 'Update now'));
+  updateBar.hidden = false;
 }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lookedAt > 10 * 60 * 1000) lookForUpdate(false); });   // came back to the app: look again
+setTimeout(() => lookForUpdate(false), 4000);                                    // and once soon after it opens
 async function openUpdate() {
   let u;
   try { u = await api('GET', '/api/update'); } catch (e) { return toast(e.message, true); }
@@ -410,7 +429,7 @@ async function openSettings() {
         } catch (err) { line.textContent = err.message; }
         e.target.disabled = false;
       } }, 'Check now');
-      const auto = toggle('Look for new versions by myself (about every 6 hours)', s.update_auto !== false, (v) => api('POST', '/api/settings', { update_auto: v }).catch((err) => toast(err.message, true)));
+      const auto = toggle('Look for new versions by myself (about every 30 minutes)', s.update_auto !== false, (v) => api('POST', '/api/settings', { update_auto: v }).catch((err) => toast(err.message, true)));
       return h('div', { style: { marginTop: '14px' } }, h('div', { class: 'label' }, 'Updates'), line, h('div', { class: 'linkrow' }, check), auto,
         h('details', { class: 'more' }, h('summary', {}, 'The project is private, so the app needs a free GitHub token to see new versions'),
           h('ol', { class: 'hint' },

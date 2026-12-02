@@ -24,6 +24,15 @@ def words():
 
 
 @pytest.fixture(autouse=True)
+def no_accounts_unless_testing_them(monkeypatch):
+    """The real app asks everyone to sign in to the owner's Supabase project. The tests must never talk to it (or be stopped by its sign-in screen):
+    they run with no accounts, and the account tests point the app at their own stand-in with WANTEDCLIP_SUPABASE_URL / _KEY."""
+    from wantedclip import cloud
+    monkeypatch.setattr(cloud, "SUPABASE_URL", "")
+    monkeypatch.setattr(cloud, "SUPABASE_ANON_KEY", "")
+
+
+@pytest.fixture(autouse=True)
 def no_watermark_unless_testing_it(monkeypatch):
     """Every export carries the animated name mark in the real app. Most tests are about something else (colours, captions, sound), so
     they run without it; the tests in test_watermark.py put the real check back."""
