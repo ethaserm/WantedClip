@@ -18,3 +18,5 @@ dist/
 client_secret*.json
 token.json
 youtube/
+
+strix_runs/
