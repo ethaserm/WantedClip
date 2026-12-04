@@ -695,7 +695,31 @@ class Handler(BaseHTTPRequestHandler):
         ctype = ("font/woff2" if f.suffix == ".woff2" else mimetypes.guess_type(f.name)[0]) or "application/octet-stream"
         if ctype.startswith("text/") or ctype.endswith("javascript"):
             ctype += "; charset=utf-8"
-        self._send(200, f.read_bytes(), ctype)
+        st = f.stat()
+        etag = '"%x-%x"' % (st.st_mtime_ns, st.st_size)                  # the page's own files: the browser keeps them and only asks "changed?" (a 304 costs nothing)
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            return
+        body = None
+        for attempt in range(5):                                         # a virus scanner can hold a file for a moment right after an update: wait for it, do not fail
+            try:
+                body = f.read_bytes()
+                break
+            except OSError:
+                time.sleep(0.2 * (attempt + 1))
+        if body is None:
+            raise ApiError(503, "The app's files are busy. Reload the page in a few seconds.")
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def _send_file(self, path: Path, ctype: str | None = None, download: str | None = None,
                    cache: str = "no-store") -> None:
@@ -4023,6 +4047,7 @@ class _Server(ThreadingHTTPServer):
     """On Windows a normal listening socket may SHARE a port that another program already uses, so the app
     could think it owned the port while something else answered the browser. Make the port exclusive there:
     if it is taken, binding fails and the app moves on to the next port."""
+    request_queue_size = 128                      # the default of 5 makes Windows refuse ("connection reset") the page's files when the app is busy and several are asked for at once
     if sys.platform.startswith("win"):
         allow_reuse_address = False
 
