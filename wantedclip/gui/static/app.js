@@ -228,7 +228,7 @@ let lookedAt = 0;
 async function lookForUpdate(say) {                                              // asks GitHub now; "say" shows the answer
   lookedAt = Date.now();
   try {
-    const u = await api('POST', '/api/update/check', {});
+    const u = await api('POST', say ? '/api/update/check' : '/api/update/check?bg=1', {});   // a quiet look never makes the page wait
     await refreshStatus();
     if (say) toast(u.error ? u.error : u.available ? `Version ${u.version} is ready: press Update now.` : `You have the newest version (${u.current}).`, !!u.error);
   } catch (e) { if (say) toast(e.message, true); }

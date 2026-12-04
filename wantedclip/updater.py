@@ -367,6 +367,7 @@ class Updater:
         self.clock, self.sleep, self.wait_for_installer = clock, sleep, wait_for_installer
         self._lock = threading.RLock()
         self._busy = False
+        self._looking = threading.Lock()
         self.state = {"checked": 0.0, "latest": None, "error": "", "phase": "idle", "pct": 0}
 
     # -- what is saved in Settings
@@ -385,6 +386,20 @@ class Updater:
         except UpdateError as e:
             with self._lock:
                 self.state.update(error=str(e), checked=self.clock())
+        return self.public()
+
+    def check_in_background(self) -> dict:
+        """Look for a newer version WITHOUT making the caller wait (a slow or blocked network must never hold up the page): answers at once with what is known."""
+        if not self._looking.acquire(blocking=False):
+            return self.public()
+        def run():
+            try:
+                self.check()
+            except Exception:  # noqa: BLE001 - a look must never take the app down
+                pass
+            finally:
+                self._looking.release()
+        threading.Thread(target=run, daemon=True, name="update-look").start()
         return self.public()
 
     def available(self) -> bool:

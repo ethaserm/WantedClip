@@ -778,6 +778,8 @@ class Handler(BaseHTTPRequestHandler):
         self._json(self._updater().public())
 
     def h_update_check(self, qs):
+        if qs.get("bg"):                                              # the page's own quiet looks: answer at once, look in the background
+            return self._json(self._updater().check_in_background())
         self._json(self._updater().check())
         self.app._status = None
 
