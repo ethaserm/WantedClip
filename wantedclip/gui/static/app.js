@@ -2449,6 +2449,47 @@ function radarCard() {
   return { el, async refresh() { try { st = await api('GET', '/api/radar'); sync(); } catch (e) { status.textContent = e.message; } } };
 }
 
+/* ------------------------------------------------------------------ the most watched live streams right now, no words needed */
+function topCard() {
+  let busy = false, shown = false;
+  const out = h('div', { style: { display: 'grid', gap: '8px' } });
+  const which = h('select', { 'aria-label': 'Which site', style: { width: 'auto', flex: '0 0 auto' } }, h('option', { value: 'all' }, 'Twitch and YouTube'), h('option', { value: 'twitch' }, 'Twitch only'), h('option', { value: 'youtube' }, 'YouTube only'));
+  let last = null;
+  function paint() {
+    if (!last) return;
+    const rows = last.items.filter((i) => which.value === 'all' || i.platform === which.value);
+    const parts = last.problems.map((p) => h('div', { class: 'hint' }, p));
+    if (!rows.length) parts.push(h('div', { class: 'hint' }, 'Nothing came back. Press Refresh in a minute.'));
+    rows.forEach((i, n) => parts.push(h('div', { class: 'moment' },
+      h('b', { style: { minWidth: '22px' } }, String(n + 1)),
+      h('span', { class: 'tag ' + (i.platform === 'twitch' ? '' : 'bad') }, i.platform === 'twitch' ? 'Twitch' : 'YouTube'),
+      h('b', {}, i.channel || 'Streamer'), h('span', { class: 'tag good' }, (i.viewers || 0).toLocaleString() + ' watching'),
+      i.game ? h('span', { class: 'tag' }, i.game) : null,
+      h('span', { class: 'hint', style: { flex: '1 1 220px', margin: 0 } }, i.title),
+      i.watching ? h('span', { class: 'tag good' }, icon('check', 13), 'Watching')
+        : h('button', { class: 'btn small primary', title: 'Records it and clips the moments by itself', onclick: async (e) => {
+          const b = e.currentTarget; b.disabled = true;
+          try { await api('POST', '/api/streamer/watch', { url: i.url, name: i.channel }); toast('Watching ' + (i.channel || 'it') + ' now. Its clips appear under Clips.'); i.watching = true; paint(); }
+          catch (err) { toast(err.message, true); b.disabled = false; }
+        } }, 'Watch live'))));
+    fill(out, parts);
+  }
+  async function load(fresh) {
+    if (busy) return;
+    busy = true; go.disabled = true; go.textContent = 'Looking...';
+    if (!shown) fill(out, h('div', { class: 'hint' }, 'Getting the biggest live streams... this takes a few seconds.'));
+    try { last = await api('GET', '/api/radar/top' + (fresh ? '?fresh=1' : '')); shown = true; paint(); } catch (e) { fill(out, h('div', { class: 'err' }, e.message)); }
+    busy = false; go.disabled = false; go.textContent = shown ? 'Refresh' : 'Show them';
+  }
+  const go = h('button', { class: 'btn small primary', onclick: () => load(shown) }, 'Show them');
+  which.addEventListener('change', paint);
+  const el = h('div', { class: 'card', style: { padding: '16px', display: 'grid', gap: '10px', marginBottom: '18px' } },
+    h('div', { style: { display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' } }, h('h3', { style: { margin: 0, fontSize: '16px', flex: '1 1 auto' } }, 'Most watched right now'), which, go),
+    h('div', { class: 'hint', style: { margin: 0 } }, 'The live streams with the most viewers on Twitch and YouTube, any game, any streamer. No searching. Press Watch live to record one and clip it.'),
+    out);
+  return { el };
+}
+
 /* ------------------------------------------------------------------ find a streamer: live now, streamed lately, posted lately */
 function streamerCard() {
   let busy = false;
@@ -2662,6 +2703,7 @@ function streamsView() {
   const summary = h('div', { class: 'hint', style: { margin: '0 0 8px' } });
   const radar = radarCard();
   const finder = streamerCard();
+  const top = topCard();
   const power = powerCard();
   const format = formatCard();
   const start = h('button', { class: 'btn primary', onclick: async () => {
@@ -2766,6 +2808,7 @@ function streamsView() {
     h('div', { class: 'section-title', style: { marginTop: '8px' } }, h('h2', {}, 'Watching')),
     summary, list,
     h('div', { style: { margin: '0 0 14px' } }, toggle('Play a sound for new clips and problems', localStorage.getItem('wc-sound') !== '0', (v) => { try { localStorage.setItem('wc-sound', v ? '1' : '0'); } catch (e) { /* kept for this visit only */ } if (v) chime('clip'); })),
+    top.el,
     finder.el,
     format.el,
     radar.el,

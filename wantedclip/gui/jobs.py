@@ -621,11 +621,15 @@ class Manager:
                 model = s.get("whisper", "base")
                 if model not in WHISPER or WHISPER.index(model) < WHISPER.index("small"):
                     model = "small"                                # game sound and a shouting streamer: the "base" model hears far too much wrong
-                words = clipasr.words_for_range(src, start, end, out, model=model, language=s.get("language") or None, translate=translate,
+                lang = s.get("language") or (self.store.get(pid) or {}).get("heard_language") or None       # a stream speaks one language: worked out on its first clip
+                heard: dict = {}
+                words = clipasr.words_for_range(src, start, end, out, model=model, language=lang, translate=translate, heard=heard,
                                                 device=os.environ.get("WANTEDCLIP_DEVICE", "auto"), hints=speech_hints(s.get("vocabulary", ""), video_label(p.get("title", ""))), log=log)
                 with self.store.lock:
                     clipasr.save_transcript(out / "transcript.json", words, start, end)
                 self.store.update(pid, lambda q, idx=idx, a=start, b=end: q["clips"][idx].update(asr=[a, b], asr_en=translate))
+                if not lang and heard.get("language"):
+                    self.store.update(pid, lambda q, found=heard["language"]: q.update(heard_language=found))
                 log(f"  captions: {len(words)} words in clip {k + 1}")
             except (SystemExit, Exception) as e:  # noqa: BLE001 - no captions is better than no clip
                 log(f"! Could not make captions for clip {k + 1}: {e}. It is exported without them.")

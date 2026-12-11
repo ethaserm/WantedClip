@@ -2010,6 +2010,10 @@ class Handler(BaseHTTPRequestHandler):
         r.check_async()
         self._json(r.state())
 
+    def h_radar_top(self, qs):
+        """The most watched live streams right now (Twitch and YouTube), no words needed."""
+        self._json(self._radar().top_live(fresh=bool(qs.get("fresh"))))
+
     def h_radar_watch(self, qs):
         r = self._radar()
         key = str(self._body().get("key") or "")
@@ -2817,7 +2821,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             made = self.app.manager.render_untitled(p["id"], i, folder / f"plain_{secrets.token_hex(2)}")
         except ValueError:                                              # the original video is gone: cover the old title with a bar and put the new words on it
-            return self._cover_title(eid, mid, m, text)
+            return self._cover_title(eid, mid, m, text, p, c)
         except Exception as e:  # noqa: BLE001 - shown to you, with the real reason
             raise ApiError(500, f"The clip couldn't be made again: {_jobs_friendly(e)}")
         if not made or not Path(made).is_file():
@@ -2851,13 +2855,23 @@ class Handler(BaseHTTPRequestHandler):
         ed.save(eid, {"main": main, "overlays": overlays})
         self._json({"doc": editdoc.public_doc(self._ve(ed.remove_media, eid, mid)), "media": editdoc.public_media(new)})
 
-    def _cover_title(self, eid: str, mid: str, m: dict, text: str) -> None:
-        """When the clip can't be made again, the title stays in its pixels, so a bar is laid over the place where the app puts it and the words are written on the bar."""
+    def _cover_title(self, eid: str, mid: str, m: dict, text: str, p: dict | None = None, c: dict | None = None) -> None:
+        """When the clip can't be made again, the title stays in its pixels, so a bar is laid over exactly where the app drew it (the same sums as the
+        export: the layout, the title's place and size, how long it shows) and the words are written on the bar, so they can be changed."""
         import cv2
         import numpy as np
+        from .. import captions as captions_mod
+        from ..render import layout_look
         ed = self._edits()
         w, h = int(m.get("w") or 1080), int(m.get("h") or 1920)
-        bar_h = max(16, int(round(h * 0.17)))
+        exp, c = (p or {}).get("export") or {}, c or {}
+        design, whole = layout_look(c.get("reframe") or exp.get("reframe") or "", exp.get("design") or None)
+        try:
+            top, bottom = captions_mod.title_area((w, h), exp.get("caption_style") or "pop", design, text)
+        except Exception:  # noqa: BLE001 - an odd old design: fall back to the usual place near the top
+            top, bottom = int(h * 0.06), int(h * 0.23)
+        seconds = None if (whole or (p and screen_title(exp, p.get("title", ""), c))) else 3.0   # a hook line shows for the first 3 seconds only
+        bar_h = max(16, bottom - top)
         ok, png = cv2.imencode(".png", np.zeros((bar_h, max(16, w), 4), np.uint8) + np.array([0, 0, 0, 255], np.uint8))
         folder = ed.dir(eid) / "media"
         folder.mkdir(parents=True, exist_ok=True)
@@ -2868,19 +2882,20 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             tmp.unlink(missing_ok=True)
         doc = ed.get(eid)
-        at, start, end = 0.0, None, 0.0
-        for piece in doc["main"]:
+        overlays, at = list(doc.get("overlays", [])), 0.0
+        y = round((top + bar_h / 2) / h * 100, 1)
+        for piece in doc["main"]:                                        # every piece that plays this clip, where its title is on screen (the clip's own seconds)
             length = editdoc.piece_seconds(piece)
             if piece["media"] == mid:
-                start = at if start is None else start
-                end = at + length
+                a, b = float(piece["in"]), float(piece["out"])
+                lo, hi = max(a, 0.0), min(b, seconds if seconds is not None else b)
+                speed = max(editdoc.SPEED[0], float(piece.get("speed") or 1.0))
+                if hi - lo >= 0.2:
+                    start, end = round(at + (lo - a) / speed, 3), round(at + (hi - a) / speed, 3)
+                    overlays.append({"id": "o" + secrets.token_hex(3), "kind": "image", "media": bar["id"], "start": start, "end": end, "x": 50, "y": y, "size": 100, "anim": "none"})
+                    overlays.append({"id": "o" + secrets.token_hex(3), "kind": "text", "text": text, "start": start, "end": end, "x": 50, "y": y, "size": 6.5, "font": "Arial",
+                                     **{k: v for k, v in editdoc.TEXT_LOOKS["pop"].items() if k != "size"}})
             at += length
-        overlays = list(doc.get("overlays", []))
-        if start is not None and end - start >= 0.2:
-            y = round(6 + 17 / 2, 1)                                     # the app writes titles from about 6% down; the bar is 17% of the picture high
-            overlays.append({"id": "o" + secrets.token_hex(3), "kind": "image", "media": bar["id"], "start": round(start, 3), "end": round(end, 3), "x": 50, "y": y, "size": 100, "anim": "none"})
-            overlays.append({"id": "o" + secrets.token_hex(3), "kind": "text", "text": text, "start": round(start, 3), "end": round(end, 3), "x": 50, "y": y, "size": 6.5, "font": "Arial",
-                             **{k: v for k, v in editdoc.TEXT_LOOKS["pop"].items() if k != "size"}})
         doc = ed.save(eid, {"overlays": overlays})
         self._json({"doc": editdoc.public_doc(doc), "media": editdoc.public_media(bar), "covered": True})
 
@@ -3882,6 +3897,7 @@ ROUTES = [
     ("POST", re.compile(r"/api/radar/check"), Handler.h_radar_check),
     ("POST", re.compile(r"/api/radar/watch"), Handler.h_radar_watch),
     ("GET", re.compile(r"/api/radar/events"), Handler.h_radar_events),
+    ("GET", re.compile(r"/api/radar/top"), Handler.h_radar_top),
     ("GET", re.compile(r"/api/streams"), Handler.h_streams_list),
     ("POST", re.compile(r"/api/streams"), Handler.h_streams_start),
     ("POST", re.compile(r"/api/streams/install-helper"), Handler.h_streams_install_helper),

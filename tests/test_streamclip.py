@@ -736,3 +736,45 @@ def test_a_youtube_stream_is_tried_with_other_kinds_of_client_when_the_first_is_
     with pytest.raises(RuntimeError):
         sc.resolve_live("https://www.twitch.tv/somebody", 720, {}, ydl_class=Never)
     assert set(map(str, tried)) == {"None"}                                                     # Twitch has no such clients to try
+
+
+CHATTER = ["what is this movie", "who is that", "chat is he serious", "first time watching", "hi from brazil", "kai say hi", "this part is boring",
+           "deadpool is goated", "anyone else hungry", "mods", "what time is it there", "i love this movie", "real", "fr", "bro ate"]
+REACT = ["KEKW", "💀💀💀", "W", "LMAOOO", "OMEGALUL", "NAHHH 😭", "ICANT", "LUL LUL", "W W W", "HUH", "????", "AINTNOWAY", "LMFAO"]
+
+
+def huge_chat(seconds=3600, rate=40.0, moments=((900, 1.25, 20), (2000, 1.15, 25), (3000, 1.3, 15)), react_hot=0.6, seed=4):
+    """A huge stream's chat (about 40 messages a second, never steady): at a real moment it hardly gets faster, but it fills with reactions."""
+    rng = np.random.default_rng(seed)
+    r = rate * (1 + 0.25 * np.sin(np.arange(seconds) / 600.0)) * np.exp(rng.normal(0, 0.45, seconds // 5 + 1)).repeat(5)[:seconds]
+    share = np.clip(0.12 * np.exp(rng.normal(0, 0.35, seconds // 5 + 1)).repeat(5)[:seconds], 0, 0.9)
+    for t, mult, secs in moments:
+        r[t + 6:t + 6 + secs] *= mult
+        share[t + 6:t + 6 + secs] = react_hot
+    out = []
+    for s in range(seconds):
+        for _ in range(rng.poisson(r[s])):
+            out.append((s + float(rng.random()), REACT[rng.integers(len(REACT))] if rng.random() < share[s] else CHATTER[rng.integers(len(CHATTER))]))
+    return out
+
+
+@pytest.mark.parametrize("seed", [4, 5])
+def test_a_huge_chat_shows_its_moments_in_what_people_type_not_in_speed(seed):
+    from wantedclip.gui.streams import min_score_for
+    spikes = [s for s in sc.find_spikes(huge_chat(seed=seed), 3600, min_score=min_score_for(75), causal=True) if s["time"] > 300]
+    auto = sorted(round(s["time"], -2) for s in spikes if s["rating"] >= 60)           # 60 is the usual "clip it by itself" rating
+    assert auto == [900, 2000, 3000]                                                    # every real moment, and nothing else, is clipped by itself
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_a_huge_messy_chat_with_nothing_happening_is_not_clipped_by_itself(seed):
+    from wantedclip.gui.streams import min_score_for
+    spikes = sc.find_spikes(huge_chat(moments=(), seed=seed), 3600, min_score=min_score_for(75), causal=True)
+    assert all(s["rating"] < 60 for s in spikes if s["time"] > 300)
+
+
+def test_what_counts_as_a_reaction():
+    for yes in ["KEKW", "W", "w w w", "💀", "????", "LMAOOOO", "NAHHH", "OMEGALUL", "ICANT", "NO WAY", "clip it", "HE DID IT", "😭😭"]:
+        assert sc.is_reaction(yes), yes
+    for no in ["what is this movie", "hi from brazil", "who is that guy", "", "the next one is better"]:
+        assert not sc.is_reaction(no), no

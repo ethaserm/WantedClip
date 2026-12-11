@@ -23,6 +23,22 @@ from pathlib import Path
 import numpy as np
 
 HYPE = re.compile(r"clip it|clip that|\bclip\b|lol|lmao|lmfao|omg|wtf|pog|no way|holy|insane|crazy|bruh|\bw\b|😂|🤣|😭|😱|🔥|!{2,}", re.I)
+# what a big chat types when something happens (Twitch emotes come through as their names): on a huge stream the chat hardly gets FASTER at a
+# great moment (it is already as fast as it can go), but it suddenly fills with these
+REACTION = re.compile(r"clip it|clip that|\bclip\b|\blo+l+\b|lmao+|lmfao+|\bomg+\b|\bwtf\b|pog|no way|aint ?no ?way|holy|insane|crazy|bruh+|\bna+h+\b|"
+                      r"kekw|\blulw?\b|omegalul|icant|\bhuh+\b|\bwhat+\b\?|\?{3,}|!{2,}|\bw+\b|\bl+\b|\bgg\b|\bez\b|aura|monka|pepe|sadge|kappa|"
+                      r"😂|🤣|😭|😱|🔥|💀|😳|🤯|☠|‼", re.I)
+_SHOUT = re.compile(r"^[^a-z]*[A-Z]{3,}[^a-z]*$")                              # SHORT ALL-CAPS LINES
+
+
+def is_reaction(text: str) -> bool:
+    """A message that reacts to something (an emote, a laugh, "W", "????", a short shout) rather than ordinary talk."""
+    t = (text or "").strip()
+    if not t:
+        return False
+    if REACTION.search(t):
+        return True
+    return len(t) <= 24 and bool(_SHOUT.match(t)) or not any(ch.isalnum() for ch in t)        # all caps, or only emoji / symbols
 
 
 # ------------------------------------------------------------------------------------------------ chat helpers
@@ -178,24 +194,41 @@ def _rolling(values: np.ndarray, window: int, causal: bool = False):
 
 def find_spikes(chat: list[tuple[float, str]], duration: float, *, bin_s: float = 5.0, baseline_s: float = 300.0,
                 min_score: float = 3.0, min_messages: int = 6, min_gap_s: float = 60.0, hype_boost: float = 0.3,
-                causal: bool = False) -> list[dict]:
+                causal: bool = False, reactions=None) -> list[dict]:
     """The chat spikes, strongest first. Each: time (peak), rise (when it began to climb), score, ratio (times normal speed),
-    msgs_per_s, baseline_per_s, hype (share of hype words), n_messages."""
+    msgs_per_s, baseline_per_s, hype (share of hype words), n_messages.
+
+    Two things count: chat going FASTER than its normal speed, and chat suddenly filling with REACTIONS (emotes, laughs, "W", "????") more than it
+    normally does. A small chat shows a moment mostly by speed; a huge one (thousands of messages a minute) is already as fast as it gets, so there
+    the moment shows in what people type."""
     if duration <= 0 or not chat:
         return []
-    n = int(math.ceil(duration / bin_s)) + 1
+    n = max(3, int(math.ceil(duration / bin_s)) + 1)                    # at least 3 slots (the smoothing below needs them)
     counts = np.zeros(n)
-    for t, _ in chat:
+    reacts = np.zeros(n)
+    flags = reactions if reactions is not None and len(reactions) == len(chat) else None     # worked out once per message by the live watcher (much faster)
+    for k, (t, m) in enumerate(chat):
         i = int(t // bin_s)
         if 0 <= i < n:
             counts[i] += 1
+            if flags[k] if flags is not None else is_reaction(m):
+                reacts[i] += 1
     sm = np.convolve(counts, np.ones(3) / 3, mode="same")
-    base, mad = _rolling(sm, max(5, int(baseline_s / bin_s)), causal)
+    win_bins = max(5, int(baseline_s / bin_s))
+    base, mad = _rolling(sm, win_bins, causal)
     spread = np.maximum(1.4826 * mad, np.sqrt(np.maximum(base, 0.5)))
-    score = (sm - base) / spread
+    speed_score = (sm - base) / spread
+    sr = np.convolve(reacts, np.ones(3) / 3, mode="same")
+    share = sr / np.maximum(sm, 1.0)
+    sbase, smad = _rolling(share, win_bins, causal)
+    sspread = np.maximum.reduce([1.4826 * smad, np.sqrt(np.clip(sbase * (1 - sbase), 0.01, None) / np.maximum(sm, 1.0)), np.full(n, 0.03)])
+    react_score = np.where(sm >= 3 * bin_s, np.clip((share - sbase) / sspread, 0, None), 0.0)     # needs about 3 messages a second to mean anything
+    weight = np.clip((base / bin_s - 2.0) / 8.0, 0.0, 1.0)                     # from about 2 messages a second up to 10, reactions count more and more
+    score = np.maximum(speed_score, 0) + weight * react_score
+    score = np.where(speed_score < 0, speed_score + weight * react_score, score)
     gap_bins = max(1, int(min_gap_s / bin_s))
     cand = [i for i in range(n) if score[i] >= min_score and counts[max(0, i - 1):i + 2].sum() >= min_messages
-            and sm[i] >= sm[max(0, i - 2):i + 3].max()]
+            and score[i] >= score[max(0, i - 2):i + 3].max()]
     cand.sort(key=lambda i: -score[i])
     chosen: list[int] = []
     for i in cand:
@@ -203,9 +236,9 @@ def find_spikes(chat: list[tuple[float, str]], duration: float, *, bin_s: float 
             chosen.append(i)
     spikes = []
     for i in chosen:
-        thr = base[i] + 0.25 * (sm[i] - base[i])
+        thr = 0.25 * score[i]                                            # where it began to climb (in speed or in reactions)
         j = i
-        while j > 0 and sm[j - 1] > thr:
+        while j > 0 and score[j - 1] > thr:
             j -= 1
         rise_t, peak_t = j * bin_s, (i + 0.5) * bin_s
         window = [m for t, m in chat if rise_t <= t <= peak_t + 10 and m]
@@ -363,6 +396,7 @@ class LiveWatcher:
         self.video = ""
         self.t0: float | None = None
         self.chat: list[tuple[float, str]] = []
+        self.reacts: list[bool] = []                       # is_reaction() of each message in self.chat, worked out once when it arrives
         self.moments: list[dict] = []        # clipped
         self.flagged: list[dict] = []        # found, below the auto-clip rating: waiting for you
         self.pending: list[dict] = []        # found, waiting for the recording to catch up
@@ -376,6 +410,7 @@ class LiveWatcher:
         if self.t0 is None:
             self.t0 = wall
         self.chat.append((wall - self.t0, text))
+        self.reacts.append(is_reaction(text))
 
     def _rec_time(self, chat_t: float, now: float, rec_len: float) -> float:
         return rec_len - now + self.latency + (self.t0 or 0.0) + chat_t
@@ -414,7 +449,7 @@ class LiveWatcher:
                 self._skew_told = True
                 self.log("! The chat's time stamps and this computer's clock are far apart. Check the computer's date and time.")
             return []
-        found = find_spikes(self.chat, elapsed, bin_s=self.bin_s, min_gap_s=self.min_gap, min_score=self.min_score, causal=True)
+        found = find_spikes(self.chat, elapsed, bin_s=self.bin_s, min_gap_s=self.min_gap, min_score=self.min_score, causal=True, reactions=self.reacts)
         for sp in found:
             ready = final or sp["time"] + self.tail + self.bin_s <= elapsed
             # a spike close to one already handled is skipped, unless it is much stronger (a weak false alarm must not hide a real moment)

@@ -43,8 +43,9 @@ def tidy(words: list[dict], duration: float) -> list[dict]:
 
 
 def words_for_range(src: str, start: float, end: float, work: Path, *, model: str = "base", language: str | None = None, device: str = "auto",
-                    hints: str = "", log=print, transcribe_fn=None, translate: bool = False) -> list[dict]:
-    """The words spoken between start and end of src, timed on the source's own time line."""
+                    hints: str = "", log=print, transcribe_fn=None, translate: bool = False, heard: dict | None = None) -> list[dict]:
+    """The words spoken between start and end of src, timed on the source's own time line. `heard` (a dict) gets the spoken language when the
+    model was sure of it, so the next clips of the same stream need not work it out again (that is a whole extra listen each time)."""
     wav = Path(work) / f"asr_{int(start * 10)}_{int(end * 10)}.wav"
     try:
         extract_audio(src, start, end, wav)
@@ -53,6 +54,8 @@ def words_for_range(src: str, start: float, end: float, work: Path, *, model: st
             from ..transcribe import transcribe as transcribe_fn
             quick = {"beam_size": 1}                               # a short clip does not need the slow careful search: about 2 to 3 times faster on a laptop
         result = transcribe_fn(str(wav), model, language, device, log, hints=hints, **quick, **({"translate": True} if translate else {}))
+        if heard is not None and result.get("heard"):
+            heard["language"] = str(result["heard"])
     finally:
         wav.unlink(missing_ok=True)
     return [{**w, "s": round(w["s"] + start, 3), "e": round(w["e"] + start, 3)} for w in tidy(result.get("words", []), end - start)]

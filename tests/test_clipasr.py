@@ -145,3 +145,49 @@ def test_stream_clips_follow_the_english_setting_they_were_exported_under(api, t
     api.wait(pid, lambda q: q["clips"][0].get("render") == "done" and q["status"] == "ready", timeout=120)
     assert calls == [True, False]
     assert api.call("POST", "/api/settings", {"translate": "no"})[0] == 200 and api.call("GET", "/api/status")[1]["translate"] is False     # junk changes nothing
+
+
+@needs_ffmpeg
+def test_a_stream_works_out_its_language_once_and_every_later_clip_skips_that_listen(api, tmp_path, monkeypatch):
+    from wantedclip.gui.server import clean_options, export_from
+    src = tmp_path / "stream.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=40", "-f", "lavfi", "-i", "sine=frequency=300:duration=40",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(src)], check=True)
+    s = clean_options({"reframe": "center", "length": "short", "caption_style": "pop"}, api.app.store.settings())
+    p = api.app.store.create(title="gamer", source=str(src), url=None, settings=s, export=export_from(s))
+    pid = p["id"]
+    (api.app.store.dir(pid) / "transcript.json").write_text(json.dumps({"language": "", "duration": 0, "model": "", "words": []}), encoding="utf-8")
+    clip = lambda a, b, uid: {"start": a, "end": b, "score": 60.0, "title": "m", "hook": "", "reason": "", "scores": {"chat": 60}, "scorer": "chat",  # noqa: E731
+                              "render": "none", "pct": 0, "file": None, "layout": None, "error": "", "uid": uid}
+    api.app.store.update(pid, lambda q: q.update(status="ready", stage="done", progress=1.0, duration=40.0, stream=True, clips=[clip(2.0, 14.0, 1), clip(20.0, 32.0, 2)]))
+    asked = []
+
+    def fake_words(src_, start, end, work, **kw):
+        asked.append(kw["language"])
+        if kw.get("heard") is not None:
+            kw["heard"]["language"] = "pt"                                      # the model heard Portuguese, and was sure
+        return [w("oi", start + 1, start + 1.3)]
+    monkeypatch.setattr(clipasr, "words_for_range", fake_words)
+    for idx in (0, 1):
+        api.call("POST", f"/api/projects/{pid}/export", {"indexes": [idx]})
+        api.wait(pid, lambda q, i=idx: q["clips"][i].get("render") in ("done", "error") and q["status"] == "ready", timeout=120)
+    assert asked == [None, "pt"] and api.app.store.get(pid)["heard_language"] == "pt"
+
+
+def test_the_speech_model_uses_the_real_cores_of_the_computer(monkeypatch):
+    from wantedclip import transcribe as tr
+    for logical, want in ((2, 4), (4, 4), (8, 4), (12, 6), (16, 8), (32, 12)):
+        monkeypatch.setattr(tr.os, "cpu_count", lambda n=logical: n)
+        assert tr.cpu_threads() == want, logical
+    monkeypatch.setenv("WANTEDCLIP_ASR_THREADS", "3")
+    assert tr.cpu_threads() == 3
+
+
+def test_the_language_the_model_was_sure_of_is_handed_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(clipasr, "extract_audio", lambda src, start, end, wav: wav.write_bytes(b"x" * 2000))
+    heard = {}
+    clipasr.words_for_range("x.mp4", 10.0, 20.0, tmp_path, transcribe_fn=lambda *a, **k: {"words": [], "heard": "es"}, log=lambda *_: None, heard=heard)
+    assert heard == {"language": "es"}
+    unsure = {}
+    clipasr.words_for_range("x.mp4", 10.0, 20.0, tmp_path, transcribe_fn=lambda *a, **k: {"words": [], "heard": ""}, log=lambda *_: None, heard=unsure)
+    assert unsure == {}

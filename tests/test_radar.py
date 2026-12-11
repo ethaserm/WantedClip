@@ -508,3 +508,60 @@ def test_the_radar_looks_every_two_minutes_and_an_old_five_becomes_two_once(rada
     assert radar.settings()["every"] == 10 and radar.settings()["every_v"] == 2
     radar.save({"every": 1})
     assert radar.settings()["every"] == 2                                                    # nothing faster than 2 minutes
+
+
+# ----------------------------------------------------------------------------- the most watched live streams right now (no words needed)
+
+def tw(login, viewers, title="just chatting", game="Just Chatting"):
+    return {"id": login, "url": f"https://www.twitch.tv/{login}", "title": title, "channel": login.title(), "viewers": viewers, "game": game}
+
+
+def test_the_most_watched_streams_come_from_both_sites_biggest_first_and_skip_24_7_channels(radar):
+    radar.top_twitch_public = lambda limit: [tw("kaicenat", 180000, "MOVIE MARATHON"), tw("xqc", 60000)]
+    radar.top_youtube_search = lambda q, limit: [entry("yt1", "IShowSpeed live", 120000, "IShowSpeed"), entry("yt2", "lofi hip hop radio 24/7 beats to relax", 90000, "Lofi Girl"),
+                                                 entry("yt3", "News LIVE", 80000, "News"), entry("yt4", "no audience count", None)]
+    radar.streams.watches.append({"id": "w9", "url": "https://www.twitch.tv/xqc", "status": "recording"})
+    r = radar.top_live()
+    assert [(i["platform"], i["channel"]) for i in r["items"]] == [("twitch", "Kaicenat"), ("youtube", "IShowSpeed"), ("twitch", "Xqc")]
+    assert r["items"][0]["viewers"] == 180000 and r["problems"] == []
+    assert [i["watching"] for i in r["items"]] == [False, False, True]              # the one you already record says so
+
+
+def test_the_most_watched_list_uses_the_twitch_key_when_there_is_one_and_says_what_failed(radar):
+    radar.save({"twitch_id": "cid", "twitch_secret": "sec"})
+    used = []
+    radar.top_twitch_key = lambda cid, secret, limit: used.append((cid, secret)) or [tw("kaicenat", 5000)]
+    radar.top_twitch_public = lambda limit: pytest.fail("the public list must not be used when there is a key")
+
+    def broken(q, limit):
+        raise RadarError("Couldn't reach YouTube from this computer.")
+    radar.top_youtube_search = broken
+    r = radar.top_live()
+    assert used == [("cid", "sec")] and [i["channel"] for i in r["items"]] == ["Kaicenat"]
+    assert r["problems"] == ["YouTube: Couldn't reach YouTube from this computer."]
+
+
+def test_the_most_watched_list_is_kept_for_two_minutes(radar):
+    calls = []
+    radar.top_twitch_public = lambda limit: calls.append(1) or [tw("a", 10)]
+    radar.top_youtube_search = lambda q, limit: []
+    radar.top_live()
+    radar.top_live()
+    assert len(calls) == 1
+    radar.clock_box["t"] += 121
+    radar.top_live()
+    assert len(calls) == 2
+    radar.top_live(fresh=True)
+    assert len(calls) == 3
+
+
+def test_the_public_twitch_list_is_read_from_twitchs_answer():
+    answer = {"data": {"streams": {"edges": [{"node": {"id": "1", "title": "MOVIE NIGHT", "viewersCount": 150000, "broadcaster": {"login": "kaicenat", "displayName": "KaiCenat"},
+                                                       "game": {"displayName": "Just Chatting"}}},
+                                             {"node": {"id": "2", "title": "no login", "viewersCount": 5, "broadcaster": {}}}]}}}
+    sent = {}
+    got = rd.twitch_top_public(30, post=lambda url, headers, body: sent.update(url=url, headers=headers, body=json.loads(body)) or answer)
+    assert got == [{"id": "1", "url": "https://www.twitch.tv/kaicenat", "title": "MOVIE NIGHT", "channel": "KaiCenat", "viewers": 150000, "game": "Just Chatting"}]
+    assert sent["url"] == rd.TWITCH_GQL and sent["headers"]["Client-Id"] and "streams(first: 30)" in sent["body"]["query"]
+    with pytest.raises(RadarError):
+        rd.twitch_top_public(30, post=lambda *a: {"data": {"streams": {"edges": []}}})

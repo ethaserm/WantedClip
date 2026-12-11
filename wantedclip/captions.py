@@ -146,6 +146,30 @@ def group_lines(words: list[dict], max_words: int = 3, max_chars: int = 20,
     return lines
 
 
+def title_area(size: tuple[int, int], style: str = "pop", design=None, text: str = "") -> tuple[int, int]:
+    """Where build_ass puts the title on the picture: (top, bottom) in pixels, with a little room around it. Used to cover an old title that is
+    burned into a clip when the clip cannot be made again without it. Same sums as build_ass (keep the two in step)."""
+    import math
+    st = resolve_style(style, design)
+    exact = clean_design(design)
+    w, h = size
+    k = h / 1920.0
+    look = hook_look(st)
+    hook_fs = int(round((62 if look["box"] else 80) * k * exact.get("title_scale", 100) / 100.0))
+    per_line = max(6, int((w * 0.84) / max(1.0, hook_fs * 0.55)))            # about how many letters fit on one line between the side margins
+    lines = max(1, min(4, math.ceil(len(text.strip() or "x") / per_line)))
+    pad = int(18 * k) if look["box"] else max(3, int(10 * k))
+    tall = int(lines * hook_fs * 1.2 + 2 * pad)
+    if "title_y" in exact:
+        top = max(0, int(round(h * exact["title_y"] / 100.0 - hook_fs * 0.6)))
+    elif st.hook_position == "middle":
+        top = (h - tall) // 2
+    else:
+        top = int(round(h * 0.09))
+    room = int(hook_fs * 0.35)
+    return max(0, top - pad - room), min(h, top + tall + room)
+
+
 def build_ass(words: list[dict], duration: float, size: tuple[int, int], style: str = "pop",
               font: str = "Arial", hook: str = "", hook_seconds: float = 3.0, design=None, brand=None,
               end_text: str = "", end_seconds: float = 2.0, watermark: bool = False, mark_text: str | None = None, mark_pos: str = "top-right") -> str:

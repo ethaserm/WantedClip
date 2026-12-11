@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import gc
+import os
 import re
 import sys
 import threading
@@ -82,6 +83,17 @@ _loaded: dict = {"key": None, "model": None}     # the speech model stays loaded
 _load_lock = threading.Lock()
 
 
+def cpu_threads() -> int:
+    """How many processor cores the speech model may use. Its own default is 4 whatever the computer has; a laptop without a graphics card
+    does all the listening on the processor, so use its real cores (about half the "logical" ones Windows counts), at least 4.
+    WANTEDCLIP_ASR_THREADS sets it by hand."""
+    chosen = os.environ.get("WANTEDCLIP_ASR_THREADS", "")
+    if chosen.isdigit() and int(chosen) > 0:
+        return min(32, int(chosen))
+    logical = os.cpu_count() or 4
+    return max(4, min(12, logical // 2 if logical >= 8 else logical))
+
+
 def _get_model(size: str, device: str, compute_type: str):
     from faster_whisper import WhisperModel
     key = (WhisperModel, size, device, compute_type)
@@ -90,7 +102,7 @@ def _get_model(size: str, device: str, compute_type: str):
             return _loaded["model"]
         _loaded.update(key=None, model=None)                       # only one model is kept, so a bigger one never sits next to the old one in memory
         gc.collect()
-        model = WhisperModel(size, device=device, compute_type=compute_type)
+        model = WhisperModel(size, device=device, compute_type=compute_type, **({"cpu_threads": cpu_threads()} if device == "cpu" else {}))
         _loaded.update(key=key, model=model)
         return model
 
@@ -109,8 +121,10 @@ def _run(path: str, model_size: str, language: str | None, device: str, compute_
         preload_pip_cuda_libs()
     model = _get_model(model_size, device, compute_type)
     task, translated = "transcribe", False
+    heard = language                                                   # the spoken language, when it is known for sure (a stream keeps it for its next clips)
     if translate:                                                      # captions in English, whatever is spoken
         spoken = language or _spoken_language(model, audio)
+        heard = spoken
         if spoken != "en":
             task, translated = "translate", True
             log(f"  speech is {spoken or 'not English'}: writing the captions in English")
@@ -149,7 +163,10 @@ def _run(path: str, model_size: str, language: str | None, device: str, compute_
             if pct // 10 != last_pct // 10:
                 log(f"  transcribing... {pct}%")
                 last_pct = pct
-    return {"language": "en" if translated else info.language, "duration": total, "model": model_size, "words": words, **({"spoken": info.language} if translated else {})}
+    if not heard and float(getattr(info, "language_probability", 0) or 0) >= 0.7:
+        heard = info.language
+    return {"language": "en" if translated else info.language, "duration": total, "model": model_size, "words": words, "heard": heard or "",
+            **({"spoken": info.language} if translated else {})}
 
 
 def transcribe(path: str, model_size: str = "small", language: str | None = None,

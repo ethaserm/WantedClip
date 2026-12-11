@@ -315,6 +315,43 @@ class Twitch:
             take(streams([("first", 100)]), (lambda s: True) if anything else fits)         # the biggest streams (Twitch lists them biggest first)
         return out
 
+    def top(self, client_id: str, secret: str, limit: int = 30) -> list[dict]:
+        """The biggest live streams on Twitch right now (the official list, biggest first)."""
+        headers = {"Client-Id": client_id, "Authorization": "Bearer " + self.token(client_id, secret)}
+        rows = _http_json("GET", f"{self.api}/streams?" + urllib.parse.urlencode({"first": max(1, min(100, limit))}), headers).get("data") or []
+        return [{"id": str(s.get("id") or s.get("user_login")), "url": f"https://www.twitch.tv/{s.get('user_login')}", "title": str(s.get("title") or ""),
+                 "channel": str(s.get("user_name") or s.get("user_login") or ""), "viewers": int(s.get("viewer_count") or 0), "game": str(s.get("game_name") or "")}
+                for s in rows if s.get("user_login") and s.get("type", "live") == "live"]
+
+
+TWITCH_GQL = "https://gql.twitch.tv/gql"
+TWITCH_WEB_CLIENT = "kimne78kx3ncx6brgo4mv6wki5h1ko"      # the public id Twitch's own website uses (yt-dlp uses it too): reads public lists, no login, no key
+_NOT_A_SHOW = re.compile(r"24\s*/\s*7|24hr|\blofi\b|lo-fi|\bradio\b|\bnews\b|live ?cam|webcam|\bcctv\b|music (to|for)|beats to|relaxing|sleep|study with me|"
+                         r"\bslots?\b|casino|gambling|\bbet\b", re.I)
+
+
+def twitch_top_public(limit: int = 30, post=None) -> list[dict]:
+    """The biggest live streams on Twitch right now (any game, any streamer), without a key: the same public list Twitch's own front page shows."""
+    query = "query { streams(first: %d) { edges { node { id title viewersCount broadcaster { login displayName } game { displayName } } } } }" % max(1, min(100, limit))
+    body = json.dumps({"query": query}).encode()
+    headers = {"Client-Id": TWITCH_WEB_CLIENT, "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
+    try:
+        r = (post or (lambda u, h, b: _http_json("POST", u, h, b)))(TWITCH_GQL, headers, body)
+    except RadarError:
+        raise RadarError("Couldn't get the Twitch list right now. Adding the free Twitch key (Radar settings) makes this reliable.")
+    out = []
+    for e in ((((r or {}).get("data") or {}).get("streams") or {}).get("edges") or []):
+        n = (e or {}).get("node") or {}
+        b = n.get("broadcaster") or {}
+        login = str(b.get("login") or "")
+        if not login:
+            continue
+        out.append({"id": str(n.get("id") or login), "url": f"https://www.twitch.tv/{login}", "title": str(n.get("title") or ""),
+                    "channel": str(b.get("displayName") or login), "viewers": int(n.get("viewersCount") or 0), "game": str((n.get("game") or {}).get("displayName") or "")})
+    if not out:
+        raise RadarError("Twitch sent an empty list. Adding the free Twitch key (Radar settings) makes this reliable.")
+    return out
+
 
 def send_ntfy(topic: str, title: str, message: str, click: str = "") -> None:
     """A push message to your phone through ntfy.sh (a free service: install its app and subscribe to the same name)."""
@@ -346,6 +383,10 @@ class Radar:
         self.details_twitch = lambda url: yt_details(url, self._net_extra())                    # a Twitch channel through yt-dlp: no key needed
         self.search_streamer = lambda q: yt_search(q, self._ytdlp_extra(), 15, "relevance")   # one search is enough to find a streamer
         self.send_phone = send_ntfy
+        self.top_twitch_public = lambda limit: twitch_top_public(limit)
+        self.top_twitch_key = lambda cid, secret, limit: self.twitch.top(cid, secret, limit)
+        self.top_youtube_search = lambda q, limit: yt_search(q, self._ytdlp_extra(), limit, "views")
+        self._top_cache: tuple[float, dict] | None = None
         self.free_bytes = lambda: shutil.disk_usage(self.store.root).free
 
     def _net_extra(self) -> dict:
@@ -492,6 +533,44 @@ class Radar:
             return items
         finally:
             self.status["checking"] = False
+
+    TOP_QUERIES = ("live", "live stream", "gaming live")        # YouTube has no "most watched now" list, so: very broad searches, sorted by viewers
+
+    def top_live(self, limit: int = 40, fresh: bool = False) -> dict:
+        """The most watched live streams right now on Twitch and YouTube, any game, any streamer, no words needed:
+        {"items": [{platform, url, title, channel, viewers, game}], "problems": [...], "time"}. Kept for 2 minutes (the lists change slowly)."""
+        with self.lock:
+            if not fresh and self._top_cache and self.clock() - self._top_cache[0] < 120:
+                return self._top_cache[1]
+        s = self.settings()
+        items, problems = [], []
+        try:
+            got = (self.top_twitch_key(s["twitch_id"], s["twitch_secret"], 40) if s.get("twitch_id") and s.get("twitch_secret")
+                   else self.top_twitch_public(40))
+            items += [{**i, "platform": "twitch"} for i in got]
+        except RadarError as e:
+            problems.append("Twitch: " + str(e))
+        yt: dict[str, dict] = {}
+        yt_error = None
+        for q in self.TOP_QUERIES:
+            try:
+                for e in self.top_youtube_search(q, 30):
+                    if e.get("viewers") and e["id"] not in yt and not _NOT_A_SHOW.search(f"{e.get('title', '')} {e.get('channel', '')}"):
+                        yt[e["id"]] = {**e, "platform": "youtube", "game": ""}
+            except RadarError as e:
+                yt_error = yt_error or e
+        if not yt and yt_error:
+            problems.append("YouTube: " + str(yt_error))
+        items += list(yt.values())
+        watching = {w.get("url") for w in self.streams.list() if w.get("status") not in ("stopped", "error")} if self.streams else set()
+        items = sorted(items, key=lambda i: -(i.get("viewers") or 0))[:limit]
+        for i in items:
+            i["watching"] = i["url"] in watching
+        out = {"items": items, "problems": problems, "time": self.clock()}
+        with self.lock:
+            if items:
+                self._top_cache = (self.clock(), out)
+        return out
 
     def _search_both(self, q: str) -> list[dict]:
         """One search two ways: the streams with the most viewers first, then the ones YouTube thinks fit best. Either one failing is not a problem."""
